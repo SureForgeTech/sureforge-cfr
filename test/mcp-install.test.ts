@@ -474,6 +474,44 @@ describe('mcp-install', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'resolves a link whose own text walks out of a symlinked directory',
+    () => {
+      const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-inlink-'));
+      try {
+        // The link's OWN text walks out of a symlinked directory. The kernel
+        // pops the RESOLVED directory there; a lexical rewrite pops the
+        // NAME, and the two name different files. The installer must write
+        // the file the READ reaches.
+        const tracked = path.join(tempDir, 'other', 'deep');
+        mkdirSync(tracked, { recursive: true });
+        const intended = path.join(tempDir, 'other', 'real.json');
+        writeFileSync(intended, '{"mcpServers":{"other":{"command":"x"}}}\n', 'utf8');
+        // A bystander at the position a lexical rewrite would name.
+        const bystander = path.join(tempDir, 'real.json');
+        writeFileSync(bystander, '{"mcpServers":{"untouched":true}}\n', 'utf8');
+        symlinkSync(tracked, path.join(tempDir, 'sub'));
+        const config = path.join(tempDir, 'mcp.json');
+        symlinkSync('sub/../real.json', config);
+
+        expect(installClientConfig('cursor', config).status).toBe('updated');
+
+        expect(lstatSync(config).isSymbolicLink()).toBe(true);
+        // The file the kernel reads is the one that was updated...
+        const content = JSON.parse(readFileSync(intended, 'utf8')) as Record<string, unknown>;
+        const servers = content['mcpServers'] as Record<string, unknown>;
+        expect(servers['other']).toEqual({ command: 'x' });
+        expect(servers['cfr-free']).toBeDefined();
+        // ...and the bystander a lexical rewrite would have clobbered is
+        // untouched.
+        const untouched = JSON.parse(readFileSync(bystander, 'utf8')) as Record<string, unknown>;
+        expect(untouched['mcpServers']).toEqual({ untouched: true });
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   // As root, `access(…, W_OK)` succeeds on a 0444 file, so there is nothing
   // for this check to refuse.
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(

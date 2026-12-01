@@ -241,7 +241,7 @@ export function installClientConfig(
 function writableMode(targetPath: string): number | undefined {
   let mode: number;
   try {
-    mode = statSync(targetPath).mode & 0o777;
+    mode = statSync(targetPath).mode & 0o7777;
     accessSync(targetPath, constants.W_OK);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
@@ -394,26 +394,37 @@ function resolveWriteTarget(targetPath: string, depth = 0): string {
   }
   if (!isLink) return targetPath;
   const link = readlinkSync(targetPath);
-  const parent = canonicalDirectory(path.dirname(targetPath));
-  return resolveWriteTarget(path.resolve(parent, link), depth + 1);
+  const parent = physicalPath(path.dirname(targetPath));
+  // The link text is joined to the parent WITHOUT normalising it: a `..` in
+  // the text has to survive until the physical resolution, because the kernel
+  // applies it to the RESOLVED path — after the symlinked components are
+  // expanded. `path.join` would collapse it here and name a different file
+  // than the one the read reaches.
+  const joined = path.isAbsolute(link) ? link : `${parent}${path.sep}${link}`;
+  return resolveWriteTarget(physicalPath(joined), depth + 1);
 }
 
 /**
- * The real path of `directory`, or of its longest existing ancestor with the
- * remaining names kept, so a directory that does not exist yet still resolves
- * everything above the missing part. `realpathSync` cannot be used alone: it
- * throws on the whole path when the last component is missing.
+ * The path the KERNEL reaches for `candidate`.
+ *
+ * `realpathSync.native` is the kernel's own resolution. Node's JavaScript
+ * `realpathSync` is not: it rewrites `..` lexically, so after a symlinked
+ * component it pops the NAME where the kernel pops the RESOLVED directory —
+ * and the two can name different files. The native form throws when the last
+ * component does not exist, which is how a dotfiles setup adds a config on
+ * first run, so the longest existing prefix is resolved natively and the
+ * remaining names are appended.
  */
-function canonicalDirectory(directory: string): string {
+function physicalPath(candidate: string): string {
   const missing: string[] = [];
-  let current = directory;
+  let current = candidate;
   for (;;) {
     try {
-      const real = realpathSync(current);
+      const real = realpathSync.native(current);
       return missing.length === 0 ? real : path.join(real, ...missing.reverse());
     } catch {
       const parent = path.dirname(current);
-      if (parent === current) return directory;
+      if (parent === current) return candidate;
       missing.push(path.basename(current));
       current = parent;
     }
