@@ -20,7 +20,7 @@ statement about the tree today. Each one was re-checked against `main` on
 what the evidence is. One finding is still open — **CR-13**, a
 release-workflow change that needs the operator's sign-off — and one is only
 partly addressed (**CR-30**); the open-work list in `ROADMAP.md` names
-neither.
+CR-13.
 
 ## How to read this
 
