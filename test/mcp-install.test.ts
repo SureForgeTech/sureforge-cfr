@@ -512,6 +512,30 @@ describe('mcp-install', () => {
     },
   );
 
+  it.skipIf(process.platform === 'win32')(
+    'refuses a link the OS cannot reach instead of writing over a bystander',
+    () => {
+      const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-unreach-'));
+      try {
+        // The link's text walks out of a directory that is not there, so the
+        // OS cannot reach the config at all — it cannot create it either.
+        // A lexical rewrite of the text would name a different file, and
+        // writing there would clobber something the config never named.
+        const bystander = path.join(tempDir, 'real.json');
+        writeFileSync(bystander, '{"mcpServers":{"untouched":true}}\n', 'utf8');
+        const config = path.join(tempDir, 'mcp.json');
+        symlinkSync('sub/../real.json', config);
+
+        expect(() => installClientConfig('cursor', config)).toThrow();
+        // The bystander is untouched.
+        const untouched = JSON.parse(readFileSync(bystander, 'utf8')) as Record<string, unknown>;
+        expect(untouched['mcpServers']).toEqual({ untouched: true });
+      } finally {
+        rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   // As root, `access(…, W_OK)` succeeds on a 0444 file, so there is nothing
   // for this check to refuse.
   it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(

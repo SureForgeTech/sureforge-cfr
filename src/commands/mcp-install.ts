@@ -394,14 +394,14 @@ function resolveWriteTarget(targetPath: string, depth = 0): string {
   }
   if (!isLink) return targetPath;
   const link = readlinkSync(targetPath);
-  const parent = physicalPath(path.dirname(targetPath));
+  const parent = realpathSync.native(path.dirname(targetPath));
   // The link text is joined to the parent WITHOUT normalising it: a `..` in
   // the text has to survive until the physical resolution, because the kernel
   // applies it to the RESOLVED path — after the symlinked components are
   // expanded. `path.join` would collapse it here and name a different file
   // than the one the read reaches.
   const joined = path.isAbsolute(link) ? link : `${parent}${path.sep}${link}`;
-  return resolveWriteTarget(physicalPath(joined), depth + 1);
+  return resolveWriteTarget(reachableTarget(joined), depth + 1);
 }
 
 /**
@@ -410,24 +410,20 @@ function resolveWriteTarget(targetPath: string, depth = 0): string {
  * `realpathSync.native` is the kernel's own resolution. Node's JavaScript
  * `realpathSync` is not: it rewrites `..` lexically, so after a symlinked
  * component it pops the NAME where the kernel pops the RESOLVED directory —
- * and the two can name different files. The native form throws when the last
- * component does not exist, which is how a dotfiles setup adds a config on
- * first run, so the longest existing prefix is resolved natively and the
- * remaining names are appended.
+ * and the two can name different files.
+ *
+ * A candidate that does not exist yet is the dotfiles first-run case: only
+ * its last name may be missing, and its directory has to resolve — the OS
+ * resolves a missing directory and fails, so such a path cannot be created
+ * either, and its lexical approximation is a DIFFERENT file. That is
+ * refused here rather than written over.
  */
-function physicalPath(candidate: string): string {
-  const missing: string[] = [];
-  let current = candidate;
-  for (;;) {
-    try {
-      const real = realpathSync.native(current);
-      return missing.length === 0 ? real : path.join(real, ...missing.reverse());
-    } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return candidate;
-      missing.push(path.basename(current));
-      current = parent;
-    }
+function reachableTarget(candidate: string): string {
+  try {
+    return realpathSync.native(candidate);
+  } catch {
+    const directory = realpathSync.native(path.dirname(candidate));
+    return path.join(directory, path.basename(candidate));
   }
 }
 
