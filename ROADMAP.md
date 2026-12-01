@@ -15,8 +15,11 @@ does are in [the 2026-10-21 review handoff](docs/research/review-2026-10-21.md)
 **P1-20261021-07 — the browse view's request identity — is CLOSED as NOT A
 DEFECT**: it was measured, and the race cannot happen; the two tests that pin
 it are in `test/ui.test.ts`, and the measurement is recorded in the same
-handoff. **The list of OPEN FINDINGS below is therefore empty.** This is a
-review handoff, not an implementation or a closure record.
+handoff. **The list of OPEN FINDINGS below is therefore empty** — those are
+the 2026-10-21 audit's; one finding from the later
+[2026-10-29 critical review](docs/research/critical-review-2026-10-29.md) is
+still open (CR-13, named below). This is a review handoff, not an
+implementation or a closure record.
 
 The four P1 findings from the 2026-10-20 review were **OPEN** at the time
 of this grooming; **all four are now CLOSED** (PR #66 → `6a3637e`, reviewed
@@ -160,7 +163,9 @@ at least three participants complete four of five tasks without a citation/
 version error and request repeat use; explicitly label this an initial
 decision threshold, not statistical proof or a revenue forecast.
 
-**What remains open: one finding, CR-13, and nothing else.** The
+**What remains open as a finding: CR-13, and no other.** The stages below
+are open work too — stage D (M6) and stage E (M7, M8) — but they are
+operator decisions rather than findings (issues #136, #137 and #138). The
 practitioner study was dropped by operator decision (2026-11-13) — no
 recruitment, no sessions — and its demand-validation role passes to user
 feedback through GitHub issues and discussions on the public repository.
