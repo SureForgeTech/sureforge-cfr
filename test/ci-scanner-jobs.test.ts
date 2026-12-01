@@ -39,7 +39,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
-import { ci, jobOf, type Step } from './workflows.js';
+import { ci, jobOf, release, type Step } from './workflows.js';
 
 const SECURITY_SCAN_PATH = fileURLToPath(new URL('../tools/security-scan.sh', import.meta.url));
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -234,6 +234,38 @@ describe('the CI scanning jobs', () => {
     expect(steps.join('\n'), 'the security job no longer runs osv-scanner').toContain(
       'google/osv-scanner-action',
     );
+  });
+
+  it('requires the CI security scans before release publication', () => {
+    const security = jobOf(ci, 'security');
+    const gate = jobOf(release, 'ci');
+    if (!security || !gate) throw new Error('Missing CI security job or release gate');
+    expect(gate.if).toBeUndefined();
+    expect(gate.continueOnError).toBeUndefined();
+
+    const checkout = gate.steps.findIndex((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkout).toBeGreaterThanOrEqual(0);
+    expect(gate.steps[checkout]?.with['fetch-depth']).toBe(0);
+
+    for (const scanner of [
+      (step: Step) => step.run?.includes('ghcr.io/gitleaks/gitleaks@sha256:'),
+      (step: Step) => step.uses?.startsWith('google/osv-scanner-action/'),
+    ]) {
+      const ciScan = security.steps.find(scanner);
+      const releaseScan = gate.steps.slice(checkout + 1).find(scanner);
+      expect(ciScan).toBeDefined();
+      expect(releaseScan).toEqual(ciScan);
+      expect(releaseScan?.if).toBeUndefined();
+      expect(releaseScan?.continueOnError).toBeUndefined();
+    }
+  });
+
+  it('makes every release publisher wait for the scan gate to pass', () => {
+    for (const publisher of ['publish', 'github-release', 'publish-npm']) {
+      const job = jobOf(release, publisher);
+      expect(job?.needs, `release job ${publisher} must depend on the scan gate`).toContain('ci');
+      expect(job?.if ?? '').not.toMatch(/\b(?:always|failure|cancelled)\s*\(/i);
+    }
   });
 
   it('runs trivy and semgrep in CI', () => {

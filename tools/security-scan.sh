@@ -24,12 +24,8 @@
 #   npm run scan:strict   # gitleaks + osv-scanner MUST run: a missing binary,
 #                          # or an unreachable osv backend, FAILS the gate
 #
-# Why strict mode exists: the release path (a `v*` tag) runs `npm run ci`,
-# whose audit step is `npm audit` alone — no secret scan and no osv-scanner.
-# A plain `npm run scan` cannot close that gap on its own, because it SKIPS a
-# scanner that is not installed and still reports success. Strict mode is the
-# local floor the release checklist uses: it cannot pass unless the two
-# scanners CI's `security` job runs actually ran.
+# Strict mode is the local floor for the release checklist. It requires
+# both scanners that the CI security job and the tag workflow run.
 set -u
 
 STRICT=0

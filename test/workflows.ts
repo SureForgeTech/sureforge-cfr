@@ -32,6 +32,8 @@ export interface Step {
   readonly run: string | undefined;
   /** The step's inputs. */
   readonly with: Record<string, unknown>;
+  readonly if: string | undefined;
+  readonly continueOnError: boolean | string | undefined;
 }
 
 /** One job, as the document declares it. */
@@ -55,6 +57,8 @@ export interface Job {
    * scan off while every check still reports green.
    */
   readonly if: string | undefined;
+  readonly needs: readonly string[];
+  readonly continueOnError: boolean | string | undefined;
 }
 
 /** One workflow file, parsed. */
@@ -70,6 +74,8 @@ interface RawStep {
   readonly uses?: string;
   readonly run?: string;
   readonly with?: Record<string, unknown>;
+  readonly if?: string;
+  readonly 'continue-on-error'?: boolean | string;
 }
 
 interface RawJob {
@@ -79,6 +85,8 @@ interface RawJob {
   readonly container?: string | { readonly image?: string };
   readonly 'runs-on'?: string | readonly string[];
   readonly if?: string;
+  readonly needs?: string | readonly string[];
+  readonly 'continue-on-error'?: boolean | string;
 }
 
 /**
@@ -128,11 +136,15 @@ export function parseWorkflow(text: string, file: string): Workflow {
       uses: step.uses,
       run: step.run,
       with: step.with ?? {},
+      if: step.if,
+      continueOnError: step['continue-on-error'],
     })),
     matrix: job.strategy?.matrix,
     image: containerImage(job.container),
     runsOn: runnerLabel(job['runs-on']),
     if: job.if,
+    needs: typeof job.needs === 'string' ? [job.needs] : (job.needs ?? []),
+    continueOnError: job['continue-on-error'],
   }));
   return { file, text, jobs };
 }
