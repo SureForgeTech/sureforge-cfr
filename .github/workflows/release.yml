@@ -1,7 +1,7 @@
 name: Release
 
-# Cutting a `v*` tag runs the full CI gate plus a live container e2e (real
-# eCFR sync inside the image), then publishes the image to GHCR with SLSA
+# Cutting a `v*` tag runs the full CI gate, the gitleaks and OSV scans, and
+# a live container e2e with real eCFR sync before publishing to GHCR with SLSA
 # build provenance. Uses only the built-in GITHUB_TOKEN — no secrets needed.
 
 on:
@@ -28,6 +28,17 @@ jobs:
           # checkout is --depth 1 with no tags, which made that guard VACUOUS
           # in CI — it asserted nothing at all (measured 2026-10-29).
           fetch-depth: 0
+      - name: gitleaks (secrets)
+        # Match ci.yml's security job so a release tag runs both scanners.
+        run: >-
+          docker run --rm --user "$(id -u):$(id -g)"
+          -v "$GITHUB_WORKSPACE:/repo" -w /repo
+          ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+          detect --source /repo --redact --no-banner --exit-code 1
+      - name: osv-scanner (dependency advisories)
+        uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+        with:
+          scan-args: --lockfile package-lock.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24

@@ -17,10 +17,8 @@ finding below is tracked to an issue or a fixing pull request yet. The
 findings are the record of what the audit saw on 2026-10-29; they are not a
 statement about the tree today. Each one was re-checked against `main` on
 2026-11-22, and the **Dispositions** table below says where it stands and
-what the evidence is. One finding is still open — **CR-13**, a
-release-workflow change that needs the operator's sign-off — and one is only
-partly addressed (**CR-30**); the open-work list in `ROADMAP.md` names
-CR-13.
+what the evidence is. The release workflow now addresses **CR-13**. The
+disposition for **CR-30** still records a partial fix.
 
 ## How to read this
 
@@ -123,9 +121,9 @@ modified** and `git status` was clean before and after.
 ## Dispositions (each finding re-checked against `main` on 2026-11-22)
 
 The findings below are the audit's own record; this table is where each one
-stands now, and what in the tree says so. **Thirty-eight are closed**; three
-stand as observations — one by design, one partly addressed, one resolved as
-documentation — and one is the operator's to close.
+stands now, and what in the tree says so. **Thirty-nine are closed**. Three
+stand as observations — one by design, one partly addressed and one resolved
+as documentation.
 
 | ID    | P   | Disposition and the evidence                                                                                                                                                                              |
 | ----- | --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -141,7 +139,7 @@ documentation — and one is the operator's to close.
 | CR-10 | P2  | **CLOSED** — the error classes live in `src/core/errors.ts`; `test/import-cycles.test.ts` guards them.                                                                                                    |
 | CR-11 | P1  | **CLOSED** — the contract suite cites symbols, not source lines.                                                                                                                                          |
 | CR-12 | P2  | **CLOSED** — the documented default binds loopback.                                                                                                                                                       |
-| CR-13 | P2  | **OPEN** — the release gate runs `npm run ci` (`npm audit`), not the secret scan CI's `security` job runs. Fixing it is a workflow change: the operator's sign-off, and a push from outside this sandbox. |
+| CR-13 | P2  | **CLOSED** — the release gate scans the tagged commit with gitleaks and osv-scanner. It uses the same pins as the CI security job and blocks GHCR, GitHub release and npm publication if a scanner fails. |
 | CR-14 | P2  | **CLOSED** — the server sets the request, header and connection timeouts.                                                                                                                                 |
 | CR-15 | P2  | **CLOSED** — one query builder: `src/core/query.ts`.                                                                                                                                                      |
 | CR-16 | P2  | **CLOSED** — one permalink module: `src/core/urls.ts`.                                                                                                                                                    |

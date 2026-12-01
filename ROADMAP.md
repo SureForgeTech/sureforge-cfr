@@ -16,10 +16,8 @@ does are in [the 2026-10-21 review handoff](docs/research/review-2026-10-21.md)
 DEFECT**: it was measured, and the race cannot happen; the two tests that pin
 it are in `test/ui.test.ts`, and the measurement is recorded in the same
 handoff. **The list of OPEN FINDINGS below is therefore empty** — those are
-the 2026-10-21 audit's; one finding from the later
-[2026-10-29 critical review](docs/research/critical-review-2026-10-29.md) is
-still open (CR-13, named below). This is a review handoff, not an
-implementation or a closure record.
+the 2026-10-21 audit's. The [2026-10-29 critical review](docs/research/critical-review-2026-10-29.md)
+records the closure of CR-13 in the release workflow.
 
 The four P1 findings from the 2026-10-20 review were **OPEN** at the time
 of this grooming; **all four are now CLOSED** (PR #66 → `6a3637e`, reviewed
@@ -79,13 +77,9 @@ establish the privacy properties of a separately chosen AI client.
    **There is no open finding left to dispatch from those audits.** Keep
    each finding open until its fixing SHA has the required reviewer
    verdict — a finding closed by measurement, like P1-20261021-07, carries
-   its own evidence instead. One finding from the later
-   [2026-10-29 critical review](docs/research/critical-review-2026-10-29.md)
-   is still open — **CR-13**: the release pipeline's `ci` job runs
-   `npm run ci` (`npm audit`), not the secret scan CI's `security` job runs
-   (gitleaks, osv-scanner). Fixing it changes a release workflow, so it
-   needs the operator's sign-off and a push from outside the sandbox, whose
-   token has no `workflows` permission.
+   its own evidence instead. The release workflow now runs gitleaks and
+   osv-scanner before publication, addressing CR-13 from the
+   [2026-10-29 critical review](docs/research/critical-review-2026-10-29.md).
 3. The M-items below are packet families. Split each into small PRs, normally
    within ~300 net lines, with evidence pointers, exact authorized files,
    decided design, scope guard, tests, and a report format. Do not take an
@@ -163,17 +157,14 @@ at least three participants complete four of five tasks without a citation/
 version error and request repeat use; explicitly label this an initial
 decision threshold, not statistical proof or a revenue forecast.
 
-**What remains open as a finding: CR-13, and no other.** The stages below
-are open work too — stage D (M6) and stage E (M7, M8) — but they are
-operator decisions rather than findings (issues #136, #137 and #138). The
+Stage D (M6) and stage E (M7, M8) are open operator decisions
+(issues #136, #137 and #138). The
 practitioner study was dropped by operator decision (2026-11-13) — no
 recruitment, no sessions — and its demand-validation role passes to user
 feedback through GitHub issues and discussions on the public repository.
 The criteria review, the automated instrument check and the three closed tool
 behaviours are delivery records; they are in the
-[delivery log](docs/research/delivery-log.md). The one open finding is
-**CR-13** (the release pipeline does not re-run the secret scan), described
-above; it is a release-workflow change and needs the operator's sign-off.
+[delivery log](docs/research/delivery-log.md).
 
 ### M7 — Integrations and support, conditional on observed user demand
 
