@@ -61,6 +61,10 @@ const SERVING_DEADLINE_MS = 20_000;
  *
  * A server that exits before it prints has not started: the bind lost the
  * race for the port, which the caller answers with another port.
+ *
+ * The line has to be TERMINATED: the CLI writes the whole line in one go,
+ * and a half-written line is not a line — a segment that only looks like
+ * one would be read as the server's answer.
  */
 async function waitForServingLine(
   out: readonly string[],
@@ -70,7 +74,7 @@ async function waitForServingLine(
   const started = Date.now();
   for (;;) {
     const printed = out.join('');
-    const line = printed.split('\n').find((entry) => entry.startsWith('Serving on '));
+    const line = printed.match(/^Serving on [^\n]+(?=\n)/m)?.[0];
     if (line !== undefined) return { line };
     const code = exited();
     if (code !== undefined) return { code };
@@ -84,12 +88,27 @@ async function waitForServingLine(
 }
 
 /**
+ * Stop the server and wait for it — but not forever.
+ *
+ * The abort can arrive before the server registers its listener (it
+ * registers after the bind), so a wait that threw must not wait for a
+ * shutdown that may never come.
+ */
+async function stopServer(controller: AbortController, running: Promise<number>): Promise<void> {
+  controller.abort();
+  await Promise.race([running, new Promise((resolve) => setTimeout(resolve, 2_000).unref())]);
+}
+
+/**
  * Start the server and wait until it says where it is serving.
  *
  * The port is probed, released and bound later, so another process can
  * take it in between: a bind that loses that race exits with "address in
- * use", which is not a defect of the CLI, so the start is retried on a
- * fresh port. Three losses in a row are a failure.
+ * use" (exit 4), which is not a defect of the CLI, so the start is
+ * retried on a fresh port. Three losses in a row are a failure — and any
+ * OTHER exit code is a failure at once, because a retry must not
+ * swallow it. Exit 4 also covers a permission error, which a port the OS
+ * picked cannot produce.
  */
 async function startServerUntilListening(
   indexPath: string,
@@ -98,7 +117,7 @@ async function startServerUntilListening(
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const port = await pick();
     const controller = new AbortController();
-    const { out, io } = makeIo(
+    const { out, err, io } = makeIo(
       {
         CFR_INDEX_PATH: indexPath,
         CFR_PORT: String(port),
@@ -114,18 +133,27 @@ async function startServerUntilListening(
       exitCode = code;
       return code;
     });
-    const outcome = await waitForServingLine(out, () => exitCode, SERVING_DEADLINE_MS);
-    if ('code' in outcome) {
-      await running;
-      if (outcome.code !== EXIT.ADDRESS_IN_USE) {
-        throw new Error(
-          `the server exited with code ${outcome.code} before it printed its URL: ${out.join('')}`,
-        );
+    try {
+      const outcome = await waitForServingLine(out, () => exitCode, SERVING_DEADLINE_MS);
+      if ('code' in outcome) {
+        await running;
+        if (outcome.code !== EXIT.ADDRESS_IN_USE) {
+          // The CLI's own explanation is on stderr, so it is in the
+          // message: "the server exited with code 3" alone says nothing
+          // about why.
+          throw new Error(
+            `the server exited with code ${outcome.code} before it printed its URL: ${err.join('')}`,
+          );
+        }
+        continue;
       }
-      continue;
+      controller.abort();
+      return { line: outcome.line, port, code: await running };
+    } finally {
+      // The server holds the port and the store open until it is stopped,
+      // so a wait that threw must not leave it running.
+      await stopServer(controller, running);
     }
-    controller.abort();
-    return { line: outcome.line, port, code: await running };
   }
   throw new Error('the server could not bind a free port in three attempts');
 }
@@ -402,6 +430,21 @@ describe('main', () => {
       }
     },
   );
+
+  it('fails loudly when the server exits for another reason', { timeout: 30_000 }, async () => {
+    // Only a bind that lost the race for the port is retried. An empty
+    // index with auto-sync off is the CLI's own "run `cfr-free sync`
+    // first" failure (exit 3), and a retry must not swallow it: the
+    // failure names the code and carries the CLI's own explanation.
+    const temp = openTempStore({ seed: false });
+    try {
+      await expect(startServerUntilListening(temp.indexPath)).rejects.toThrow(
+        /the server exited with code 3 before it printed its URL: cfr-free: index at .* is empty/,
+      );
+    } finally {
+      temp.cleanup();
+    }
+  });
 
   it("answers --help after a command with that command's usage", async () => {
     // `cfr-free search --help` used to fail with "unknown option for
