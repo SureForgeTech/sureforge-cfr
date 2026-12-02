@@ -92,7 +92,11 @@ async function waitForServingLine(
  *
  * The abort can arrive before the server registers its listener (it
  * registers after the bind), so a wait that threw must not wait for a
- * shutdown that may never come.
+ * shutdown that may never come. An abort that arrives BEFORE the server
+ * registers is lost outright: the server then binds and stays up. That
+ * path needs a change in the serve command, not in this test, and it is
+ * only reachable when the server takes longer than the deadline to bind —
+ * a run that is failing anyway.
  */
 async function stopServer(controller: AbortController, running: Promise<number>): Promise<void> {
   controller.abort();
@@ -207,6 +211,28 @@ describe("the wait for the server's URL line", () => {
     await expect(waitForServingLine(['something else\n'], () => undefined, 50)).rejects.toThrow(
       /no "Serving on" line within 50 ms; printed: "something else\\n"/,
     );
+  });
+
+  it('does not take a half-written line for the line', async () => {
+    // The CLI writes the whole line in one go, and a segment that only
+    // looks like the line is not one.
+    await expect(
+      waitForServingLine(['Serving on http://127.0.0.1:1234'], () => undefined, 50),
+    ).rejects.toThrow(/no "Serving on" line within 50 ms/);
+  });
+
+  it('stops the server it is given', async () => {
+    const controller = new AbortController();
+    let settled = false;
+    const running = new Promise<number>((resolve) => {
+      setTimeout(() => {
+        settled = true;
+        resolve(0);
+      }, 10);
+    });
+    await stopServer(controller, running);
+    expect(controller.signal.aborted).toBe(true);
+    expect(settled).toBe(true);
   });
 });
 
@@ -435,11 +461,13 @@ describe('main', () => {
     // Only a bind that lost the race for the port is retried. An empty
     // index with auto-sync off is the CLI's own "run `cfr-free sync`
     // first" failure (exit 3), and a retry must not swallow it: the
-    // failure names the code and carries the CLI's own explanation.
+    // failure names the code and carries the CLI's own explanation — the
+    // words of that explanation are the CLI's, so the assertion pins the
+    // code and the fact that the explanation is there, not the wording.
     const temp = openTempStore({ seed: false });
     try {
       await expect(startServerUntilListening(temp.indexPath)).rejects.toThrow(
-        /the server exited with code 3 before it printed its URL: cfr-free: index at .* is empty/,
+        /the server exited with code 3 .* is empty/,
       );
     } finally {
       temp.cleanup();
