@@ -25,6 +25,7 @@ LABEL org.opencontainers.image.title="cfr-free" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/SureForgeTech/sureforge-cfr"
 
+RUN apk add --no-cache 'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 RUN addgroup -S cfr && adduser -S -G cfr cfr
 WORKDIR /app
 ENV NODE_ENV=production \
