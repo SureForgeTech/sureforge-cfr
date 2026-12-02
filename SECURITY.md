@@ -67,7 +67,9 @@ Design choices that keep the attack surface small:
 Every PR runs `npm audit` (high+), gitleaks (secret scan over full git
 history) and osv-scanner in CI, and CI also runs trivy and semgrep in jobs
 that report but do not block. Locally, `npm run scan` runs the same set when
-the tools are installed.
+the tools are installed AND their backends are reachable — a scanner whose
+backend cannot be reached is skipped, and the sweep still exits 0, so a
+green local sweep is not by itself proof that a scanner ran.
 
 The release path (a `v*` tag) runs the same required scanners as CI's
 `security` job — gitleaks and osv-scanner — plus `npm audit` through
@@ -82,7 +84,7 @@ locally, which fails unless gitleaks and osv-scanner actually ran.
 The operator MAY run throwaway-instance scans locally: Schemathesis
 against a running HTTP API, ZAP, Trivy/Grype on the built image, Gitleaks
 over history, and OSV-Scanner on the lockfile. These tools are NOT
-dependencies or services of this repository — they never run in CI or in
-tests, and they run only on localhost instances the operator spins up. A
-scan run that analyzes zero packages or uses a stale vulnerability
-database must be treated as a FAILURE, not a pass.
+dependencies or services of this repository — CI runs gitleaks, osv-scanner
+and trivy itself, but Schemathesis, ZAP and Grype run only on localhost
+instances the operator spins up. A scan run that analyzes zero packages or
+uses a stale vulnerability database must be treated as a FAILURE, not a pass.
