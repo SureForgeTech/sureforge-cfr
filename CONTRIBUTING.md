@@ -122,9 +122,9 @@ a new version (`0.2.2` → `0.2.3`), and the tag you cut must equal
 `package.json` exactly — the release workflow refuses to publish otherwise
 (`test "$TAG" = "$PKG"`).
 
-The guard reads `git tag`, so a checkout without tags leaves it asserting
-nothing. CI checks out with `fetch-depth: 0`; a shallow local clone needs
-`git fetch --tags` before the suite can judge the version.
+The guard reads `git tag`, so a checkout without tags makes it FAIL rather
+than pass silently. CI checks out with `fetch-depth: 0`; a shallow local
+clone needs `git fetch --tags` before the suite can judge the version.
 
 ## Reviews
 
