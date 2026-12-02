@@ -90,10 +90,11 @@ Python interpreter or PyYAML is involved.
 ## Releasing
 
 A `v*` tag is cut by the operator, and the release workflow's gate is
-`npm run ci` — which does not include the secret scan. The release checklist
-is [`docs/SPEC.md`](docs/SPEC.md) §11.1; in short: `npm run ci`, then
-`npm run scan:strict`, then `npm run build`, and check the scan output says
-`pass: gitleaks` and `pass: osv-scanner` rather than `skip:`.
+`npm run ci` PLUS the secret scan: the tag workflow runs gitleaks and
+osv-scanner itself, and every publisher waits for that gate to pass. The
+release checklist is [`docs/SPEC.md`](docs/SPEC.md) §11.1; in short:
+`npm run ci`, then `npm run scan:strict`, then `npm run build`, and check the
+scan output says `pass: gitleaks` and `pass: osv-scanner` rather than `skip:`.
 
 ## Style
 
@@ -121,9 +122,9 @@ a new version (`0.2.2` → `0.2.3`), and the tag you cut must equal
 `package.json` exactly — the release workflow refuses to publish otherwise
 (`test "$TAG" = "$PKG"`).
 
-The guard reads `git tag`, so a checkout without tags leaves it asserting
-nothing. CI checks out with `fetch-depth: 0`; a shallow local clone needs
-`git fetch --tags` before the suite can judge the version.
+The guard reads `git tag`, so a checkout without tags makes it FAIL rather
+than pass silently. CI checks out with `fetch-depth: 0`; a shallow local
+clone needs `git fetch --tags` before the suite can judge the version.
 
 ## Reviews
 
