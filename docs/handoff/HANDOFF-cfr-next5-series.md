@@ -13,25 +13,35 @@ wire work. Six pull requests in total.
 
 ## What was delivered
 
-| PR   | Title                                                                    | Head reviewed          | Merged (UTC)         | Squash commit on `main` |
-| ---- | ------------------------------------------------------------------------ | ---------------------- | -------------------- | ----------------------- |
-| #253 | feat(cli): compare stored snapshots offline                              | `eefb61ae`             | 2026-11-18T22:15:11Z | `629123bb`              |
-| #255 | feat(sync): sync each configured CFR title into its own scope            | `d7986daf`             | 2026-11-18T21:46:55Z | `df62e601`              |
-| #256 | feat(cli): verify an index or snapshot against its corpus receipt        | `4b071dd4`             | 2026-11-18T22:37:50Z | `5fdcdf63`              |
-| #257 | feat(sections): expose structural citation support diagnostics           | `b887ad96`             | 2026-11-18T22:17:24Z | `032978ac`              |
-| #258 | feat(wire): scope search and section reads to one CFR title              | `c7fb693a` → `3d483dd` | 2026-11-19T00:19:36Z | `d5d3ac43`              |
-| #262 | fix(titles): one account of the default title; cover the multi-title pin | `d8f0986`              | 2026-11-19T06:05:33Z | `623221f8`              |
+| PR   | Title                                                                    | Reviewed head → merged head | Merged (UTC)         | Squash commit on `main` |
+| ---- | ------------------------------------------------------------------------ | --------------------------- | -------------------- | ----------------------- |
+| #253 | feat(cli): compare stored snapshots offline                              | `eefb61ae` → `f823ba8d`     | 2026-11-18T22:15:11Z | `629123bb`              |
+| #255 | feat(sync): sync each configured CFR title into its own scope            | `d7986daf`                  | 2026-11-18T21:46:55Z | `df62e601`              |
+| #256 | feat(cli): verify an index or snapshot against its corpus receipt        | `4b071dd4` → `3cd51d4b`     | 2026-11-18T22:37:50Z | `5fdcdf63`              |
+| #257 | feat(sections): expose structural citation support diagnostics           | `b887ad96` → `ad1bff4f`     | 2026-11-18T22:17:24Z | `032978ac`              |
+| #258 | feat(wire): scope search and section reads to one CFR title              | `c7fb693a` → `3d483ddc`     | 2026-11-19T00:19:36Z | `d5d3ac43`              |
+| #262 | fix(titles): one account of the default title; cover the multi-title pin | `d8f0986`                   | 2026-11-19T06:05:33Z | `623221f8`              |
+
+Where the merged head differs from the reviewed head: #253's and #257's merged
+heads are clean merges of `main` into the branch, which keep the review; #256's
+decisive verdict covers its merged head `3cd51d4b`, which added tests after the
+earlier reviewed head.
 
 #253, #255, #256 and #257 were merged by the operator. #258 was merged after
-the operator's two fix commits on the branch. #262 was merged after four review
-rounds on successive heads.
+the operator's fixes on the branch (`a7085992`, `ced1ae47`, `3d483ddc`). #262
+was merged after four review rounds on successive heads.
 
 ## Reviews
 
-- #253, #255, #256, #257: independent reviews, no unresolved P0 or P1.
-- #258: the first review returned REQUEST_CHANGES (P1: the web UI's copy block
-  named Title 38 for a provision of another title). The operator fixed the copy
-  block and the untitled-read rule on the branch before merge.
+- #253, #255, #256, #257: independent reviews on the exact heads, no unresolved
+  P0 or P1.
+- #258: four blocking reviews on successive heads, each carrying one P1 —
+  cross-title pinning in the scoped search read (`c7fb693a`), the untitled-read
+  fallback (`a7085992`), the web UI copy block naming Title 38 for another
+  title's provision (`ced1ae47`), and reference extraction dropping a
+  citation's own title (`3d483ddc`). The operator fixed the first three on the
+  branch; a fifth review at the merged head, with no further code change,
+  approved with no P0 or P1 findings.
 - #262: four rounds on successive heads (`5782c25` → `71da311` → `83bbdc6` →
   `d8f0986`), the last approving with no findings.
 
@@ -43,7 +53,8 @@ rounds on successive heads.
   skipped; statements 96.77 %, branches 90.35 %, functions 98.10 %, lines
   98.11 %.
 - GitHub CI was green on every merged head (`quality (22)`, `quality (24)`,
-  `security`, `actionlint`), and `docker` was green and cited in each PR body.
+  `security`, `actionlint`), and the `docker` job was green on every merged
+  head as well.
 
 ## Left open (documented, not blocking)
 
