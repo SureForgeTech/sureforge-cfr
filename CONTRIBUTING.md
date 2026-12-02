@@ -90,10 +90,11 @@ Python interpreter or PyYAML is involved.
 ## Releasing
 
 A `v*` tag is cut by the operator, and the release workflow's gate is
-`npm run ci` — which does not include the secret scan. The release checklist
-is [`docs/SPEC.md`](docs/SPEC.md) §11.1; in short: `npm run ci`, then
-`npm run scan:strict`, then `npm run build`, and check the scan output says
-`pass: gitleaks` and `pass: osv-scanner` rather than `skip:`.
+`npm run ci` PLUS the secret scan: the tag workflow runs gitleaks and
+osv-scanner itself, and every publisher waits for that gate to pass. The
+release checklist is [`docs/SPEC.md`](docs/SPEC.md) §11.1; in short:
+`npm run ci`, then `npm run scan:strict`, then `npm run build`, and check the
+scan output says `pass: gitleaks` and `pass: osv-scanner` rather than `skip:`.
 
 ## Style
 

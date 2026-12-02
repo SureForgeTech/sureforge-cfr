@@ -68,10 +68,11 @@ Every PR runs `npm audit` (high+), gitleaks (secret scan over full git
 history) and osv-scanner in CI. Locally, `npm run scan` additionally runs
 trivy and semgrep when installed.
 
-The release path (a `v*` tag) does NOT re-run the secret scan: its gate is
-`npm run ci`, whose last step is `npm audit` alone, and CI's `security` job
-has no tag trigger. The release checklist (`docs/SPEC.md` §11.1) therefore
-requires `npm run scan:strict`, which fails unless gitleaks and osv-scanner
+The release path (a `v*` tag) runs the same scans: the tag workflow's `ci`
+gate runs gitleaks and osv-scanner itself, and every publisher — the image,
+the GitHub release and the npm package — waits for that gate to pass. The
+release checklist (`docs/SPEC.md` §11.1) still asks the operator to run
+`npm run scan:strict` locally, which fails unless gitleaks and osv-scanner
 actually ran.
 
 ## Operator-run local scans
