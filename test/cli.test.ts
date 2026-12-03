@@ -25,6 +25,143 @@ import { VERSION } from '../src/version.js';
 import type { Logger } from '../src/logger.js';
 import { createTestLogger, FIXTURE_STRUCTURE, makeSection, openTempStore } from './helpers.js';
 
+/**
+ * A free loopback port: the OS picks one, the reservation is released, and
+ * the caller binds it after that.
+ *
+ * The release is a window: another process can take the port between the
+ * probe closing and the server binding it.
+ */
+async function freeLoopbackPort(): Promise<number> {
+  const probe = net.createServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const address = probe.address();
+  const port = typeof address === 'object' && address !== null ? address.port : 0;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+/**
+ * How long the CLI test waits for the server to print its URL.
+ *
+ * The wait used to be a fixed second of 10 ms polls. The CI run of
+ * 2026-12-02 failed at that wait — "expected '' to contain 'Serving on
+ * http://127.0.0.1:45201'" — and the message said nothing about what had
+ * happened, so nothing could be read from it. Two things produce that
+ * empty output: a start slower than the fixed budget, and a bind that
+ * lost the race for the port (the port is probed, released, and bound
+ * later, while other test files of the same job bind ports of their own).
+ * The deadline is generous, so a slow start is no longer a failure, and a
+ * timeout says what WAS printed and how long it waited.
+ */
+const SERVING_DEADLINE_MS = 20_000;
+
+/**
+ * Wait for the server's plain-language line, or for the server to exit.
+ *
+ * A server that exits before it prints has not started: the bind lost the
+ * race for the port, which the caller answers with another port.
+ *
+ * The line has to be TERMINATED: the CLI writes the whole line in one go,
+ * and a half-written line is not a line — a segment that only looks like
+ * one would be read as the server's answer.
+ */
+async function waitForServingLine(
+  out: readonly string[],
+  exited: () => number | undefined,
+  deadlineMs: number,
+): Promise<{ line: string } | { code: number }> {
+  const started = Date.now();
+  for (;;) {
+    const printed = out.join('');
+    const line = printed.match(/^Serving on [^\n]+(?=\n)/m)?.[0];
+    if (line !== undefined) return { line };
+    const code = exited();
+    if (code !== undefined) return { code };
+    if (Date.now() - started >= deadlineMs) {
+      throw new Error(
+        `the server printed no "Serving on" line within ${deadlineMs} ms; printed: ${JSON.stringify(printed)}`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/**
+ * Stop the server and wait for it — but not forever.
+ *
+ * The abort can arrive before the server registers its listener (it
+ * registers after the bind), so a wait that threw must not wait for a
+ * shutdown that may never come. An abort that arrives BEFORE the server
+ * registers is lost outright: the server then binds and stays up. That
+ * path needs a change in the serve command, not in this test, and it is
+ * only reachable when the server takes longer than the deadline to bind —
+ * a run that is failing anyway.
+ */
+async function stopServer(controller: AbortController, running: Promise<number>): Promise<void> {
+  controller.abort();
+  await Promise.race([running, new Promise((resolve) => setTimeout(resolve, 2_000).unref())]);
+}
+
+/**
+ * Start the server and wait until it says where it is serving.
+ *
+ * The port is probed, released and bound later, so another process can
+ * take it in between: a bind that loses that race exits with "address in
+ * use" (exit 4), which is not a defect of the CLI, so the start is
+ * retried on a fresh port. Three losses in a row are a failure — and any
+ * OTHER exit code is a failure at once, because a retry must not
+ * swallow it. Exit 4 also covers a permission error, which a port the OS
+ * picked cannot produce.
+ */
+async function startServerUntilListening(
+  indexPath: string,
+  pick: () => Promise<number> = freeLoopbackPort,
+): Promise<{ line: string; port: number; code: number }> {
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const port = await pick();
+    const controller = new AbortController();
+    const { out, err, io } = makeIo(
+      {
+        CFR_INDEX_PATH: indexPath,
+        CFR_PORT: String(port),
+        CFR_AUTO_SYNC: '0',
+      },
+      createTestLogger(),
+      controller.signal,
+    );
+    // The exit code is read through a closure: the wait has to notice a
+    // server that exited before it printed.
+    let exitCode: number | undefined;
+    const running = main(['serve'], io).then((code) => {
+      exitCode = code;
+      return code;
+    });
+    try {
+      const outcome = await waitForServingLine(out, () => exitCode, SERVING_DEADLINE_MS);
+      if ('code' in outcome) {
+        await running;
+        if (outcome.code !== EXIT.ADDRESS_IN_USE) {
+          // The CLI's own explanation is on stderr, so it is in the
+          // message: "the server exited with code 3" alone says nothing
+          // about why.
+          throw new Error(
+            `the server exited with code ${outcome.code} before it printed its URL: ${err.join('')}`,
+          );
+        }
+        continue;
+      }
+      controller.abort();
+      return { line: outcome.line, port, code: await running };
+    } finally {
+      // The server holds the port and the store open until it is stopped,
+      // so a wait that threw must not leave it running.
+      await stopServer(controller, running);
+    }
+  }
+  throw new Error('the server could not bind a free port in three attempts');
+}
+
 function makeIo(
   env: NodeJS.ProcessEnv = {},
   logger?: Logger,
@@ -55,6 +192,49 @@ function makeIo(
     },
   };
 }
+
+describe("the wait for the server's URL line", () => {
+  it('returns the line once it is printed', async () => {
+    const out: string[] = [];
+    const waiting = waitForServingLine(out, () => undefined, 1_000);
+    out.push('Serving on http://127.0.0.1:1234\n');
+    expect(await waiting).toEqual({ line: 'Serving on http://127.0.0.1:1234' });
+  });
+
+  it('reports the exit code when the server exits before it prints', async () => {
+    expect(await waitForServingLine([], () => EXIT.ADDRESS_IN_USE, 1_000)).toEqual({
+      code: EXIT.ADDRESS_IN_USE,
+    });
+  });
+
+  it('says what it printed when the deadline passes', async () => {
+    await expect(waitForServingLine(['something else\n'], () => undefined, 50)).rejects.toThrow(
+      /no "Serving on" line within 50 ms; printed: "something else\\n"/,
+    );
+  });
+
+  it('does not take a half-written line for the line', async () => {
+    // The CLI writes the whole line in one go, and a segment that only
+    // looks like the line is not one.
+    await expect(
+      waitForServingLine(['Serving on http://127.0.0.1:1234'], () => undefined, 50),
+    ).rejects.toThrow(/no "Serving on" line within 50 ms/);
+  });
+
+  it('stops the server it is given', async () => {
+    const controller = new AbortController();
+    let settled = false;
+    const running = new Promise<number>((resolve) => {
+      setTimeout(() => {
+        settled = true;
+        resolve(0);
+      }, 10);
+    });
+    await stopServer(controller, running);
+    expect(controller.signal.aborted).toBe(true);
+    expect(settled).toBe(true);
+  });
+});
 
 describe('parseArgs', () => {
   it('defaults to mcp', () => {
@@ -232,34 +412,63 @@ describe('main', () => {
     expect(err.join('')).toBe('');
   });
 
-  it('says in plain language where the server is serving', async () => {
+  it('says in plain language where the server is serving', { timeout: 30_000 }, async () => {
     // The structured log carries the URL, but a log line is not what the
     // person who started the server reads to find out where it is.
     const temp = openTempStore();
-    const controller = new AbortController();
     try {
-      const probe = net.createServer();
-      await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-      const address = probe.address();
-      const port = typeof address === 'object' && address !== null ? address.port : 0;
-      await new Promise<void>((resolve) => probe.close(() => resolve()));
+      const started = await startServerUntilListening(temp.indexPath);
+      expect(started.line).toContain(`Serving on http://127.0.0.1:${started.port}`);
+      expect(started.code).toBe(0);
+    } finally {
+      temp.cleanup();
+    }
+  });
 
-      const { out, io } = makeIo(
-        {
-          CFR_INDEX_PATH: temp.indexPath,
-          CFR_PORT: String(port),
-          CFR_AUTO_SYNC: '0',
-        },
-        createTestLogger(),
-        controller.signal,
-      );
-      const running = main(['serve'], io);
-      for (let attempt = 0; attempt < 100 && out.length === 0; attempt += 1) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+  it(
+    'starts again on another port when the bind loses the race for the port',
+    { timeout: 30_000 },
+    async () => {
+      // The port is probed, released, and bound later, so another process can
+      // take it in between. The bind then fails with "address in use", which
+      // is not a defect of the CLI: the start is retried on a fresh port.
+      const temp = openTempStore();
+      const blocker = net.createServer();
+      await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+      const address = blocker.address();
+      const taken = typeof address === 'object' && address !== null ? address.port : 0;
+      let first = true;
+      const picker = async (): Promise<number> => {
+        if (first) {
+          first = false;
+          return taken;
+        }
+        return freeLoopbackPort();
+      };
+      try {
+        const started = await startServerUntilListening(temp.indexPath, picker);
+        expect(started.port).not.toBe(taken);
+        expect(started.line).toContain(`Serving on http://127.0.0.1:${started.port}`);
+        expect(started.code).toBe(0);
+      } finally {
+        await new Promise<void>((resolve) => blocker.close(() => resolve()));
+        temp.cleanup();
       }
-      expect(out.join('')).toContain(`Serving on http://127.0.0.1:${port}`);
-      controller.abort();
-      expect(await running).toBe(0);
+    },
+  );
+
+  it('fails loudly when the server exits for another reason', { timeout: 30_000 }, async () => {
+    // Only a bind that lost the race for the port is retried. An empty
+    // index with auto-sync off is the CLI's own "run `cfr-free sync`
+    // first" failure (exit 3), and a retry must not swallow it: the
+    // failure names the code and carries the CLI's own explanation — the
+    // words of that explanation are the CLI's, so the assertion pins the
+    // code and the fact that the explanation is there, not the wording.
+    const temp = openTempStore({ seed: false });
+    try {
+      await expect(startServerUntilListening(temp.indexPath)).rejects.toThrow(
+        /the server exited with code 3 .* is empty/,
+      );
     } finally {
       temp.cleanup();
     }
