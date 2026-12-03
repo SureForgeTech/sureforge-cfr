@@ -387,6 +387,21 @@ describe('the title-scoped section read', () => {
     }
   });
 
+  it('resolves a four-digit-part citation against its own title', () => {
+    const temp = openTempStore({
+      sections: [
+        makeSection({ title: 12, citation: '1026.1', part: '1026', text: 'Title 12 body.' }),
+      ],
+    });
+    try {
+      const section = serviceOver(temp).getSection('12 CFR 1026.1');
+      expect(section.title).toBe(12);
+      expect(section.citation).toBe('1026.1');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('refuses a citation that names a different title than the read asked for', () => {
     const temp = openMultiTitleStore();
     try {
@@ -656,6 +671,22 @@ describe('the title-named citation parser', () => {
       kind: 'appendix',
       citation: 'Appendix A to Part 70',
       title: 32,
+    });
+  });
+
+  it('reads a four-digit part — the first second title', () => {
+    // Title 38's parts stop at three digits; Title 12's do not (Regulation
+    // Z is part 1026). The body parser capped the part at three digits, so
+    // `12 CFR 1026.1` did not parse — the follow-up recorded in #262's body.
+    expect(normalizeTitledCitation('12 CFR 1026.1')).toEqual({
+      kind: 'section',
+      citation: '1026.1',
+      title: 12,
+    });
+    expect(normalizeTitledCitation('12 CFR § 1026.1')).toEqual({
+      kind: 'section',
+      citation: '1026.1',
+      title: 12,
     });
   });
 
