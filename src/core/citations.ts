@@ -11,8 +11,14 @@ export interface TitledCitation {
   readonly title: number;
 }
 
-/** `4.125`, `4.124a`, `17.103` … (section numbers within a part). */
-const SECTION_RE = /^\d{1,3}\.\d{1,4}[a-z]{0,3}$/i;
+/**
+ * `4.125`, `4.124a`, `17.103`, `1026.1` … (section numbers within a part).
+ *
+ * The part runs to four digits: Title 38's parts stop at three, but the
+ * first second title does not — Title 12's Regulation Z is part 1026, so
+ * `12 CFR 1026.1` must parse (the follow-up recorded in #262's body).
+ */
+const SECTION_RE = /^\d{1,4}\.\d{1,4}[a-z]{0,3}$/i;
 const MAX_CITATION_LENGTH = 120;
 
 /** The CFR titles eCFR serves (49 titles plus the reserved ones). */
