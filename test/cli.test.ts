@@ -234,6 +234,19 @@ describe("the wait for the server's URL line", () => {
     expect(controller.signal.aborted).toBe(true);
     expect(settled).toBe(true);
   });
+
+  it('returns even when the server never exits', { timeout: 10_000 }, async () => {
+    // The 2-second bound in stopServer is what keeps a wait that threw
+    // from waiting for a shutdown that may never come. Without the bound
+    // this test hangs and fails on its own timeout — the pin the bound
+    // did not have (review finding on #291).
+    const controller = new AbortController();
+    const never = new Promise<number>(() => undefined);
+    const started = Date.now();
+    await stopServer(controller, never);
+    expect(controller.signal.aborted).toBe(true);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
 });
 
 describe('parseArgs', () => {
@@ -467,7 +480,7 @@ describe('main', () => {
     const temp = openTempStore({ seed: false });
     try {
       await expect(startServerUntilListening(temp.indexPath)).rejects.toThrow(
-        /the server exited with code 3 .* is empty/,
+        /the server exited with code 3 before it printed its URL: \S/,
       );
     } finally {
       temp.cleanup();
