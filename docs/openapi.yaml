@@ -412,7 +412,7 @@ paths:
           in: query
           required: false
           description: 'The CFR title to read within — a title number (e.g. 32). If omitted, the read uses the title named in the citation or defaults to Title 38. A miss returns 404 not_found. On an untitled miss, the message names any other stored titles holding the citation and suggests passing title=N. The value `all` is reserved for searches.'
-          schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
+          schema: { type: string, pattern: '^([1-9]|[1-4][0-9]|50)$' }
     head:
       summary: Headers-only section probe
       responses:
@@ -440,7 +440,7 @@ paths:
           in: query
           required: false
           description: 'The CFR title to read within — a title number (e.g. 32). If omitted, the read uses the title named in the citation or defaults to Title 38. A miss returns 404 not_found. On an untitled miss, the message names any other stored titles holding the citation and suggests passing title=N. The value `all` is reserved for searches.'
-          schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
+          schema: { type: string, pattern: '^([1-9]|[1-4][0-9]|50)$' }
   /api/v1/browse:
     # source: src/titan/http-server.ts#dispatch (router), handleBrowse (revalidatable send)
     get:
@@ -866,7 +866,7 @@ components:
         notice:
           {
             type: [string, 'null'],
-            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. Null when neither applies.',
+            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. Null when neither applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
           }
         matchedTerms:
           type: array
