@@ -577,6 +577,7 @@ export class CFRService {
   }
 
   private searchIndexed(input: SearchInput): SearchResponse {
+    this.partTitles.clear();
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
     // The scope is the SERVICE's decision: an absent title means Title 38
     // (the wire-compatible default), `all` means every stored title.
@@ -1016,7 +1017,7 @@ export class CFRService {
   }
 
   /**
-   * Build (once per title) and return the memoised part-number →
+   * Build (once per title per search) and return the memoised part-number →
    * display-title map for ONE title.
    *
    * Each title carries its own structure tree (`title.<N>.structure_json`);

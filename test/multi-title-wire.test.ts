@@ -567,6 +567,34 @@ describe('the display form and the source URLs', () => {
     }
   });
 
+  it('uses the new part title on a search after the index is replaced', () => {
+    const temp = openMultiTitleStore();
+    const writer = Store.open(temp.indexPath);
+    try {
+      const service = serviceOver(temp);
+      const input = { query: '32 CFR 70.1', title: 32 };
+      expect(service.search(input).hits[0]?.partTitle).toBe('Discharge Review Board Procedures');
+      const structure = JSON.stringify(TITLE_32_STRUCTURE).replace(
+        'Part 70—Discharge Review Board Procedures',
+        'Part 70—Revised Procedures',
+      );
+      writer.replaceTitleWithBaseline(
+        32,
+        TITLE_32_SECTIONS,
+        '2026-10-10',
+        { 'title.32.structure_json': structure },
+        () => undefined,
+      );
+      expect(service.search(input).hits[0]).toMatchObject({
+        issueDate: '2026-10-10',
+        partTitle: 'Revised Procedures',
+      });
+    } finally {
+      writer.close();
+      temp.cleanup();
+    }
+  });
+
   it('names the title in a non-38 appendix display citation and reads it back', () => {
     const temp = openMultiTitleStore();
     try {
