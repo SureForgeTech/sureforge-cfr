@@ -506,7 +506,7 @@ export function registerTools(
         'sections in this title cite this one, overall and narrowed to the same part and subject group. ' +
         'That vector is diagnostic output only — it never affects search ranking or candidate sets. ' +
         `The body is capped at ${PROVISION_TEXT_CAP} characters; a body that was cut sets \`truncated: true\`, ` +
-        'and the truncated text is incomplete — read the rest from the sourceUrl. ' +
+        'and the truncated text is incomplete — read the rest from sourceUrlAtIndexDate. ' +
         UNTRUSTED_DATA_NOTE,
       inputSchema: {
         citation: z.string().min(1).max(120).describe('the citation to read, e.g. "38 CFR 4.125"'),
