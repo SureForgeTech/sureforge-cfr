@@ -95,6 +95,8 @@ const searchOutputSchema = z.object({
       citationDisplay: z.string(),
       sourceUrl: z.string(),
       sourceUrlAtIndexDate: z.string(),
+      issueDate: z.string(),
+      indexStale: z.boolean(),
       direct: z.boolean(),
       heading: z.string(),
       part: z.string().nullable(),

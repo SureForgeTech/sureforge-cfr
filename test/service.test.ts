@@ -688,7 +688,8 @@ describe('CFRService citation-direct search', () => {
         /^https:\/\/www\.ecfr\.gov\/on\/\d{4}-\d{2}-\d{2}\//,
       );
       expect(hit?.sourceUrlAtIndexDate).toContain(result.indexIssueDate ?? '');
-      expect(hit).not.toHaveProperty('issueDate');
+      expect(hit?.issueDate).toBe(result.indexIssueDate);
+      expect(hit?.indexStale).toBe(result.indexStale);
     });
   });
 

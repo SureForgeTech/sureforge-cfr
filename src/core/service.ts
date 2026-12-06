@@ -96,7 +96,9 @@ export interface SearchInput {
 }
 
 /** A search hit dressed for human/legal consumption. */
-export interface PresentedHit extends Omit<SearchHit, 'issueDate'> {
+export interface PresentedHit extends SearchHit {
+  /** True when this hit's title was last synced beyond the freshness limit. */
+  readonly indexStale: boolean;
   /**
    * The CFR title this hit belongs to — inherited from the store's row, so
    * a hit in a cross-title search says which authority it came from.
@@ -139,9 +141,9 @@ export interface SearchResponse {
    */
   readonly matchMode: MatchMode;
   readonly hits: readonly PresentedHit[];
-  /** Issue date of the local index backing these results. */
+  /** Indexed issue date for one title; null when the returned hits have no common date. */
   readonly indexIssueDate: string | null;
-  /** True when the local index is older than CFR_MAX_AGE_DAYS. */
+  /** True when the named index, or any returned hit's title, is stale. */
   readonly indexStale: boolean;
   /** Stale-index warning and out-of-scope citation guidance, when applicable. */
   readonly notice: string | null;
@@ -525,9 +527,11 @@ function excerpt(text: string): string {
 }
 
 /** Stale-index warning shared by search and section reads. */
-function noticeFor(status: IndexStatus, scope: TitleScope): string | null {
+function noticeFor(
+  status: Pick<IndexStatus, 'issueDate' | 'syncedAt' | 'stale' | 'maxAgeDays'>,
+  title: number,
+): string | null {
   if (!status.stale) return null;
-  const title = scope === 'all' ? '<title>' : scope;
   return (
     `local index is stale (issue date ${status.issueDate ?? 'unknown'}, ` +
     `synced ${status.syncedAt ?? 'never'}, limit ${status.maxAgeDays} days) — ` +
@@ -602,7 +606,7 @@ export class CFRService {
       if (page === 1) hits = [...pins, ...hits];
     }
 
-    const status = this.status();
+    const freshness = this.searchFreshness(scope, hits);
     const groundingTerms = grounding(queryTerms(query), hits);
     return {
       query,
@@ -611,9 +615,8 @@ export class CFRService {
       total,
       matchMode: outcome.matchMode,
       hits,
-      indexIssueDate: status.issueDate,
-      indexStale: status.stale,
-      notice: [noticeFor(status, scope), scopeNotice].filter(Boolean).join('. ') || null,
+      ...freshness,
+      notice: [freshness.notice, scopeNotice].filter(Boolean).join('. ') || null,
       matchedTerms: groundingTerms.matchedTerms,
       unmatchedTerms: groundingTerms.unmatchedTerms,
     };
@@ -688,17 +691,17 @@ export class CFRService {
 
   /** Attach display citation, source URL, direct flag, and inResults to a raw hit. */
   private presentHit(hit: SearchHit, direct: boolean, inResults = true): PresentedHit {
-    const { issueDate, ...rest } = hit;
     const kind = kindForCitation(hit.citation);
     const partTitleValue =
       hit.part === null || hit.part === undefined
         ? null
         : (this.partTitleMap(hit.title).get(hit.part) ?? null);
     return {
-      ...rest,
+      ...hit,
+      indexStale: this.indexFreshness(hit.title).stale,
       citationDisplay: displayCitation(kind, hit.citation, hit.title),
       sourceUrl: sourceUrlFor(hit.citation, kind, hit.title),
-      sourceUrlAtIndexDate: datedSourceUrlFor(hit.citation, kind, issueDate, hit.title),
+      sourceUrlAtIndexDate: datedSourceUrlFor(hit.citation, kind, hit.issueDate, hit.title),
       direct,
       inResults,
       partTitle: partTitleValue,
@@ -818,7 +821,7 @@ export class CFRService {
     }
     const scope = requested === undefined ? normalized.title : requested;
     const row = this.resolveSection(normalized.citation, normalized.kind, scope);
-    const status = this.status();
+    const status = this.indexFreshness(row.title);
     return {
       title: row.title,
       citation: row.citation,
@@ -883,27 +886,60 @@ export class CFRService {
    * counting them here would report a healthy index as drifted.
    */
   status(): IndexStatus {
-    const issueDate = this.store.getMeta('issue_date');
-    const syncedAt = this.store.getMeta('synced_at');
     const sections = this.store.countSections(DEFAULT_TITLE);
-    const appendices = Number(this.store.getMeta('appendices_count') ?? '0');
-    let stale = true;
-    if (syncedAt !== null) {
-      const ageMs = Date.now() - Date.parse(syncedAt);
-      stale = !Number.isFinite(ageMs) || ageMs > this.maxAgeDays * 24 * 60 * 60 * 1000;
-    }
     return {
-      issueDate,
-      syncedAt,
+      ...this.indexFreshness(DEFAULT_TITLE),
       sections,
-      appendices,
-      stale,
-      maxAgeDays: this.maxAgeDays,
+      appendices: Number(this.store.getMeta('appendices_count') ?? '0'),
       parserVersion: this.store.getMeta('parser_version'),
       structureDrift: this.structureDrift(sections),
       lastChanges: this.lastChanges(),
       corpusHash: this.store.getMeta('corpus_hash'),
     };
+  }
+
+  private searchFreshness(
+    scope: TitleScope,
+    hits: readonly PresentedHit[],
+  ): Pick<SearchResponse, 'indexIssueDate' | 'indexStale' | 'notice'> {
+    if (scope !== 'all') {
+      const status = this.indexFreshness(scope);
+      return {
+        indexIssueDate: status.issueDate,
+        indexStale: status.stale,
+        notice: noticeFor(status, scope),
+      };
+    }
+
+    const hitDates = new Set(hits.map((hit) => hit.issueDate));
+    const staleTitles = [...new Set(hits.filter((hit) => hit.indexStale).map((hit) => hit.title))];
+    staleTitles.sort((a, b) => a - b);
+    const indexStale = staleTitles.length > 0;
+    return {
+      indexIssueDate: hitDates.size === 1 ? (hits[0]?.issueDate ?? null) : null,
+      indexStale,
+      notice: indexStale
+        ? 'local index is stale for returned CFR title(s): ' +
+          staleTitles.join(', ') +
+          '. Verify against the current eCFR before relying on this text. For a past date use ' +
+          '/on/<YYYY-MM-DD>/title-<title>/section-<citation>'
+        : null,
+    };
+  }
+
+  private indexFreshness(
+    title: number,
+  ): Pick<IndexStatus, 'issueDate' | 'syncedAt' | 'stale' | 'maxAgeDays'> {
+    // Title 38's legacy keys also support snapshots built before multi-title sync.
+    const prefix = title === DEFAULT_TITLE ? '' : `title.${title}.`;
+    const issueDate = this.store.getMeta(prefix + 'issue_date');
+    const syncedAt = this.store.getMeta(prefix + 'synced_at');
+    let stale = true;
+    if (syncedAt !== null) {
+      const ageMs = Date.now() - Date.parse(syncedAt);
+      stale = !Number.isFinite(ageMs) || ageMs > this.maxAgeDays * 24 * 60 * 60 * 1000;
+    }
+    return { issueDate, syncedAt, stale, maxAgeDays: this.maxAgeDays };
   }
 
   /** Parsed sync-change record; corrupted meta degrades to null, never throws. */

@@ -861,8 +861,12 @@ components:
         hits:
           type: array
           items: { $ref: '#/components/schemas/SearchHit' }
-        indexIssueDate: { type: [string, 'null'] }
-        indexStale: { type: boolean }
+        indexIssueDate:
+          type: [string, 'null']
+          description: The selected title's index issue date, or the common issue date of returned hits in an all-titles search. Null when unavailable or when returned hits have different dates.
+        indexStale:
+          type: boolean
+          description: Whether the selected title's index is stale, or whether any returned hit in an all-titles search comes from a stale index.
         notice:
           {
             type: [string, 'null'],
@@ -895,6 +899,8 @@ components:
         - citationDisplay
         - sourceUrl
         - sourceUrlAtIndexDate
+        - issueDate
+        - indexStale
         - direct
         - inResults
         - partTitle
@@ -922,6 +928,8 @@ components:
             format: uri,
             description: 'The same provision at the index issue date: the URL that proves which revision the text was read at. `sourceUrl` is the CURRENT text.',
           }
+        issueDate: { type: string, description: Indexed issue date of this hit's provision. }
+        indexStale: { type: boolean, description: Whether the index for this hit's title is stale. }
         direct: { type: boolean, description: Pinned hit (query was this citation). }
         inResults:
           {
