@@ -1,10 +1,11 @@
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
 import { normalizeCitation, normalizeTitledCitation } from '../src/core/citations.js';
 import { CFRService } from '../src/core/service.js';
+import { Store } from '../src/core/store.js';
 import type { RawSection } from '../src/core/xml.js';
 import { buildMcpServer } from '../src/mcp/server.js';
 import { createHttpServer } from '../src/titan/http-server.js';
@@ -31,6 +32,7 @@ import {
  */
 
 const ISSUE_DATE = '2026-10-09';
+const TITLE_32_ISSUE_DATE = '2026-10-08';
 
 /** Title 38's rows: the shared fixture set plus a provision Title 32 also has. */
 const TITLE_38_SECTIONS: RawSection[] = [
@@ -105,8 +107,11 @@ function openMultiTitleStore(): TempStore {
   temp.store.replaceTitleWithBaseline(
     32,
     TITLE_32_SECTIONS,
-    ISSUE_DATE,
-    { 'title.32.structure_json': JSON.stringify(TITLE_32_STRUCTURE) },
+    TITLE_32_ISSUE_DATE,
+    {
+      'title.32.structure_json': JSON.stringify(TITLE_32_STRUCTURE),
+      'title.32.synced_at': new Date().toISOString(),
+    },
     () => undefined,
   );
   return temp;
@@ -139,6 +144,126 @@ describe('the title-scoped search', () => {
       temp.cleanup();
     }
   });
+
+  it.each([32, 38])(
+    'reports freshness from each indexed title when Title %i is stale',
+    (staleTitle) => {
+      const temp = openMultiTitleStore();
+      try {
+        const service = serviceOver(temp);
+        const title38Date = temp.store.getMeta('issue_date');
+        expect(title38Date).not.toBe(TITLE_32_ISSUE_DATE);
+        temp.store.setMeta(
+          staleTitle === 32 ? 'title.32.synced_at' : 'synced_at',
+          '2020-01-01T00:00:00Z',
+        );
+        const search = service.search({ query: '70.1', title: 32 });
+        expect(search).toMatchObject({
+          indexIssueDate: TITLE_32_ISSUE_DATE,
+          indexStale: staleTitle === 32,
+        });
+        const section = service.getSection('32 CFR 70.1');
+        expect(section.indexStale).toBe(staleTitle === 32);
+        expect(section.notice === null).toBe(staleTitle !== 32);
+        const mixed = service.search({ query: '70.1', title: 'all' });
+        expect(mixed.indexIssueDate).toBeNull();
+        expect(mixed.indexStale).toBe(true);
+        expect(mixed.notice).toContain('CFR title(s): ' + staleTitle);
+        expect(mixed.hits).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              title: 32,
+              issueDate: TITLE_32_ISSUE_DATE,
+              indexStale: staleTitle === 32,
+            }),
+            expect.objectContaining({
+              title: 38,
+              issueDate: title38Date,
+              indexStale: staleTitle === 38,
+            }),
+          ]),
+        );
+      } finally {
+        temp.cleanup();
+      }
+    },
+  );
+
+  it('evaluates a search at one instant across the freshness cutoff', () => {
+    const temp = openMultiTitleStore();
+    const syncedAt = '2026-10-08T00:00:00Z';
+    const cutoff = Date.parse('2026-10-15T00:00:00Z');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(cutoff);
+    const readMeta = temp.store.getMeta.bind(temp.store);
+    const meta = vi.spyOn(temp.store, 'getMeta').mockImplementation((key) => {
+      const value = readMeta(key);
+      if (key === 'title.32.synced_at') clock.mockReturnValue(cutoff + 1);
+      return value;
+    });
+    try {
+      temp.store.setMeta('title.32.synced_at', syncedAt);
+      const result = serviceOver(temp).search({ query: '32 CFR 70.1', title: 32 });
+      expect(result.indexStale).toBe(false);
+      expect(result.hits[0]?.indexStale).toBe(false);
+      expect(serviceOver(temp).search({ query: '32 CFR 70.1', title: 32 }).indexStale).toBe(true);
+    } finally {
+      meta.mockRestore();
+      clock.mockRestore();
+      temp.cleanup();
+    }
+  });
+
+  it.each(['search', 'section'] as const)(
+    'pairs %s text with the same sync revision',
+    (operation) => {
+      const temp = openMultiTitleStore();
+      const writer = Store.open(temp.indexPath);
+      const freshDate = '2026-10-10';
+      const readMeta = temp.store.getMeta.bind(temp.store);
+      const meta = vi.spyOn(temp.store, 'getMeta');
+      try {
+        temp.store.setMeta('title.32.synced_at', '2020-01-01T00:00:00Z');
+        meta.mockImplementation((key) => {
+          if (key === 'title.32.issue_date') {
+            meta.mockRestore();
+            writer.replaceTitleWithBaseline(
+              32,
+              [makeSection({ citation: '70.1', part: '70', heading: 'Updated heading.' })],
+              freshDate,
+              { 'title.32.synced_at': new Date().toISOString() },
+              () => undefined,
+            );
+          }
+          return readMeta(key);
+        });
+
+        const service = serviceOver(temp);
+        if (operation === 'search') {
+          const result = service.search({ query: '32 CFR 70.1', title: 32 });
+          expect(result).toMatchObject({ indexIssueDate: TITLE_32_ISSUE_DATE, indexStale: true });
+          expect(result.hits[0]).toMatchObject({
+            issueDate: TITLE_32_ISSUE_DATE,
+            indexStale: true,
+          });
+        } else {
+          expect(service.getSection('32 CFR 70.1')).toMatchObject({
+            issueDate: TITLE_32_ISSUE_DATE,
+            heading: 'Discharge review board procedures.',
+            indexStale: true,
+          });
+        }
+        expect(service.getSection('32 CFR 70.1')).toMatchObject({
+          issueDate: freshDate,
+          heading: 'Updated heading.',
+          indexStale: false,
+        });
+      } finally {
+        meta.mockRestore();
+        writer.close();
+        temp.cleanup();
+      }
+    },
+  );
 
   it('labels every hit of an all-titles search', () => {
     const temp = openMultiTitleStore();
@@ -265,7 +390,7 @@ describe('the title-scoped search', () => {
   it('uses the search scope or provision title in stale notices', () => {
     const temp = openMultiTitleStore();
     try {
-      temp.store.setMeta('synced_at', '2020-01-01T00:00:00Z');
+      temp.store.setMeta('title.32.synced_at', '2020-01-01T00:00:00Z');
       const service = serviceOver(temp);
       const query = 'discharge procedures';
       expect(service.search({ query, title: 32 }).notice).toContain(
@@ -433,11 +558,39 @@ describe('the display form and the source URLs', () => {
       expect(hit?.citationDisplay).toBe('32 CFR § 70.1');
       expect(hit?.sourceUrl).toBe('https://www.ecfr.gov/current/title-32/section-70.1');
       expect(hit?.sourceUrlAtIndexDate).toBe(
-        `https://www.ecfr.gov/on/${ISSUE_DATE}/title-32/section-70.1`,
+        `https://www.ecfr.gov/on/${TITLE_32_ISSUE_DATE}/title-32/section-70.1`,
       );
       // The part title comes from the hit's OWN title's structure tree.
       expect(hit?.partTitle).toBe('Discharge Review Board Procedures');
     } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('uses the new part title on a search after the index is replaced', () => {
+    const temp = openMultiTitleStore();
+    const writer = Store.open(temp.indexPath);
+    try {
+      const service = serviceOver(temp);
+      const input = { query: '32 CFR 70.1', title: 32 };
+      expect(service.search(input).hits[0]?.partTitle).toBe('Discharge Review Board Procedures');
+      const structure = JSON.stringify(TITLE_32_STRUCTURE).replace(
+        'Part 70—Discharge Review Board Procedures',
+        'Part 70—Revised Procedures',
+      );
+      writer.replaceTitleWithBaseline(
+        32,
+        TITLE_32_SECTIONS,
+        '2026-10-10',
+        { 'title.32.structure_json': structure },
+        () => undefined,
+      );
+      expect(service.search(input).hits[0]).toMatchObject({
+        issueDate: '2026-10-10',
+        partTitle: 'Revised Procedures',
+      });
+    } finally {
+      writer.close();
       temp.cleanup();
     }
   });
@@ -486,7 +639,7 @@ describe('the display form and the source URLs', () => {
       const section = serviceOver(temp).getSection('70.1', 32);
       expect(section.sourceUrl).toBe('https://www.ecfr.gov/current/title-32/section-70.1');
       expect(section.sourceUrlAtIndexDate).toBe(
-        `https://www.ecfr.gov/on/${ISSUE_DATE}/title-32/section-70.1`,
+        `https://www.ecfr.gov/on/${TITLE_32_ISSUE_DATE}/title-32/section-70.1`,
       );
     } finally {
       temp.cleanup();
@@ -507,9 +660,15 @@ describe('the MCP surface', () => {
         arguments: { query: 'discharge procedures', title: 32 },
       })) as { isError?: boolean; structuredContent?: Record<string, unknown> };
       expect(result.isError).toBeFalsy();
-      const hits = result.structuredContent?.['hits'] as Array<{ title: number }>;
+      expect(result.structuredContent).toMatchObject({
+        indexIssueDate: TITLE_32_ISSUE_DATE,
+        indexStale: false,
+      });
+      const hits = result.structuredContent?.['hits'] as unknown[];
       expect(hits.length).toBeGreaterThan(0);
-      expect(hits.every((hit) => hit.title === 32)).toBe(true);
+      for (const hit of hits) {
+        expect(hit).toMatchObject({ title: 32, issueDate: TITLE_32_ISSUE_DATE, indexStale: false });
+      }
     } finally {
       await client.close();
       await server.close();
