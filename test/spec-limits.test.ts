@@ -79,7 +79,7 @@ describe('the limits SPEC.md states', () => {
     // implementation has `spawnSync` in `scripts/` — with an explicit
     // exemption for one file. The scope is checked against the code: the
     // tree the claim covers really has none, and the scripts that do are
-    // named, so a fourth one cannot appear without the specification
+    // named, so another cannot appear without the specification
     // moving with it.
     const srcFiles = readdirSync(SRC_DIR, { recursive: true, withFileTypes: true }).filter(
       (entry) => entry.isFile(),

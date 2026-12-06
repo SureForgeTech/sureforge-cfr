@@ -48,6 +48,7 @@
     "scan": "bash tools/security-scan.sh",
     "scan:strict": "bash tools/security-scan.sh --strict",
     "scan:audit": "npm audit --audit-level=high --omit=dev",
+    "verify:consumer": "node scripts/verify-consumer.mjs",
     "validate": "bash scripts/validate.sh",
     "review": "node tools/llm-review.mjs",
     "review:spec": "node tools/llm-review.mjs docs/SPEC.md",
