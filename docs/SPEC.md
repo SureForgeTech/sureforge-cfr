@@ -505,6 +505,10 @@ Machine-readable contract: [`docs/openapi.yaml`](openapi.yaml) (OpenAPI 3.1, der
 
 ## 6. MCP tools (all read-only annotations)
 
+Configured title slices can use hyphenated section identifiers in search
+and section lookup, including FAR `48 CFR § 52.212-5` and DFARS
+`48 CFR § 252.204-7012`.
+
 The MCP research and claim-evaluation prompts cite the indexed text using
 the returned dated URL and issue date. The claim-evaluation prompt uses
 the historical read and its returned URL for date-sensitive questions,
