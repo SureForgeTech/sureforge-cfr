@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  accessSync,
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -42,7 +49,7 @@ async function seedDemo(packagePath, database) {
   }
 }
 
-async function smoke(packagePath, database, version) {
+async function smoke(entryPoint, database, version) {
   const client = new Client({ name: 'cfr-free-release-smoke', version: '1.0.0' });
   // Reject any attempted upstream fetch while exercising the offline reads.
   const fetchGuard =
@@ -52,7 +59,7 @@ async function smoke(packagePath, database, version) {
     );
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: ['--import', fetchGuard, join(packagePath, 'dist/cli.js'), 'mcp'],
+    args: ['--import', fetchGuard, entryPoint, 'mcp'],
     env: { CFR_INDEX_PATH: database, CFR_AUTO_SYNC: '0', CFR_REFRESH_HOURS: '0' },
   });
   try {
@@ -88,23 +95,27 @@ async function smoke(packagePath, database, version) {
 
 const temp = mkdtempSync(join(tmpdir(), 'cfr-free-consumer-'));
 try {
+  copyFileSync(tarball, join(temp, 'candidate.tgz'));
   const manifest = {
     name: 'cfr-free-consumer-smoke',
     version: '1.0.0',
     private: true,
-    dependencies: { 'cfr-free': pathToFileURL(tarball).href },
+    dependencies: { 'cfr-free': 'file:./candidate.tgz' },
   };
   writeFileSync(join(temp, 'package.json'), JSON.stringify(manifest) + '\n');
   npm(temp, ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund']);
   npm(temp, ['audit', '--omit=dev', '--audit-level=high']);
   npm(temp, ['ci', '--omit=dev', '--ignore-scripts', '--no-audit', '--no-fund']);
   const installed = join(temp, 'node_modules', 'cfr-free');
-  const { name, version } = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
+  const { name, version, bin } = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8'));
   assert.equal(name, 'cfr-free');
   assert.equal(typeof version, 'string');
+  assert.equal(bin?.[name], 'dist/cli.js');
+  const launcher = process.platform === 'win32' ? 'cfr-free.cmd' : 'cfr-free';
+  accessSync(join(temp, 'node_modules', '.bin', launcher));
   const database = join(temp, 'fixture.sqlite');
   await seedDemo(installed, database);
-  await smoke(installed, database, version);
+  await smoke(join(installed, bin[name]), database, version);
   const billOfMaterials = npm(temp, ['sbom', '--omit=dev', '--sbom-format=cyclonedx'], true);
   assert(
     JSON.parse(billOfMaterials).components.some(
