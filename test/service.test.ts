@@ -678,6 +678,30 @@ describe('CFRService.listParts', () => {
 });
 
 describe('CFRService citation-direct search', () => {
+  it('round-trips a FAR citation through the scoped search and section lookup', () => {
+    const temp = openTempStore();
+    try {
+      const citation = '52.212-5';
+      temp.store.replaceTitleWithBaseline(
+        48,
+        [makeSection({ citation, part: '52', path: '/title:48/chapter:1/part:52' })],
+        '2026-10-09',
+        {},
+        () => undefined,
+      );
+      const service = new CFRService(temp.store, 7);
+      const hit = service.search({ query: '48 CFR § ' + citation, title: 48 }).hits[0];
+      expect(hit).toMatchObject({ citation, direct: true, title: 48 });
+      expect(service.getSection(hit?.citationDisplay ?? '')).toMatchObject({
+        citation,
+        title: 48,
+        sourceUrl: 'https://www.ecfr.gov/current/title-48/section-52.212-5',
+      });
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('carries the dated verification URL on every hit, not only the current one', () => {
     withService((service) => {
       const result = service.search({ query: '38 CFR 4.130' });

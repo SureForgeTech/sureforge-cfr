@@ -19,6 +19,8 @@ export interface TitledCitation {
  * `12 CFR 1026.1` must parse (the follow-up recorded in #262's body).
  */
 const SECTION_RE = /^\d{1,4}\.\d{1,4}[a-z]{0,3}$/i;
+// FAR and DFARS identifiers can have a numeric suffix after a hyphen.
+const HYPHEN_SUFFIX_RE = /^\d{1,4}[a-z]{0,3}$/i;
 const MAX_CITATION_LENGTH = 120;
 
 /** The CFR titles eCFR serves (49 titles plus the reserved ones). */
@@ -45,7 +47,9 @@ function parseCitationBody(text: string): ParsedCitation | null {
   // P1-03). The optional dots are per letter and flat, so no ReDoS shape.
   const withoutSection = text.replace(/^§\s*/, '');
   const candidate = withoutSection.replace(/\.$/, '').trim();
-  if (!SECTION_RE.test(candidate)) return null;
+  const [base = '', suffix, ...extra] = candidate.split('-');
+  if (!SECTION_RE.test(base) || extra.length > 0) return null;
+  if (suffix !== undefined && !HYPHEN_SUFFIX_RE.test(suffix)) return null;
   return { kind: 'section', citation: candidate.toLowerCase() };
 }
 
