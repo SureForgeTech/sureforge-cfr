@@ -1,4 +1,4 @@
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { CFRService } from '../core/service.js';

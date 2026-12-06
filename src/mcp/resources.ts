@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { ProtocolError, ProtocolErrorCode, type McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Logger } from '../logger.js';
 import { CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
@@ -17,7 +16,7 @@ import { UNTRUSTED_DATA_NOTE } from './posture.js';
  * inventing tool arguments; the prompt encodes the canonical
  * search → read → cite workflow. No network access happens in any handler.
  * Resource read failures follow the tools' convention: log the full detail
- * server-side, then rethrow as `McpError(InternalError, clientSafeMessage(error))`
+ * server-side, then rethrow as `ProtocolError(InternalError, clientSafeMessage(error))`
  * — the SDK's request layer serializes only `code` + `message` onto the wire
  * (never a stack or raw store body), so the client sees exactly the sanitized
  * text (guidance from `ServiceError`/`StructureError` verbatim; everything
@@ -78,7 +77,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
         logger.error('resource index-status failed', {
           message: error instanceof Error ? error.message : String(error),
         });
-        throw new McpError(ErrorCode.InternalError, clientSafeMessage(error));
+        throw new ProtocolError(ProtocolErrorCode.InternalError, clientSafeMessage(error));
       }
     },
   );
@@ -100,7 +99,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
         logger.error('resource title38-parts failed', {
           message: error instanceof Error ? error.message : String(error),
         });
-        throw new McpError(ErrorCode.InternalError, clientSafeMessage(error));
+        throw new ProtocolError(ProtocolErrorCode.InternalError, clientSafeMessage(error));
       }
     },
   );
@@ -137,7 +136,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
         logger.error('resource title38-definitions failed', {
           message: error instanceof Error ? error.message : String(error),
         });
-        throw new McpError(ErrorCode.InternalError, clientSafeMessage(error));
+        throw new ProtocolError(ProtocolErrorCode.InternalError, clientSafeMessage(error));
       }
     },
   );
