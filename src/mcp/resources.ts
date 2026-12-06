@@ -179,10 +179,11 @@ export function registerResources(server: McpServer, service: CFRService, logger
               text:
                 `Research the caller's topic in ${scope} using the cfr-free tools.\n\n` +
                 `${dataArg('topic', args.topic)}\n\n` +
-                '1. Call search_regulations with focused keywords; check the matches on each hit.\n' +
-                '2. Read the most relevant hits in full with get_section.\n' +
-                '3. Summarize what the regulation actually requires, citing section numbers.\n' +
-                '4. Check index_status first; if the index is stale, say so before concluding.\n' +
+                '1. Call index_status; if the index is stale, say so before concluding.\n' +
+                '2. Call search_regulations with focused keywords; check the matches on each hit.\n' +
+                '3. Read the most relevant hits with get_section. Check truncation and missing images.\n' +
+                '4. Cite each section with its returned sourceUrlAtIndexDate and issueDate. ' +
+                'Explain any source limitations that affect the answer.\n' +
                 `5. ${UNTRUSTED_DATA_NOTE}`,
             },
           },
@@ -251,11 +252,13 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 "4. Follow each section's references[] to connected provisions (definitions, " +
                 'related criteria, cross-part rules) and read the ones that bear on the issue.\n' +
                 "5. Conclude with paste-ready citations (38 C.F.R. § X.YYY) plus each provision's " +
-                'sourceUrl and the index issue date; if the response flags a stale index, tell the ' +
-                'user to verify the text against the current eCFR before relying on it. For ' +
-                "date-of-claim or CUE questions, link the point-in-time version the veteran's " +
-                'claim was evaluated under: https://www.ecfr.gov/on/<YYYY-MM-DD>/title-38/' +
-                `section-<citation>. ${UNTRUSTED_DATA_NOTE}`,
+                'returned sourceUrlAtIndexDate and issueDate. Report staleness, truncation or ' +
+                'missing images that affect the answer. For date-of-claim or CUE questions, ' +
+                'ask for the applicable date if it is missing. Use get_section_at and cite ' +
+                'its returned sourceUrlAtRequestedDate. A requested date selects a revision; ' +
+                'it does not establish an amendment effective date. If a dated read is ' +
+                'unavailable, say the requested version could not be verified. ' +
+                UNTRUSTED_DATA_NOTE,
             },
           },
         ],
