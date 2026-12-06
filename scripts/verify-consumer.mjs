@@ -70,7 +70,6 @@ async function smoke(entryPoint, database, version) {
     assert(tools.some(({ name }) => name === 'get_section'));
     const search = await client.callTool(
       { name: 'search_regulations', arguments: { query: '38 CFR 4.130' } },
-      undefined,
       { timeout: 15_000 },
     );
     assert.equal(Boolean(search.isError), false);
@@ -78,7 +77,6 @@ async function smoke(entryPoint, database, version) {
     assert.equal(hit?.citation, '4.130');
     const section = await client.callTool(
       { name: 'get_section', arguments: { citation: hit.citationDisplay } },
-      undefined,
       { timeout: 15_000 },
     );
     assert.equal(Boolean(section.isError), false);
