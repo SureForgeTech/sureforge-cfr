@@ -669,6 +669,9 @@ describe('MCP server (in-memory transport)', () => {
     expect(text).toContain('get_section_at');
     expect(text).toContain('sourceUrlAtRequestedDate');
     expect(text).toContain('requested version could not be verified');
+    expect(text).toContain('Use the index only to find candidate citations');
+    expect(text).toContain('quote and cite only from a successful dated read');
+    expect(text).toContain('withhold the historical conclusion');
 
     const unanchored = await client.getPrompt({
       name: 'cfr_claim_evaluation',
@@ -676,7 +679,7 @@ describe('MCP server (in-memory transport)', () => {
     });
     const unanchoredText = (unanchored.messages[0]?.content as { text?: string }).text ?? '';
     expect(unanchoredText).toContain('all of Title 38');
-    expect(unanchoredText).not.toContain('read it in full first');
+    expect(unanchoredText).not.toContain('Start with the known governing citation above.');
 
     // A part spelled with leading zeros names the same part.
     const padded = await client.getPrompt({

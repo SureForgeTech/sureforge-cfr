@@ -231,8 +231,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
         args.citation === undefined
           ? ''
           : `${dataArg('citation', args.citation)}\n` +
-            '0. The known governing provision is the citation above: call get_section with it and ' +
-            'read it in full first.\n';
+            '0. Start with the known governing citation above.\n';
       return {
         messages: [
           {
@@ -247,17 +246,19 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 '2. Locate the governing criteria with search_regulations — try both the office ' +
                 'shorthand (acronyms like PTSD/TDIU/SMC) and the spelled-out regulatory language; ' +
                 'wrap exact regulatory language in "quotes" to search it as a phrase.\n' +
-                '3. Read the top candidates in full with get_section and quote the operative text ' +
-                'verbatim — never paraphrase rating criteria or effective-date rules.\n' +
-                "4. Follow each section's references[] to connected provisions (definitions, " +
-                'related criteria, cross-part rules) and read the ones that bear on the issue.\n' +
-                "5. Conclude with paste-ready citations (38 C.F.R. § X.YYY) plus each provision's " +
-                'returned sourceUrlAtIndexDate and issueDate. Report staleness, truncation or ' +
-                'missing images that affect the answer. For date-of-claim or CUE questions, ' +
-                'ask for the applicable date if it is missing. Use get_section_at and cite ' +
-                'its returned sourceUrlAtRequestedDate. A requested date selects a revision; ' +
+                '3. For current-text questions, read the candidates with get_section. Follow ' +
+                'references[] that bear on the issue and cite each provision with its returned ' +
+                'sourceUrlAtIndexDate and issueDate.\n' +
+                '4. For date-sensitive questions, ask for the applicable date if it is missing. ' +
+                'Use the index only to find candidate citations. Read each relevant provision ' +
+                'using get_section_at and quote and cite only from a successful dated read ' +
+                'with its returned sourceUrlAtRequestedDate. A requested date selects a revision; ' +
                 'it does not establish an amendment effective date. If a dated read is ' +
-                'unavailable, say the requested version could not be verified. ' +
+                'unavailable, say the requested version could not be verified and withhold ' +
+                'the historical conclusion.\n' +
+                '5. Quote operative rating criteria and effective-date rules verbatim. Include ' +
+                'paste-ready citations (38 C.F.R. § X.YYY) and report staleness, truncation or ' +
+                'missing images that affect the answer. ' +
                 UNTRUSTED_DATA_NOTE,
             },
           },
