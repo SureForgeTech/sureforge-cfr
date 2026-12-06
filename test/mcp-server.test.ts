@@ -619,6 +619,7 @@ describe('MCP server (in-memory transport)', () => {
     });
     const text = (result.messages[0]?.content as { text?: string }).text ?? '';
     expect(text).toContain('traumatic brain injury');
+    expect(text).toContain('sourceUrlAtIndexDate and issueDate');
     expect(text).toContain('CFR part 4');
     expect(text).toContain('search_regulations');
 
@@ -664,6 +665,14 @@ describe('MCP server (in-memory transport)', () => {
     expect(text).toContain('4.130');
     expect(text).toContain('verbatim');
     expect(text).toContain('references[]');
+    expect(text).toContain('sourceUrlAtIndexDate and issueDate');
+    expect(text).toContain('get_section_at');
+    expect(text).toContain('sourceUrlAtRequestedDate');
+    expect(text).toContain('requested version could not be verified');
+    expect(text).toContain('Use the index only to find candidate citations');
+    expect(text).toContain('quote and cite only from a successful dated read');
+    expect(text).toContain('dated response omits the operative text');
+    expect(text).toContain('withhold the historical conclusion');
 
     const unanchored = await client.getPrompt({
       name: 'cfr_claim_evaluation',
@@ -671,7 +680,7 @@ describe('MCP server (in-memory transport)', () => {
     });
     const unanchoredText = (unanchored.messages[0]?.content as { text?: string }).text ?? '';
     expect(unanchoredText).toContain('all of Title 38');
-    expect(unanchoredText).not.toContain('read it in full first');
+    expect(unanchoredText).not.toContain('Start with the known governing citation above.');
 
     // A part spelled with leading zeros names the same part.
     const padded = await client.getPrompt({
@@ -1049,6 +1058,8 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       const description = listed.tools.find((tool) => tool.name === 'get_section_at')?.description;
       expect(description).toContain('read the rest from the sourceUrlAtRequestedDate');
       expect(description).not.toContain('read the rest from the sourceUrl.');
+      const currentTool = listed.tools.find(({ name }) => name === 'get_section');
+      expect(currentTool?.description).toContain('read the rest from sourceUrlAtIndexDate');
       const result = (await probe.client.callTool({
         name: 'get_section_at',
         arguments: { at_date: '2024-03-10', citation: '4.125' },
