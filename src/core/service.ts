@@ -581,6 +581,7 @@ export class CFRService {
     // The scope is the SERVICE's decision: an absent title means Title 38
     // (the wire-compatible default), `all` means every stored title.
     const scope: TitleScope = title ?? DEFAULT_TITLE;
+    const now = Date.now();
     const outcome = this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
     const citation = parseCitation(stripParagraphSuffix(query));
     const citedTitle = citation?.title;
@@ -591,9 +592,9 @@ export class CFRService {
     const pins =
       citation === null || scopeNotice !== null
         ? []
-        : this.directHits(query, citation, { part, kind, chapter }, scope);
+        : this.directHits(query, citation, { part, kind, chapter }, scope, now);
 
-    let hits = outcome.hits.map((hit) => this.presentHit(hit, false));
+    let hits = outcome.hits.map((hit) => this.presentHit(hit, false, now));
     let total = outcome.total;
     if (pins.length > 0) {
       // The pin-adjusted total must be identical on every page: the union of
@@ -610,7 +611,7 @@ export class CFRService {
       if (page === 1) hits = [...pins, ...hits];
     }
 
-    const freshness = this.searchFreshness(scope, hits);
+    const freshness = this.searchFreshness(scope, hits, now);
     const groundingTerms = grounding(queryTerms(query), hits);
     return {
       query,
@@ -648,6 +649,7 @@ export class CFRService {
       readonly chapter: string | undefined;
     },
     scope: TitleScope,
+    now: number,
   ): (PresentedHit & { readonly inResults: boolean })[] {
     const pinScope = normalized.title ?? scope;
     const rows =
@@ -686,6 +688,7 @@ export class CFRService {
           }),
         },
         true,
+        now,
         inResults,
       );
       pins.push({ ...hit, inResults });
@@ -694,7 +697,7 @@ export class CFRService {
   }
 
   /** Attach display citation, source URL, direct flag, and inResults to a raw hit. */
-  private presentHit(hit: SearchHit, direct: boolean, inResults = true): PresentedHit {
+  private presentHit(hit: SearchHit, direct: boolean, now: number, inResults = true): PresentedHit {
     const kind = kindForCitation(hit.citation);
     const partTitleValue =
       hit.part === null || hit.part === undefined
@@ -702,7 +705,7 @@ export class CFRService {
         : (this.partTitleMap(hit.title).get(hit.part) ?? null);
     return {
       ...hit,
-      indexStale: this.indexFreshness(hit.title).stale,
+      indexStale: this.indexFreshness(hit.title, now).stale,
       citationDisplay: displayCitation(kind, hit.citation, hit.title),
       sourceUrl: sourceUrlFor(hit.citation, kind, hit.title),
       sourceUrlAtIndexDate: datedSourceUrlFor(hit.citation, kind, hit.issueDate, hit.title),
@@ -912,9 +915,10 @@ export class CFRService {
   private searchFreshness(
     scope: TitleScope,
     hits: readonly PresentedHit[],
+    now: number,
   ): Pick<SearchResponse, 'indexIssueDate' | 'indexStale' | 'notice'> {
     if (scope !== 'all') {
-      const status = this.indexFreshness(scope);
+      const status = this.indexFreshness(scope, now);
       return {
         indexIssueDate: status.issueDate,
         indexStale: status.stale,
@@ -940,6 +944,7 @@ export class CFRService {
 
   private indexFreshness(
     title: number,
+    now = Date.now(),
   ): Pick<IndexStatus, 'issueDate' | 'syncedAt' | 'stale' | 'maxAgeDays'> {
     // Title 38's legacy keys also support snapshots built before multi-title sync.
     const prefix = title === DEFAULT_TITLE ? '' : `title.${title}.`;
@@ -947,7 +952,7 @@ export class CFRService {
     const syncedAt = this.store.getMeta(prefix + 'synced_at');
     let stale = true;
     if (syncedAt !== null) {
-      const ageMs = Date.now() - Date.parse(syncedAt);
+      const ageMs = now - Date.parse(syncedAt);
       stale = !Number.isFinite(ageMs) || ageMs > this.maxAgeDays * 24 * 60 * 60 * 1000;
     }
     return { issueDate, syncedAt, stale, maxAgeDays: this.maxAgeDays };

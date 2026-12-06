@@ -189,6 +189,30 @@ describe('the title-scoped search', () => {
     },
   );
 
+  it('evaluates a search at one instant across the freshness cutoff', () => {
+    const temp = openMultiTitleStore();
+    const syncedAt = '2026-10-08T00:00:00Z';
+    const cutoff = Date.parse('2026-10-15T00:00:00Z');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(cutoff);
+    const readMeta = temp.store.getMeta.bind(temp.store);
+    const meta = vi.spyOn(temp.store, 'getMeta').mockImplementation((key) => {
+      const value = readMeta(key);
+      if (key === 'title.32.synced_at') clock.mockReturnValue(cutoff + 1);
+      return value;
+    });
+    try {
+      temp.store.setMeta('title.32.synced_at', syncedAt);
+      const result = serviceOver(temp).search({ query: '32 CFR 70.1', title: 32 });
+      expect(result.indexStale).toBe(false);
+      expect(result.hits[0]?.indexStale).toBe(false);
+      expect(serviceOver(temp).search({ query: '32 CFR 70.1', title: 32 }).indexStale).toBe(true);
+    } finally {
+      meta.mockRestore();
+      clock.mockRestore();
+      temp.cleanup();
+    }
+  });
+
   it.each(['search', 'section'] as const)(
     'pairs %s text with the same sync revision',
     (operation) => {
