@@ -111,11 +111,24 @@ try {
   assert.equal(name, 'cfr-free');
   assert.equal(typeof version, 'string');
   assert.equal(bin?.[name], 'dist/cli.js');
-  const launcher = process.platform === 'win32' ? 'cfr-free.cmd' : 'cfr-free';
-  accessSync(join(temp, 'node_modules', '.bin', launcher));
+  const entryPoint = join(installed, bin[name]);
+  assert.match(readFileSync(entryPoint, 'utf8'), /^#!\/usr\/bin\/env node\r?\n/);
+  const launcher = join(
+    temp,
+    'node_modules',
+    '.bin',
+    process.platform === 'win32' ? 'cfr-free.cmd' : 'cfr-free',
+  );
+  accessSync(launcher);
+  const installedVersion = npm(
+    temp,
+    ['exec', '--offline', '--yes=false', '--', 'cfr-free', 'version'],
+    true,
+  );
+  assert.equal(installedVersion.trim(), version);
   const database = join(temp, 'fixture.sqlite');
   await seedDemo(installed, database);
-  await smoke(join(installed, bin[name]), database, version);
+  await smoke(entryPoint, database, version);
   const billOfMaterials = npm(temp, ['sbom', '--omit=dev', '--sbom-format=cyclonedx'], true);
   assert(
     JSON.parse(billOfMaterials).components.some(
