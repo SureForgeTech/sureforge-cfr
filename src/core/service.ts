@@ -573,6 +573,10 @@ export class CFRService {
   }
 
   search(input: SearchInput): SearchResponse {
+    return this.store.readSnapshot(() => this.searchIndexed(input));
+  }
+
+  private searchIndexed(input: SearchInput): SearchResponse {
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
     // The scope is the SERVICE's decision: an absent title means Title 38
     // (the wire-compatible default), `all` means every stored title.
@@ -797,6 +801,13 @@ export class CFRService {
    * next; and an untitled citation reads within Title 38 only.
    */
   getSection(citationInput: string, titleInput?: number | string | undefined): SectionDetail {
+    return this.store.readSnapshot(() => this.readIndexedSection(citationInput, titleInput));
+  }
+
+  private readIndexedSection(
+    citationInput: string,
+    titleInput: number | string | undefined,
+  ): SectionDetail {
     const parsed = citationInputSchema.safeParse(citationInput);
     if (!parsed.success) toServiceError(parsed.error, CITATION_HINTS);
     const normalized = parseCitation(parsed.data);

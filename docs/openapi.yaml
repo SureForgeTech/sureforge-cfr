@@ -1010,7 +1010,7 @@ components:
             total: { type: number }
           description: >-
             Structural Citation Support diagnostics (populated by
-            src/core/service.ts#getSection): distinct citing sections
+            src/core/service.ts#readIndexedSection): distinct citing sections
             within the provision's title (`total`), restricted to those sharing this
             section's part (`part`), and further to those sharing its part
             AND subject group (`subjectGroup`). Self-citations are excluded

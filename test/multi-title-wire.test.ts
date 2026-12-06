@@ -1,10 +1,11 @@
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli.js';
 import { normalizeCitation, normalizeTitledCitation } from '../src/core/citations.js';
 import { CFRService } from '../src/core/service.js';
+import { Store } from '../src/core/store.js';
 import type { RawSection } from '../src/core/xml.js';
 import { buildMcpServer } from '../src/mcp/server.js';
 import { createHttpServer } from '../src/titan/http-server.js';
@@ -183,6 +184,58 @@ describe('the title-scoped search', () => {
           ]),
         );
       } finally {
+        temp.cleanup();
+      }
+    },
+  );
+
+  it.each(['search', 'section'] as const)(
+    'pairs %s text with the same sync revision',
+    (operation) => {
+      const temp = openMultiTitleStore();
+      const writer = Store.open(temp.indexPath);
+      const freshDate = '2026-10-10';
+      const readMeta = temp.store.getMeta.bind(temp.store);
+      const meta = vi.spyOn(temp.store, 'getMeta');
+      try {
+        temp.store.setMeta('title.32.synced_at', '2020-01-01T00:00:00Z');
+        meta.mockImplementation((key) => {
+          if (key === 'title.32.issue_date') {
+            meta.mockRestore();
+            writer.replaceTitleWithBaseline(
+              32,
+              [makeSection({ citation: '70.1', part: '70', heading: 'Updated heading.' })],
+              freshDate,
+              { 'title.32.synced_at': new Date().toISOString() },
+              () => undefined,
+            );
+          }
+          return readMeta(key);
+        });
+
+        const service = serviceOver(temp);
+        if (operation === 'search') {
+          const result = service.search({ query: '32 CFR 70.1', title: 32 });
+          expect(result).toMatchObject({ indexIssueDate: TITLE_32_ISSUE_DATE, indexStale: true });
+          expect(result.hits[0]).toMatchObject({
+            issueDate: TITLE_32_ISSUE_DATE,
+            indexStale: true,
+          });
+        } else {
+          expect(service.getSection('32 CFR 70.1')).toMatchObject({
+            issueDate: TITLE_32_ISSUE_DATE,
+            heading: 'Discharge review board procedures.',
+            indexStale: true,
+          });
+        }
+        expect(service.getSection('32 CFR 70.1')).toMatchObject({
+          issueDate: freshDate,
+          heading: 'Updated heading.',
+          indexStale: false,
+        });
+      } finally {
+        meta.mockRestore();
+        writer.close();
         temp.cleanup();
       }
     },
