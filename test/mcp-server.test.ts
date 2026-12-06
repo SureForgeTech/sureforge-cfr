@@ -671,6 +671,7 @@ describe('MCP server (in-memory transport)', () => {
     expect(text).toContain('requested version could not be verified');
     expect(text).toContain('Use the index only to find candidate citations');
     expect(text).toContain('quote and cite only from a successful dated read');
+    expect(text).toContain('dated response omits the operative text');
     expect(text).toContain('withhold the historical conclusion');
 
     const unanchored = await client.getPrompt({
@@ -1057,6 +1058,8 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       const description = listed.tools.find((tool) => tool.name === 'get_section_at')?.description;
       expect(description).toContain('read the rest from the sourceUrlAtRequestedDate');
       expect(description).not.toContain('read the rest from the sourceUrl.');
+      const currentTool = listed.tools.find(({ name }) => name === 'get_section');
+      expect(currentTool?.description).toContain('read the rest from sourceUrlAtIndexDate');
       const result = (await probe.client.callTool({
         name: 'get_section_at',
         arguments: { at_date: '2024-03-10', citation: '4.125' },

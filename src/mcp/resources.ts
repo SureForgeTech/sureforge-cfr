@@ -183,7 +183,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 '2. Call search_regulations with focused keywords; check the matches on each hit.\n' +
                 '3. Read the most relevant hits with get_section. Check truncation and missing images.\n' +
                 '4. Cite each section with its returned sourceUrlAtIndexDate and issueDate. ' +
-                'Explain any source limitations that affect the answer.\n' +
+                'If missing or truncated text prevents verification, withhold the affected conclusion.\n' +
                 `5. ${UNTRUSTED_DATA_NOTE}`,
             },
           },
@@ -254,8 +254,8 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 'using get_section_at and quote and cite only from a successful dated read ' +
                 'with its returned sourceUrlAtRequestedDate. A requested date selects a revision; ' +
                 'it does not establish an amendment effective date. If a dated read is ' +
-                'unavailable, say the requested version could not be verified and withhold ' +
-                'the historical conclusion.\n' +
+                'unavailable or the dated response omits the operative text, say the requested ' +
+                'version could not be verified and withhold the historical conclusion.\n' +
                 '5. Quote operative rating criteria and effective-date rules verbatim. Include ' +
                 'paste-ready citations (38 C.F.R. § X.YYY) and report staleness, truncation or ' +
                 'missing images that affect the answer. ' +
