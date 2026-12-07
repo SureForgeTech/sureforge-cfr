@@ -33,6 +33,18 @@ const DUPLICATE_CITATION_XML = FULL_XML.replace(
 );
 
 /**
+ * One citation naming DIFFERENT texts in DIFFERENT parts (Title 47's
+ * "Alphabetical Index" is the measured case): both rows are kept, keyed by
+ * a part-scoped citation.
+ */
+const DISAMBIGUATED_XML = FULL_XML.replace(
+  '</DIV5>',
+  `</DIV5><DIV5 N="5" TYPE="PART"><HEAD>Part 5</HEAD>
+<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 A different provision under one citation.</HEAD><P>Different body.</P></DIV8>
+</DIV5>`,
+);
+
+/**
  * eCFR's real shape for repeated appendices (Title 14's SFARs): the same
  * provision published again, byte-identical, in another part. Sync
  * collapses the repeat — the content lives in the index exactly once.
@@ -150,11 +162,31 @@ describe('syncIndex', () => {
     }
   });
 
+  it('disambiguates a citation that names different texts in different parts', async () => {
+    // Title 47's "Alphabetical Index" appears once per part, each index
+    // different. Both stay reachable under a part-scoped citation.
+    const deps = makeDeps(makeFetch({ xml: DISAMBIGUATED_XML }));
+    try {
+      const report = await syncIndex(deps);
+      expect(report.sections).toBe(2);
+      expect(report.partDisambiguated).toBe(2);
+      expect(report.collapsedDuplicates).toBe(0);
+      expect(deps.store.countSections()).toBe(3); // both 4.125 rows + the appendix
+      expect(
+        deps.logger.records.some(
+          (record) => record.message === 'duplicate citation disambiguated by part',
+        ),
+      ).toBe(true);
+    } finally {
+      deps.temp.cleanup();
+    }
+  });
+
   it('refuses a citation that names two different texts', async () => {
     const deps = makeDeps(makeFetch({ xml: DUPLICATE_CITATION_XML }));
     try {
       await expect(syncIndex(deps)).rejects.toThrow(
-        /citation "4\.125" appears twice in title 38 with different content/,
+        /citation "4\.125" names different texts within part 4 of title 38/,
       );
       expect(deps.store.countSections()).toBe(0);
     } finally {
@@ -424,7 +456,7 @@ describe('syncIndex change reporting', () => {
           store: temp.store,
           logger,
         }),
-      ).rejects.toThrow(/citation "4\.125" appears twice in title 38 with different content/);
+      ).rejects.toThrow(/citation "4\.125" names different texts within part 4 of title 38/);
 
       // Same handle: previous index and previous report intact, untouched.
       expect(temp.store.getMeta('issue_date')).toBe(beforeIssueDate);
@@ -571,7 +603,7 @@ describe('syncIndex change reporting', () => {
     const deps = makeDeps(makeFetch({ issueDate: '2026-10-16', xml: DUPLICATE_CITATION_XML }));
     try {
       await expect(syncIndex(deps)).rejects.toThrow(
-        /citation "4\.125" appears twice in title 38 with different content/,
+        /citation "4\.125" names different texts within part 4 of title 38/,
       );
       // The refusal fires before the rebuild begins: the failed sync leaves
       // neither rows nor meta behind.
