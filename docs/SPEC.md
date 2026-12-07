@@ -636,6 +636,11 @@ It audits the dependency graph a clean install resolves, installs without
 lifecycle scripts, and runs the packed MCP from a demo index with automatic
 sync disabled before writing a CycloneDX SBOM.
 
+On a tag, the shared `ci` job checks that the tag matches `package.json`,
+packs the tarball, and runs the consumer check before handing off the artifact.
+The GitHub release attaches that tarball and its consumer SBOM. When trusted
+publishing is enabled, npm publishes the same tarball with provenance.
+
 ## 12. Implementation review round — moved to the delivery log
 
 This section's table is in [`docs/research/delivery-log.md`](research/delivery-log.md), under "12".
