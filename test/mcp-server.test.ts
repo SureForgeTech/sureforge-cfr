@@ -14,6 +14,8 @@ import { POINT_IN_TIME_NOTICE } from '../src/core/point-in-time.js';
 import { CFRService } from '../src/core/service.js';
 import { buildMcpServer } from '../src/mcp/server.js';
 import { PROVISION_TEXT_CAP } from '../src/mcp/tools.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
 import {
   createTestLogger,
   FIXTURE_SECTIONS,
@@ -112,6 +114,28 @@ describe('MCP server (in-memory transport)', () => {
     expect(text).toContain('query: mental disorder');
     expect(text).toContain(`total: ${String(result.structuredContent?.['total'])}`);
     expect(text.trimStart().startsWith('{')).toBe(false);
+  });
+
+  it('the search wire validates against the published output schema', async () => {
+    // The consumer check (scripts/verify-consumer.mjs) calls listTools
+    // FIRST — that populates the client's schema cache, and callTool then
+    // validates structuredContent against the published outputSchema. The
+    // repo's other tests call callTool directly and so never validate;
+    // this test replicates the consumer exactly and caught a real drift:
+    // hits carried `kind` while the schema did not declare it (the packed
+    // MCP failed with "must NOT have additional properties").
+    const { tools } = await client.listTools();
+    const tool = tools.find((candidate) => candidate.name === 'search_regulations');
+    expect(tool?.outputSchema).toBeDefined();
+    const ajv = new Ajv2020({ strict: false, allErrors: true });
+    addFormats.default(ajv);
+    const validate = ajv.compile(tool?.outputSchema as object);
+    const result = (await client.callTool({
+      name: 'search_regulations',
+      arguments: { query: 'mental disorder' },
+    })) as ToolCallResult;
+    expect(result.isError).toBeFalsy();
+    expect(validate(result.structuredContent), JSON.stringify(validate.errors ?? [])).toBe(true);
   });
 
   it('search_regulations carries the term grounding', async () => {
