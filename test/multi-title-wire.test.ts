@@ -813,6 +813,49 @@ describe('the HTTP surface', () => {
   });
 });
 
+describe('reads by stored citation shapes', () => {
+  it('serves part-scoped and free-form citations the strict grammar rejects', () => {
+    const temp = openTempStore({
+      sections: [
+        makeSection({
+          title: 14,
+          kind: 'appendix',
+          citation: 'SFAR No. 97 (part 91)',
+          part: '91',
+          text: 'The SFAR text.',
+        }),
+        makeSection({
+          title: 12,
+          citation: 'Supplement I to Part 226',
+          text: 'Official interpretations.',
+        }),
+      ],
+    });
+    try {
+      const service = serviceOver(temp);
+      // Part-scoped disambiguation key, via the product's own titled form.
+      expect(service.getSection('14 CFR SFAR No. 97 (part 91)').text).toContain('The SFAR text.');
+      // Same key via the title argument.
+      expect(service.getSection('SFAR No. 97 (part 91)', 14).text).toContain('The SFAR text.');
+      // Free-form appendix name (never parseable by the strict grammar).
+      expect(service.getSection('12 CFR Supplement I to Part 226').text).toContain(
+        'Official interpretations.',
+      );
+      // Untitled read of a name another title holds: the contract's
+      // not-found with title=N guidance.
+      expect(() => service.getSection('Supplement I to Part 226')).toThrow(/Title 12 holds/);
+      // A name no title holds: the strict contract's invalid_input, same as
+      // any other unrecognized citation.
+      expect(() => service.getSection('No Such Provision', 14)).toThrow(/unrecognized citation/);
+      // The search surface labels the hit with the row's own kind (F2).
+      const hit = service.search({ query: 'SFAR text', title: 14 }).hits[0];
+      expect(hit?.citationDisplay).toBe('14 CFR SFAR No. 97 (part 91)');
+    } finally {
+      temp.cleanup();
+    }
+  });
+});
+
 describe('the title-named citation parser', () => {
   it('reads the title a citation names', () => {
     expect(normalizeTitledCitation('32 CFR § 70.1')).toEqual({

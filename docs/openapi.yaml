@@ -890,6 +890,7 @@ components:
       required:
         - title
         - citation
+        - kind
         - heading
         - part
         - path
@@ -911,6 +912,12 @@ components:
             description: 'The CFR title this hit belongs to — every hit names its own authority, so two titles are never blended into one unlabeled list.',
           }
         citation: { type: string }
+        kind:
+          {
+            type: string,
+            enum: [section, appendix],
+            description: "The row's own kind — display and URLs never re-guess it from the citation text.",
+          }
         heading: { type: string }
         part: { type: [string, 'null'] }
         path: { type: string }

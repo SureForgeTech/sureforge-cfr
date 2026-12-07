@@ -5,6 +5,8 @@ import { isIssueDateString, type EcfrApi } from './ecfr.js';
 import { POINT_IN_TIME_NOTICE } from './point-in-time.js';
 import { ServiceError } from './errors.js';
 import { SyncError } from './sync.js';
+import { resolveDuplicateCitations } from './sync.js';
+import { DEFAULT_TITLE } from './titles.js';
 import { parseTitleXml } from './xml.js';
 
 /**
@@ -80,7 +82,12 @@ export function assertIssueDate(value: string, label: string): string {
 
 /** Parse one date's full-title XML into citation → text-hash. */
 function hashesByCitation(xml: string, issueDate: string): Map<string, string> {
-  const sections = parseTitleXml(xml);
+  // Same citation-key rule as sync (review finding F6): duplicates
+  // collapse or part-scope identically, so a change key here is a key the
+  // index could hold.
+  const sections = resolveDuplicateCitations(parseTitleXml(xml), {
+    title: DEFAULT_TITLE,
+  }).sections;
   if (sections.length === 0) {
     throw new SyncError(
       `parsed zero sections for issue date ${issueDate} — eCFR XML format may have changed (see docs/SPEC.md §3)`,
