@@ -122,6 +122,25 @@ describe('ensureIndex', () => {
     }
   });
 
+  it('storeSummary counts provisions across every indexed title', () => {
+    // Independent pin for the emptiness test's other half (review note on
+    // the CFR_TITLES=32 boot test): provisions is whole-store, so a store
+    // indexed for titles without 38 is not "empty".
+    const temp = openTempStore({
+      sections: [
+        makeSection({ title: 12, citation: '1026.1', text: 'Title 12 body.' }),
+        makeSection({ citation: '4.1', text: 'Title 38 body.' }),
+      ],
+    });
+    try {
+      const summary = temp.store.storeSummary();
+      expect(summary.provisions).toBe(2);
+      expect(summary.titles).toEqual([12, 38]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('fails loudly when the initial sync cannot run', async () => {
     // The error a first-time user is most likely to hit: no network, no
     // index yet. It must say what happened and what to do, and it must not
