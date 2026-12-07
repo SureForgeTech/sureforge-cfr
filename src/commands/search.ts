@@ -1,4 +1,4 @@
-import type { AppConfig } from '../config.js';
+import { servingTitle, type AppConfig } from '../config.js';
 import { openDemoStore } from '../core/demo-data.js';
 import { expandSemanticQuery } from '../core/semantic-expansion.js';
 import { CFRService, type PresentedHit, type SearchResponse } from '../core/service.js';
@@ -59,7 +59,9 @@ export async function runSearchCommand(
         semanticNotice = `clinical semantic mapping: ${mapped}`;
       }
     }
-    const service = new CFRService(store, config.maxAgeDays, createEcfrApi(), logger);
+    const service = new CFRService(store, config.maxAgeDays, createEcfrApi(), logger, {
+      statusTitle: servingTitle(config.titles),
+    });
     const result = service.search({ query: effectiveQuery, ...options });
     if (semanticNotice) {
       return {
