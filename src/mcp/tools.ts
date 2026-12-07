@@ -1,4 +1,4 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Logger } from '../logger.js';
 import { CHANGE_LIST_CAP, CORPUS_RECEIPT_LIMIT } from '../core/changes.js';

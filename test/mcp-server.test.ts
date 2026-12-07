@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import {
+  Client,
+  InMemoryTransport,
+  ProtocolError,
+  ProtocolErrorCode,
+} from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { corpusHash, hashContent } from '../src/core/changes.js';
 import type { EcfrApi } from '../src/core/ecfr.js';
@@ -556,13 +560,17 @@ describe('MCP server (in-memory transport)', () => {
     await expect(client.readResource({ uri: 'cfr://nope' })).rejects.toThrow();
   });
 
-  it('reports resource store failures as sanitized McpError rejections', async () => {
+  it('reports resource store failures as sanitized ProtocolError rejections', async () => {
     temp.store.close();
-    // McpError(InternalError) is the SDK's wire shape for a failed read:
-    // JSON-RPC {code: -32603, message: <sanitized>} → client rejection
-    // "MCP error -32603: …". No stack or raw store body may leak.
+    // ProtocolError(InternalError) is the SDK's wire shape for a failed read:
+    // JSON-RPC {code: -32603, message: <sanitized>} → client ProtocolError with
+    // code -32603 and the sanitized message only. No stack or raw store body may leak.
     for (const uri of ['cfr://index/status', 'cfr://title38/parts', 'cfr://title38/definitions']) {
-      await expect(client.readResource({ uri })).rejects.toThrow(/^MCP error -32603: /);
+      await expect(client.readResource({ uri })).rejects.toMatchObject({
+        name: ProtocolError.name,
+        code: ProtocolErrorCode.InternalError,
+        message: 'internal server error',
+      });
     }
   });
 
@@ -597,9 +605,11 @@ describe('MCP server (in-memory transport)', () => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(serverTransport), probe.connect(clientTransport)]);
     try {
-      await expect(probe.readResource({ uri: 'cfr://index/status' })).rejects.toThrow(
-        /MCP error -32603: internal server error$/,
-      );
+      await expect(probe.readResource({ uri: 'cfr://index/status' })).rejects.toMatchObject({
+        name: ProtocolError.name,
+        code: ProtocolErrorCode.InternalError,
+        message: 'internal server error',
+      });
     } finally {
       await probe.close();
       await server.close();
