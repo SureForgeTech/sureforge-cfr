@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/config.js';
+import { loadConfig, servingTitle } from '../src/config.js';
 import { HttpClient, type FetchLike } from '../src/core/http-client.js';
 import { EcfrApi } from '../src/core/ecfr.js';
 import { CommandError } from '../src/exit-codes.js';
+import { CFRService } from '../src/core/service.js';
 import { createEcfrApi, ensureIndex } from '../src/commands/ensure-index.js';
-import { createTestLogger, FIXTURE_SECTIONS, openTempStore } from './helpers.js';
+import { createTestLogger, FIXTURE_SECTIONS, makeSection, openTempStore } from './helpers.js';
 
 const MINIMAL_XML = `<ECFR><DIV1 N="38" TYPE="TITLE"><HEAD>T</HEAD><DIV3 N="I" TYPE="CHAPTER"><HEAD>C</HEAD>
 <DIV5 N="4" TYPE="PART"><HEAD>P</HEAD><DIV8 N="4.1" TYPE="SECTION"><HEAD>§ 4.1 One.</HEAD><P>Body.</P></DIV8></DIV5>
@@ -95,6 +96,46 @@ describe('ensureIndex', () => {
       await expect(ensureIndex(temp.store, config, createTestLogger())).rejects.toThrow(
         /cfr-free sync/,
       );
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('boots a store indexed for a CFR_TITLES list without 38', async () => {
+    const temp = openTempStore({
+      sections: [makeSection({ title: 32, citation: '70.1', text: 'Title 32 body.' })],
+    });
+    try {
+      const config = loadConfig({ CFR_AUTO_SYNC: '0', CFR_TITLES: '32' });
+      // Before the fix this threw exit 3 on every boot: the emptiness test
+      // counted Title 38's zero rows instead of the whole store (review
+      // finding F3). The store is usable as-is, so the verdict is "fresh"
+      // (ensureIndex does not refresh with auto-sync off — same as the
+      // seeded-stale case below).
+      await expect(ensureIndex(temp.store, config, createTestLogger())).resolves.toBe('fresh');
+      const service = new CFRService(temp.store, config.maxAgeDays, undefined, undefined, {
+        statusTitle: servingTitle(config.titles),
+      });
+      expect(service.status().sections).toBe(1);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('storeSummary counts provisions across every indexed title', () => {
+    // Independent pin for the emptiness test's other half (review note on
+    // the CFR_TITLES=32 boot test): provisions is whole-store, so a store
+    // indexed for titles without 38 is not "empty".
+    const temp = openTempStore({
+      sections: [
+        makeSection({ title: 12, citation: '1026.1', text: 'Title 12 body.' }),
+        makeSection({ citation: '4.1', text: 'Title 38 body.' }),
+      ],
+    });
+    try {
+      const summary = temp.store.storeSummary();
+      expect(summary.provisions).toBe(2);
+      expect(summary.titles).toEqual([12, 38]);
     } finally {
       temp.cleanup();
     }

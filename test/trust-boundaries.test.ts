@@ -48,6 +48,18 @@ describe('HTTP access control and peer budgets', () => {
     };
   }
 
+  it('charges the cross-site and Host refusals against the rate budget', () => {
+    const hit = requestHandler({ localOnly: true, allowedHosts: ['cfr.example.org'] });
+    // Capacity is 1. The cross-site refusal is charged (review finding
+    // F8): before the fix it bypassed the limiter.
+    expect(hit('203.0.113.9', { host: 'cfr.example.org', 'sec-fetch-site': 'cross-site' })).toBe(
+      403,
+    );
+    // The refusal consumed the only token: the next legitimate request is
+    // rate-limited.
+    expect(hit('203.0.113.9', { host: 'cfr.example.org' })).toBe(429);
+  });
+
   it.each([
     ['loopback', { localOnly: true }, 'localhost', 403],
     [

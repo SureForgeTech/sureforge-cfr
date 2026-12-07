@@ -768,8 +768,12 @@ async function dispatch(
       res,
       200,
       {
-        status: 'ok',
+        // The real readiness verdict (empty | degraded | stale | ready) —
+        // hardcoding "ok" meant the container healthcheck could never see
+        // drift or emptiness (review finding F7). MCP health() serves the
+        // same states; the two surfaces now agree.
         ...service.status(),
+        status: service.health().status,
         // Additive conditionals: absent entirely (never fabricated as 0)
         // when the platform has no statfs snapshot to offer.
         ...(diskSnapshot === null
@@ -1026,7 +1030,6 @@ function precheck(
   extraHosts: ReadonlySet<string>,
   trustedProxies: ReadonlySet<string>,
 ): URL | null {
-  if (localOnly && refuseNonLocalRequest(req, res, extraHosts)) return null;
   const methodRefused = req.method !== 'GET' && req.method !== 'HEAD';
   const urlTooLong = Buffer.byteLength(req.url ?? '/', 'utf8') > MAX_URL_BYTES;
   // The URL is parsed before the limiter, because the cost of a request
@@ -1047,6 +1050,11 @@ function precheck(
       return null;
     }
   }
+  // The Host/Sec-Fetch-Site gate runs AFTER the limiter, so its refusals
+  // are charged too — the comment above names the contract ("every request
+  // is charged, including the ones the gates refuse"); an uncharged gate
+  // would let a peer send unlimited 421/403s (review finding F8).
+  if (localOnly && refuseNonLocalRequest(req, res, extraHosts)) return null;
   if (methodRefused) {
     res.setHeader('allow', 'GET, HEAD');
     sendJson(req, res, 405, errorBody('method_not_allowed', 'only GET and HEAD are supported'));

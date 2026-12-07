@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { isLoopbackHost, type AppConfig } from '../config.js';
+import { isLoopbackHost, type AppConfig, servingTitle } from '../config.js';
 import type { Logger } from '../logger.js';
 import { CommandError, EXIT } from '../exit-codes.js';
 import { CFRService } from '../core/service.js';
@@ -59,7 +59,9 @@ export async function runServeCommand(
     } else {
       freshness = 'demo';
     }
-    const service = new CFRService(store, config.maxAgeDays, ecfr, logger);
+    const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
+      statusTitle: servingTitle(config.titles),
+    });
 
     // Disk capacity for /health and /metrics (delivery log §13 #22): probed once at
     // boot and re-probed after every refresh attempt — success or failure,
