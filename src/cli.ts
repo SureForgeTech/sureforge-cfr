@@ -997,10 +997,16 @@ function formatSyncSummary(report: SyncReport, multi: boolean): string {
     report.collapsedDuplicates > 0
       ? `; ${report.collapsedDuplicates} duplicate repeats collapsed`
       : '';
+  // One citation naming different texts in different parts (Title 14's
+  // SFAR No. 97, Title 47's Alphabetical Index): both kept, part-scoped.
+  const disambiguated =
+    report.partDisambiguated > 0
+      ? `; ${report.partDisambiguated} citations disambiguated by part`
+      : '';
   return (
     (multi ? `title ${report.title}: ` : '') +
     `synced ${report.sections} sections + ${report.appendices} appendices ` +
-    `(issue date ${report.issueDate}; ${changes}${images}${duplicates}; ${report.durationMs} ms; ` +
+    `(issue date ${report.issueDate}; ${changes}${images}${duplicates}${disambiguated}; ${report.durationMs} ms; ` +
     `corpus hash ${report.corpusHash})`
   );
 }
