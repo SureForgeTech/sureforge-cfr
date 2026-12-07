@@ -15,7 +15,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { loadConfig } from '../config.js';
 import { createLogger } from '../logger.js';
-import { Store } from '../core/store.js';
 import { runSyncCommand } from './sync.js';
 
 interface SyncWorkerData {
@@ -32,8 +31,10 @@ const config = loadConfig({
 });
 // stderr is piped to the parent and forwarded into its structured log.
 const logger = createLogger(config.logLevel, process.stderr);
-const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
 
+// No Store here: runSyncCommand opens its own (allowSchemaUpgrade) and
+// closes it — a module-level handle would sit unused for the whole sync
+// and run the schema adoption twice (review P2 on this PR).
 void (async () => {
   try {
     const reports = await runSyncCommand(config, logger);
@@ -47,7 +48,5 @@ void (async () => {
       message: error instanceof Error ? error.message : String(error),
     });
     process.exitCode = 1;
-  } finally {
-    store.close();
   }
 })();
