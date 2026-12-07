@@ -55,7 +55,7 @@ const DIFF_ANNOTATIONS = {
  * `truncated` flag; a provision is one text, so the bound is a
  * character count. 100 000 characters ≈ 25k tokens: a large provision
  * (§ 4.130 is tens of KB) still fits a context, and a pathological one
- * cannot blow it. The parser's own guard (MAX_SECTION_CHARS = 400 000 in
+ * cannot blow it. The parser's own guard (MAX_SECTION_CHARS = 8 MiB in
  * src/core/xml.ts) is the upstream ceiling — this is the wire's, and it
  * applies to the MCP surface only: the HTTP API and the export command
  * serve the whole corpus on purpose.

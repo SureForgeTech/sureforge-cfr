@@ -97,7 +97,9 @@ describe('parseTitleXml', () => {
   });
 
   it('rejects sections larger than the size cap', () => {
-    const huge = `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 big</HEAD><P>${'a'.repeat(400_001)}</P></DIV8>`;
+    // The cap is 8 MiB — measured against the 2026-12-07 corpus, whose
+    // largest provision (Title 50 § 17.95) renders 4 214 744 characters.
+    const huge = `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 big</HEAD><P>${'a'.repeat(8 * 1024 * 1024 + 1)}</P></DIV8>`;
     expect(() => parseTitleXml(huge)).toThrow(/exceeds/);
   });
 
