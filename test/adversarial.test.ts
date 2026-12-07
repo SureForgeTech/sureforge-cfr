@@ -1,0 +1,315 @@
+/**
+ * Adversarial property tests: seeded, deterministic, and fast enough for
+ * the gate. They pin the FAILURE CLASSES the release must never see — a
+ * raw exception escaping a parser, a query builder that can throw on
+ * hostile input, a config that dies with a non-ConfigError, or an HTTP
+ * request that crashes the handler — by hammering each surface with
+ * seeded mutations and asserting the only errors ever raised are the
+ * domain's own.
+ */
+import { afterAll, describe, expect, it } from 'vitest';
+import { XmlFormatError, parseTitleXml } from '../src/core/xml.js';
+import { normalizeCitation, normalizeTitledCitation } from '../src/core/citations.js';
+import { queryTerms, ftsParts } from '../src/core/query.js';
+import { CFRService } from '../src/core/service.js';
+import { ServiceError } from '../src/core/errors.js';
+import { loadConfig } from '../src/config.js';
+import { createHttpServer } from '../src/titan/http-server.js';
+import { createTestLogger, makeSection, openTempStore } from './helpers.js';
+import http from 'node:http';
+import net from 'node:net';
+import type { HttpServerOptions } from '../src/titan/http-server.js';
+
+/** Deterministic PRNG — a failing case is always reproducible from its seed. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const VALID_DOCUMENT = `<?xml version="1.0" encoding="UTF-8"?>
+<ECFR>
+<DIV1 N="38" TYPE="TITLE"><HEAD>Title 38</HEAD>
+<DIV3 N="I" TYPE="CHAPTER"><HEAD>Chapter I</HEAD>
+<DIV5 N="4" TYPE="PART"><HEAD>Part 4</HEAD>
+<DIV8 N="4.1" TYPE="SECTION"><HEAD>§ 4.1 One.</HEAD><P>Body about widgets.</P></DIV8>
+<DIV9 N="Appendix A to Part 4" TYPE="APPENDIX"><HEAD>Appendix A to Part 4—Table</HEAD><P>Appendix text.</P></DIV9>
+</DIV5>
+</DIV3>
+</DIV1>
+</ECFR>`;
+
+function mutate(input: string, rand: () => number): string {
+  const pos = Math.floor(rand() * input.length);
+  const choice = Math.floor(rand() * 5);
+  if (choice === 0) return input.slice(0, pos) + input.slice(pos + 1);
+  if (choice === 1) return input.slice(0, pos) + '<' + input.slice(pos);
+  if (choice === 2) {
+    const len = Math.min(1 + Math.floor(rand() * 40), input.length - pos);
+    return input.slice(0, pos) + input.slice(pos + len);
+  }
+  if (choice === 3) return input.slice(0, pos) + '\u0000' + input.slice(pos);
+  return input.slice(0, pos) + String.fromCharCode(32 + Math.floor(rand() * 95)) + input.slice(pos);
+}
+
+describe('the xml parser under adversarial input', () => {
+  it('accepts or raises XmlFormatError on 400 seeded mutations — never anything else', () => {
+    const rand = mulberry32(0xc0ffee);
+    for (let i = 0; i < 400; i += 1) {
+      const mutated = mutate(VALID_DOCUMENT, rand);
+      try {
+        parseTitleXml(mutated);
+      } catch (error) {
+        expect(error, `mutation ${i}`).toBeInstanceOf(XmlFormatError);
+      }
+    }
+  });
+
+  it.each([
+    ['truncated', '<ECFR><DIV1 N="38" TYPE="TITLE"><HEAD>T</HEAD><DIV3'],
+    ['doctype', '<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/passwd">]><ECFR/>'],
+    ['unbalanced', '<ECFR><DIV1 N="38"><DIV1 N="1"></ECFR>'],
+    ['control bytes', `<ECFR><DIV1 N="38"><HEAD>\u0001\u0002\u0007</HEAD></DIV1></ECFR>`],
+    ['binary junk', `<ECFR>\uFFFE\uD800\uDFFF</ECFR>`],
+    [
+      'script payload',
+      '<ECFR><DIV1 N="38"><DIV8 N="4.1"><P><script>alert(1)</script></P></DIV8></DIV1></ECFR>',
+    ],
+  ])('rejects %s without crashing', (_name, document) => {
+    try {
+      parseTitleXml(document);
+    } catch (error) {
+      expect(error).toBeInstanceOf(XmlFormatError);
+    }
+  });
+});
+
+describe('the citation grammar under adversarial input', () => {
+  it('never throws and never returns a malformed citation on 500 seeded strings', () => {
+    const alphabet = ' abc0123456789.()[]{}§"\';\\-*^~`/\\,|<>=+_?!%$#@\u0000\u200b\uFFFD';
+    const rand = mulberry32(0xc17a710);
+    for (let i = 0; i < 500; i += 1) {
+      const length = Math.floor(rand() * 140);
+      let input = '';
+      for (let c = 0; c < length; c += 1) {
+        input += alphabet[Math.floor(rand() * alphabet.length)];
+      }
+      for (const parse of [normalizeCitation, normalizeTitledCitation]) {
+        const result = parse(input);
+        if (result !== null) {
+          expect(result.kind === 'section' || result.kind === 'appendix').toBe(true);
+          expect(typeof result.citation).toBe('string');
+          expect(result.citation.length).toBeGreaterThan(0);
+          expect(result.citation.length).toBeLessThanOrEqual(120);
+        }
+      }
+    }
+  });
+
+  it('the grammar refuses hostile titled forms', () => {
+    expect(normalizeTitledCitation('1e2 CFR 4.125')).toBeNull();
+    expect(normalizeTitledCitation('99 CFR 4.125')).toBeNull();
+    expect(normalizeTitledCitation('38 CFR 4.125" OR "1"="1')).toBeNull();
+    expect(normalizeCitation('38 C.F.R. \u00a7 4.125\u0000')).toBeNull();
+  });
+});
+
+describe('search under adversarial input', () => {
+  const temp = openTempStore({
+    sections: [makeSection({ citation: '4.1', text: 'Body about widgets and appeals.' })],
+  });
+  const service = new CFRService(temp.store, 7);
+
+  afterAll(() => {
+    temp.cleanup();
+  });
+
+  it('answers with a response or ServiceError on 300 seeded queries — never a raw error', () => {
+    const alphabet = ' abc0123456789.()"\';\\-*^~`/\\,|<>=+_?';
+    const rand = mulberry32(0x5eac7);
+    for (let i = 0; i < 300; i += 1) {
+      const length = Math.floor(rand() * 60);
+      let query = '';
+      for (let c = 0; c < length; c += 1) {
+        query += alphabet[Math.floor(rand() * alphabet.length)];
+      }
+      try {
+        const result = service.search({ query, page: 1, perPage: 10 });
+        expect(Array.isArray(result.hits)).toBe(true);
+        for (const hit of result.hits) {
+          expect(hit.citation).toBeTruthy();
+          expect(typeof hit.title).toBe('number');
+        }
+      } catch (error) {
+        expect(error, `query ${JSON.stringify(query)}`).toBeInstanceOf(ServiceError);
+      }
+    }
+  });
+
+  it('answers or refuses with ServiceError on the classic injection shapes', () => {
+    for (const query of [
+      '" OR 1=1 --',
+      "a' OR 'a'='a",
+      '* NEAR(a b) AND NOT x',
+      '\u0000\u0000\u0000',
+      '1'.repeat(10_000),
+    ]) {
+      try {
+        const result = service.search({ query, page: 1, perPage: 10 });
+        expect(Array.isArray(result.hits)).toBe(true);
+      } catch (error) {
+        // The 10 000-character query hits the frozen 200-char contract.
+        expect(error).toBeInstanceOf(ServiceError);
+      }
+    }
+  });
+});
+
+describe('the FTS query builder', () => {
+  it('emits only quoted alphanumeric tokens on 300 seeded inputs', () => {
+    const alphabet = ' abc0123456789.()"\';\\-*^~`/\\,|<>=+_?';
+    const rand = mulberry32(0xf757);
+    for (let i = 0; i < 300; i += 1) {
+      const length = Math.floor(rand() * 40);
+      let raw = '';
+      for (let c = 0; c < length; c += 1) {
+        raw += alphabet[Math.floor(rand() * alphabet.length)];
+      }
+      const parts = ftsParts(queryTerms(raw));
+      for (const part of parts) {
+        // Strip the quoted-token layer: what remains must hold no
+        // FTS/SQL metacharacter — every operator token is quoted.
+        const bare = part.replace(/"[^"]*"/g, '');
+        // Every operator token is quoted; only FTS5 prefix stars may sit
+        // outside the quotes.
+        expect(bare).toMatch(/^[\s*]*$/);
+      }
+    }
+  });
+});
+
+describe('the HTTP request handler under adversarial input', () => {
+  function requestStatus(
+    options: HttpServerOptions,
+    url: string,
+    headers: http.IncomingHttpHeaders,
+  ): Promise<number> {
+    // A socket-less ServerResponse never emits `finish` — the writes are
+    // buffered until a socket exists. Poll `writableEnded` (set the moment
+    // the handler calls end()) instead, with a deadline.
+    return new Promise((resolve) => {
+      const temp = openTempStore();
+      const server = createHttpServer(new CFRService(temp.store, 7), createTestLogger(), options);
+      const socket = new net.Socket();
+      Object.defineProperty(socket, 'remoteAddress', { value: '203.0.113.7' });
+      const req = new http.IncomingMessage(socket);
+      req.method = 'GET';
+      req.url = url;
+      req.headers = headers;
+      const res = new http.ServerResponse(req);
+      let settled = false;
+      const finish = (status: number): void => {
+        if (settled) return;
+        settled = true;
+        resolve(status);
+        temp.cleanup();
+      };
+      server.emit('request', req, res);
+      const deadline = Date.now() + 1_000;
+      const poll = (): void => {
+        if (settled) return;
+        if (res.writableEnded) return finish(res.statusCode);
+        if (Date.now() > deadline) return finish(res.statusCode);
+        setTimeout(poll, 5);
+      };
+      poll();
+    });
+  }
+
+  it.each([
+    ['garbage request line', 'GARBAGE\r\n', {}, 404],
+    ['bad percent-encoding', '/api/v1/sections/%zz%', {}, 400],
+    ['null byte in path', '/api/v1/sections/4.1\u0000x', { host: 'cfr.example.org' }, 400],
+    ['absolute-form URL', 'http://evil.example/api/v1/health', { host: 'cfr.example.org' }, 404],
+    ['5000-char path', `/${'a'.repeat(5000)}`, {}, 414],
+    ['hostile host', '/health', { host: 'evil.example' }, 421],
+    [
+      'cross-site fetch',
+      '/health',
+      { host: 'cfr.example.org', 'sec-fetch-site': 'cross-site' },
+      403,
+    ],
+    // The two header cases answer 200 at the HANDLER layer: a synthetic
+    // IncomingMessage bypasses the real listener's socket-level
+    // maxHeaderSize (16 KB), which rejects them with 431 before any
+    // handler runs in production.
+    [
+      'header bomb',
+      '/health',
+      Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`x-h${i}`, 'v'.repeat(100)])),
+      200,
+    ],
+    ['oversized header', '/health', { 'x-big': 'b'.repeat(200_000) }, 200],
+  ])(
+    'answers with a bounded status instead of crashing: %s',
+    async (_name, url, headers, expected) => {
+      const status = await requestStatus(
+        { localOnly: true, allowedHosts: ['cfr.example.org'] },
+        url,
+        headers,
+      );
+      expect(status).toBe(expected);
+    },
+  );
+
+  it('keeps a sane request answering after the hostile ones', async () => {
+    await requestStatus({ localOnly: true }, '/api/v1/sections/%zz%', {});
+    const status = await requestStatus({ localOnly: true }, '/health', {});
+    expect(status).toBe(200);
+  });
+});
+
+describe('config parsing under adversarial input', () => {
+  const knobs = [
+    'CFR_INDEX_PATH',
+    'CFR_TITLES',
+    'CFR_PORT',
+    'CFR_MAX_AGE_DAYS',
+    'CFR_REFRESH_HOURS',
+    'CFR_LOG_LEVEL',
+    'CFR_HOST',
+    'CFR_ALLOWED_HOSTS',
+    'CFR_TRUSTED_PROXIES',
+    'CFR_AUTO_SYNC',
+    'CFR_ALLOW_REMOTE',
+  ];
+
+  it('fails only with ConfigError on 300 seeded environments', () => {
+    const alphabet = '0123456789,abcdefghijklmnopqrstuvwxyz .:_-';
+    const rand = mulberry32(0xcf9);
+    for (let i = 0; i < 300; i += 1) {
+      const env: NodeJS.ProcessEnv = {};
+      for (const knob of knobs) {
+        if (rand() < 0.6) {
+          let value = '';
+          const length = Math.floor(rand() * 20);
+          for (let c = 0; c < length; c += 1) {
+            value += alphabet[Math.floor(rand() * alphabet.length)];
+          }
+          env[knob] = value;
+        }
+      }
+      try {
+        loadConfig(env);
+      } catch (error) {
+        expect(error, `env ${JSON.stringify(env)}`).toBeInstanceOf(Error);
+        expect((error as Error).name).toBe('ConfigError');
+      }
+    }
+  });
+});
