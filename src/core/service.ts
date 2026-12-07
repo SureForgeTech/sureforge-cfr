@@ -901,16 +901,21 @@ export class CFRService {
    * counting them here would report a healthy index as drifted.
    */
   status(): IndexStatus {
-    const sections = this.store.countSections(DEFAULT_TITLE);
-    return {
-      ...this.indexFreshness(DEFAULT_TITLE),
-      sections,
-      appendices: Number(this.store.getMeta('appendices_count') ?? '0'),
-      parserVersion: this.store.getMeta('parser_version'),
-      structureDrift: this.structureDrift(sections),
-      lastChanges: this.lastChanges(),
-      corpusHash: this.store.getMeta('corpus_hash'),
-    };
+    // One coherent revision: count and expectation meta must not straddle
+    // a concurrent sync (store.ts names this hazard where storeSummary
+    // documents it) or health reports spurious structure drift.
+    return this.store.readSnapshot(() => {
+      const sections = this.store.countSections(DEFAULT_TITLE);
+      return {
+        ...this.indexFreshness(DEFAULT_TITLE),
+        sections,
+        appendices: Number(this.store.getMeta('appendices_count') ?? '0'),
+        parserVersion: this.store.getMeta('parser_version'),
+        structureDrift: this.structureDrift(sections),
+        lastChanges: this.lastChanges(),
+        corpusHash: this.store.getMeta('corpus_hash'),
+      };
+    });
   }
 
   private searchFreshness(

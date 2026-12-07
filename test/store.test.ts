@@ -622,6 +622,77 @@ describe('Store schema versioning', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('adopting a v2 file preserves section_references edges (no cascade wipe)', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-v2-'));
+    const file = path.join(dir, 'index.sqlite');
+    try {
+      const seed = Store.open(file);
+      seed.replaceAll(
+        [
+          makeSection({ citation: '4.125', text: 'Target body.' }),
+          makeSection({ citation: '4.130', text: 'See § 4.125 for details.' }),
+        ],
+        '2026-01-01',
+        {},
+      );
+      expect(seed.citedBy('4.125')).toEqual(['4.130']);
+      seed.close();
+
+      // Downgrade to the faithful v2 shape: no `title` column on sections,
+      // no `citing_title` on section_references. Rows and edges round-trip
+      // through temp tables so the fixture carries a real edge set.
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        CREATE TEMP TABLE sections_backup AS SELECT * FROM sections;
+        CREATE TEMP TABLE edges_backup AS SELECT citing_id, cited_citation FROM section_references;
+        DROP TABLE section_references;
+        DROP TABLE sections;
+        CREATE TABLE sections (
+          id INTEGER PRIMARY KEY,
+          citation TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('section', 'appendix')),
+          heading TEXT NOT NULL,
+          chapter TEXT,
+          subchapter TEXT,
+          part TEXT,
+          subpart TEXT,
+          subject_group TEXT,
+          path TEXT NOT NULL,
+          text TEXT NOT NULL,
+          markdown TEXT NOT NULL,
+          issue_date TEXT NOT NULL,
+          UNIQUE (citation)
+        );
+        INSERT INTO sections
+          SELECT id, citation, kind, heading, chapter, subchapter, part, subpart,
+                 subject_group, path, text, markdown, issue_date
+          FROM sections_backup;
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+        INSERT INTO section_references SELECT * FROM edges_backup;
+        PRAGMA user_version = 2;
+      `);
+      raw.close();
+
+      // The adopting open recreates `sections`; ON DELETE CASCADE must not
+      // take the edges with it (review finding F1 — before the fix this
+      // opened cleanly with citedBy answering empty, undetectably).
+      const store = Store.open(file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.countSections()).toBe(2);
+        expect(store.citedBy('4.125')).toEqual(['4.130']);
+        expect(store.citedBy('4.125', 38)).toEqual(['4.130']);
+      } finally {
+        store.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe('Store section backlinks', () => {
