@@ -997,7 +997,7 @@ describe('the workflow files — what the merge gate runs', () => {
     expect(consumerCheck).toBeGreaterThan(packGuard);
     expect(steps[consumerCheck]?.run).toContain('npm pack --ignore-scripts');
     expect(upload).toBeGreaterThan(consumerCheck);
-    expect(steps[upload]?.with.name).toBe('verified-npm-package');
+    expect(steps[upload]?.with.name).toBe('verified-npm-package-${{ github.run_attempt }}');
     expect(steps[upload]?.with.path).toBe('release-artifacts/');
     expect(steps[upload]?.with['if-no-files-found']).toBe('error');
   });
@@ -1007,7 +1007,7 @@ describe('the workflow files — what the merge gate runs', () => {
     const download = steps.findIndex((step) => step.uses?.startsWith('actions/download-artifact@'));
     expect(download).toBeGreaterThanOrEqual(0);
     expect(steps[download]?.with).toMatchObject({
-      name: 'verified-npm-package',
+      'artifact-ids': '${{ needs.ci.outputs.package-artifact-id }}',
       path: 'release-artifacts/',
     });
     const runs = steps
