@@ -5,7 +5,7 @@ import { CFRService } from '../core/service.js';
 import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { buildMcpServer } from '../mcp/server.js';
-import { ensureIndex, createEcfrApi, syncAllTitles } from './ensure-index.js';
+import { ensureIndex, createEcfrApi, syncInWorker } from './ensure-index.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
 
 /**
@@ -45,8 +45,9 @@ export async function runMcpCommand(config: AppConfig, logger: Logger): Promise<
         refresh: async () => {
           // Every configured title, in the same order the startup sync used:
           // a refresh that covered only Title 38 would leave the other
-          // titles stale.
-          await syncAllTitles(store, config, logger, { createEcfr: () => ecfr });
+          // titles stale. Runs in a worker thread: the sync is synchronous
+          // and would stall the stdio loop for seconds (review finding F4).
+          await syncInWorker(config, logger);
         },
       });
       scheduler.schedule();

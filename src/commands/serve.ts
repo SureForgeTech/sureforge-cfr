@@ -8,7 +8,7 @@ import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { createHttpServer, type DiskSnapshot } from '../titan/http-server.js';
 import { openDemoStore } from '../core/demo-data.js';
-import { ensureIndex, createEcfrApi, syncAllTitles } from './ensure-index.js';
+import { ensureIndex, createEcfrApi, syncInWorker } from './ensure-index.js';
 import { startRefreshScheduler } from './refresh-scheduler.js';
 
 function listenErrorMessage(error: unknown, config: AppConfig): string {
@@ -130,8 +130,13 @@ export async function runServeCommand(
               try {
                 // Every configured title, in the same order the startup
                 // sync used: a refresh that covered only Title 38 would
-                // leave the other titles stale.
-                await syncAllTitles(store, config, logger, { createEcfr: () => ecfr });
+                // leave the other titles stale. The sync runs in a WORKER
+                // THREAD — its parse, hash and rebuild are synchronous and
+                // would otherwise stall every request for seconds (review
+                // finding F4). The serving store is untouched: the worker
+                // commits through its own connection and this store reads
+                // live per statement.
+                await syncInWorker(config, logger);
               } finally {
                 // Re-stat the volume regardless of the sync outcome: capacity
                 // visibility must not hinge on sync success. probeDisk never

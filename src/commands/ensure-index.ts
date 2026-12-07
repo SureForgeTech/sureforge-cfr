@@ -1,3 +1,4 @@
+import { Worker } from 'node:worker_threads';
 import { titleSyncOrder, type AppConfig } from '../config.js';
 import { HttpClient } from '../core/http-client.js';
 import { EcfrApi } from '../core/ecfr.js';
@@ -99,6 +100,51 @@ export async function syncAllTitles(
       'Run `cfr-free sync` to build the index.',
     );
   }
+}
+
+/**
+ * Run a full multi-title sync in a worker thread (review finding F4).
+ *
+ * `syncIndex` is synchronous end to end (parse, hash, rebuild), so running
+ * a refresh on the serving event loop stalls every request for seconds.
+ * The worker opens its OWN SQLite connection to the same file; WAL and the
+ * busy timeout make the two connections coexist, meta reads are live per
+ * statement, and the serving side sees committed results immediately.
+ *
+ * `workerUrl` exists so tests can substitute a data-URL worker; production
+ * uses the compiled sibling of this module.
+ */
+export function syncInWorker(
+  config: AppConfig,
+  logger: Logger,
+  options: { workerUrl?: URL } = {},
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(options.workerUrl ?? new URL('./sync-worker.js', import.meta.url), {
+      workerData: {
+        indexPath: config.indexPath,
+        titles: config.titles.join(','),
+        logLevel: config.logLevel,
+      },
+      // Pipe the worker's stderr into the parent's structured log: the
+      // worker logs its sync progress there.
+      stderr: true,
+    });
+    worker.stderr?.on('data', (chunk: Buffer) => {
+      const line = String(chunk).trim();
+      if (line.length > 0) logger.warn('refresh worker', { detail: line });
+    });
+    worker.on('message', (message: { ok: boolean; message?: string }) => {
+      if (!message.ok) {
+        logger.error('refresh worker reported failure', { message: message.message ?? null });
+      }
+    });
+    worker.on('error', reject);
+    worker.on('exit', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`refresh worker exited with code ${code}`));
+    });
+  });
 }
 
 /**
