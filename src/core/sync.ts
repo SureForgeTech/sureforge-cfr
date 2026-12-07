@@ -112,10 +112,12 @@ function countKinds(sections: readonly RawSection[]): { sections: number; append
  *   chapter"). Byte-identical repeats collapse — the content lives in the
  *   index exactly once, nothing is dropped.
  * - Title 14's SFAR 97 and Title 47's "Alphabetical Index" also repeat
- *   under one citation with DIFFERENT texts — each copy in a different
- *   part. The part scopes the citation: every occurrence in such a group
- *   is keyed `citation (part N)`, so both authorities stay reachable and
- *   neither is silently preferred. A citation that names different texts
+ *   under one citation with DIFFERENT texts — each distinct text in a
+ *   different part. The part scopes the citation: every distinct text in
+ *   such a group is keyed `citation (part N)`, so both authorities stay
+ *   reachable and neither is silently preferred; byte-identical repeats
+ *   inside the group collapse into the count as elsewhere, so parsed and
+ *   stored rows always reconcile. A citation that names different texts
  *   within the SAME part is refused: which one a reader wanted is a human
  *   decision, not a silent pick.
  */
@@ -144,11 +146,11 @@ function collapseDuplicateCitations(
       ]);
       if (!distinct.has(identity)) distinct.set(identity, section);
     }
+    collapsed += group.length - distinct.size;
     if (distinct.size === 1) {
       const kept = group[0];
       if (kept === undefined) continue;
       sections.push(kept);
-      collapsed += group.length - 1;
       if (group.length > 1) {
         logger.info('duplicate citation collapsed', { title, citation });
       }

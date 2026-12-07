@@ -45,6 +45,20 @@ const DISAMBIGUATED_XML = FULL_XML.replace(
 );
 
 /**
+ * A heterogeneous group that ALSO contains a byte-identical repeat: the
+ * part-6 row repeats the part-5 text verbatim. The repeat collapses into
+ * the count; the two distinct texts disambiguate by part; parsed and
+ * stored rows reconcile.
+ */
+const HETEROGENEOUS_REPEAT_XML = DISAMBIGUATED_XML.replace(
+  '<DIV9 N="Appendix A to Part 4"',
+  `<DIV5 N="6" TYPE="PART"><HEAD>Part 6</HEAD>
+<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 A different provision under one citation.</HEAD><P>Different body.</P></DIV8>
+</DIV5>
+<DIV9 N="Appendix A to Part 4"`,
+);
+
+/**
  * eCFR's real shape for repeated appendices (Title 14's SFARs): the same
  * provision published again, byte-identical, in another part. Sync
  * collapses the repeat — the content lives in the index exactly once.
@@ -164,19 +178,44 @@ describe('syncIndex', () => {
 
   it('disambiguates a citation that names different texts in different parts', async () => {
     // Title 47's "Alphabetical Index" appears once per part, each index
-    // different. Both stay reachable under a part-scoped citation.
+    // different. Both stay reachable under a part-scoped citation — the
+    // key shape itself is the invariant: neither text may keep the bare
+    // citation (a silent preference).
     const deps = makeDeps(makeFetch({ xml: DISAMBIGUATED_XML }));
     try {
       const report = await syncIndex(deps);
       expect(report.sections).toBe(2);
       expect(report.partDisambiguated).toBe(2);
       expect(report.collapsedDuplicates).toBe(0);
-      expect(deps.store.countSections()).toBe(3); // both 4.125 rows + the appendix
+      const citations = deps.store
+        .allSections()
+        .map((row) => row.citation)
+        .sort();
+      expect(citations).toEqual(['4.125 (part 4)', '4.125 (part 5)', 'Appendix A to Part 4']);
       expect(
         deps.logger.records.some(
           (record) => record.message === 'duplicate citation disambiguated by part',
         ),
       ).toBe(true);
+    } finally {
+      deps.temp.cleanup();
+    }
+  });
+
+  it('counts identical repeats inside a heterogeneous group', async () => {
+    const deps = makeDeps(makeFetch({ xml: HETEROGENEOUS_REPEAT_XML }));
+    try {
+      const report = await syncIndex(deps);
+      expect(report.sections).toBe(2);
+      expect(report.partDisambiguated).toBe(2);
+      // The part-6 row repeats the part-5 text verbatim: collapsed, counted,
+      // and the two stored rows reconcile (2 sections + 1 appendix = 3 of 4 parsed).
+      expect(report.collapsedDuplicates).toBe(1);
+      const citations = deps.store
+        .allSections()
+        .map((row) => row.citation)
+        .sort();
+      expect(citations).toEqual(['4.125 (part 4)', '4.125 (part 5)', 'Appendix A to Part 4']);
     } finally {
       deps.temp.cleanup();
     }
