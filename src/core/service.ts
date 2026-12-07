@@ -551,6 +551,8 @@ function noticeFor(
 export class CFRService {
   private readonly store: Store;
   private readonly maxAgeDays: number;
+  /** The authority the freshness/status surface describes. */
+  private readonly statusTitle: number;
   /**
    * Optional point-in-time stack (batch-7 D2 diff, batch-8 E1 redline):
    * injected by `serve`/`mcp`, absent in plain index readers and tests — the
@@ -563,13 +565,25 @@ export class CFRService {
    * structure tree names ITS parts, and a Title 32 part 70 is not Title
    * 38's part 70.
    */
-  private partTitles: Map<number, Map<string, string>> = new Map();
+  private partTitles: Map<string, Map<string, string>> = new Map();
 
-  constructor(store: Store, maxAgeDays: number, ecfr?: EcfrApi, logger?: Logger) {
+  constructor(
+    store: Store,
+    maxAgeDays: number,
+    ecfr?: EcfrApi,
+    logger?: Logger,
+    options: { readonly statusTitle?: number } = {},
+  ) {
     this.store = store;
     this.maxAgeDays = maxAgeDays;
     this.ecfr = ecfr;
     this.logger = logger;
+    // The freshness/status surface describes ONE authority: Title 38 when
+    // it is enabled, else the first configured title. A CFR_TITLES list
+    // without 38 is supported (config.titleSyncOrder), and reporting the
+    // un-indexed Title 38 there made a healthy store look empty (review
+    // finding F3).
+    this.statusTitle = options.statusTitle ?? DEFAULT_TITLE;
   }
 
   search(input: SearchInput): SearchResponse {
@@ -577,7 +591,6 @@ export class CFRService {
   }
 
   private searchIndexed(input: SearchInput): SearchResponse {
-    this.partTitles.clear();
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
     // The scope is the SERVICE's decision: an absent title means Title 38
     // (the wire-compatible default), `all` means every stored title.
@@ -973,9 +986,9 @@ export class CFRService {
     // a concurrent sync (store.ts names this hazard where storeSummary
     // documents it) or health reports spurious structure drift.
     return this.store.readSnapshot(() => {
-      const sections = this.store.countSections(DEFAULT_TITLE);
+      const sections = this.store.countSections(this.statusTitle);
       return {
-        ...this.indexFreshness(DEFAULT_TITLE),
+        ...this.indexFreshness(this.statusTitle),
         sections,
         appendices: Number(this.store.getMeta('appendices_count') ?? '0'),
         parserVersion: this.store.getMeta('parser_version'),
@@ -1102,7 +1115,15 @@ export class CFRService {
    * not be re-parsed on every search.
    */
   private partTitleMap(title: number): Map<string, string> {
-    const cached = this.partTitles.get(title);
+    // Keyed on the recorded issue date: a sync that advances the title's
+    // structure invalidates the entry naturally, so the memo survives
+    // across searches (review finding F10 — it used to be cleared at the
+    // top of every searchIndexed, re-parsing ~0.5 MB of JSON per request).
+    const issueDate =
+      this.store.getMeta(`title.${title}.issue_date`) ??
+      (title === DEFAULT_TITLE ? this.store.getMeta('issue_date') : null);
+    const key = `${title}@${issueDate ?? 'unknown'}`;
+    const cached = this.partTitles.get(key);
     if (cached !== undefined) return cached;
     const titles = new Map<string, string>();
     try {
@@ -1115,7 +1136,7 @@ export class CFRService {
     } catch {
       // Unreadable or missing structure: degrade silently to an empty map.
     }
-    this.partTitles.set(title, titles);
+    this.partTitles.set(key, titles);
     return titles;
   }
 

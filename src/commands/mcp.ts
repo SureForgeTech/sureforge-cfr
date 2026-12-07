@@ -1,5 +1,5 @@
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import type { AppConfig } from '../config.js';
+import { servingTitle, type AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { CFRService } from '../core/service.js';
 import { Store } from '../core/store.js';
@@ -33,7 +33,9 @@ export async function runMcpCommand(config: AppConfig, logger: Logger): Promise<
     // each caller separately.
     const ecfr = createEcfrApi();
     const freshness = await ensureIndex(store, config, logger, { createEcfr: () => ecfr });
-    const service = new CFRService(store, config.maxAgeDays, ecfr, logger);
+    const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
+      statusTitle: servingTitle(config.titles),
+    });
     const server = buildMcpServer(service, logger, { ecfr });
 
     // Opt-in background refresh (CFR_REFRESH_HOURS); disposed on every

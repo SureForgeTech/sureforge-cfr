@@ -50,13 +50,35 @@ describe('Titan HTTP API', () => {
   it('serves health with freshness metadata', async () => {
     const { status, body, headers } = await get('/health');
     expect(status).toBe(200);
-    expect(body['status']).toBe('ok');
+    // The real readiness verdict, not a hardcoded "ok" (review finding
+    // F7): the seeded store is fresh, so "ready".
+    expect(body['status']).toBe('ready');
     expect(body['sections']).toBe(4);
     expect(body['issueDate']).toBe('2026-10-09');
     // Fixtures predate the expected-counts meta: drift unknown, not false.
     expect(body['structureDrift']).toBeNull();
     expect(headers.get('cache-control')).toBe('no-store');
     expect(headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('serves the empty verdict when the index has no rows', async () => {
+    const empty = openTempStore({ seed: false });
+    const logger = createTestLogger();
+    const bare = createHttpServer(new CFRService(empty.store, 7), logger);
+    await new Promise<void>((resolve) => bare.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = bare.address() as AddressInfo;
+      const response = await fetch(`http://127.0.0.1:${address.port}/health`);
+      const body = (await response.json()) as Record<string, unknown>;
+      expect(response.status).toBe(200);
+      expect(body['status']).toBe('empty');
+    } finally {
+      await new Promise<void>((resolve) => {
+        bare.close(() => resolve());
+        bare.closeAllConnections();
+      });
+      empty.cleanup();
+    }
   });
 
   it('tells every route not to leak the URL it was reading', async () => {

@@ -1,5 +1,5 @@
 import { Worker } from 'node:worker_threads';
-import { titleSyncOrder, type AppConfig } from '../config.js';
+import { servingTitle, titleSyncOrder, type AppConfig } from '../config.js';
 import { HttpClient } from '../core/http-client.js';
 import { EcfrApi } from '../core/ecfr.js';
 import { CommandError, EXIT } from '../exit-codes.js';
@@ -164,10 +164,16 @@ export async function ensureIndex(
   logger: Logger,
   deps: EnsureIndexDeps = {},
 ): Promise<Freshness> {
-  const service = new CFRService(store, config.maxAgeDays);
+  const service = new CFRService(store, config.maxAgeDays, undefined, undefined, {
+    statusTitle: servingTitle(config.titles),
+  });
   const status = service.status();
 
-  if (status.sections === 0) {
+  // Whole-store emptiness, one statement: `status().sections` counts only
+  // the status title, so a store indexed for a CFR_TITLES list without 38
+  // looked empty and either re-synced every boot or refused to start
+  // (review finding F3).
+  if (store.storeSummary().provisions === 0) {
     if (!config.autoSync) {
       throw new CommandError(
         `index at ${config.indexPath} is empty — run \`cfr-free sync\` first`,

@@ -196,7 +196,7 @@ paths:
       summary: Index freshness report
       responses:
         '200':
-          description: '{ status: "ok", ...service.status() } — issue date, counts, staleness, drift, last sync changes, corpus receipt hash (null on pre-receipt indexes); diskFree/diskTotal present when the platform exposes fs.statfs (as of boot or last refresh round). Cache-Control: no-store.'
+          description: '{ ...service.status(), status: readiness verdict } — issue date, counts, staleness, drift, last sync changes, corpus receipt hash (null on pre-receipt indexes); diskFree/diskTotal present when the platform exposes fs.statfs (as of boot or last refresh round). Cache-Control: no-store.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
@@ -766,7 +766,7 @@ components:
       additionalProperties: false
     Health:
       type: object
-      description: Index freshness report — the literal `"ok"` plus `service.status()`.
+      description: Index freshness report — `service.status()` with the real readiness verdict. The same four states MCP health() serves.
       required:
         - status
         - issueDate
@@ -780,7 +780,12 @@ components:
         - lastChanges
         - corpusHash
       properties:
-        status: { type: string, enum: [ok] }
+        status:
+          {
+            type: string,
+            enum: [ready, stale, degraded, empty],
+            description: 'The readiness verdict — empty (no rows) → degraded (structure drift) → stale (older than CFR_MAX_AGE_DAYS) → ready. The HTTP status stays 200 so the fields remain readable; orchestrators should gate on this value, and the container healthcheck still answers r.ok for liveness.',
+          }
         issueDate: { type: [string, 'null'] }
         syncedAt: { type: [string, 'null'] }
         sections: { type: integer }
