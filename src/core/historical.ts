@@ -2,6 +2,8 @@ import { fetchFullTitleXml } from './archive.js';
 import { assertIssueDate } from './diff.js';
 import { normalizeCitation, findProvision } from './citations.js';
 import { ServiceError } from './errors.js';
+import { resolveDuplicateCitations } from './sync.js';
+import { DEFAULT_TITLE } from './titles.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
 import { parseTitleXml } from './xml.js';
 import type { EcfrApi } from './ecfr.js';
@@ -83,7 +85,10 @@ export async function historicalSection(
   deps.logger.info('fetching historical title XML', { requestedDate: date });
   const xml = await fetchFullTitleXml(deps.ecfr, date);
 
-  const sections = parseTitleXml(xml);
+  // Same citation-key rule as sync (review finding F6).
+  const sections = resolveDuplicateCitations(parseTitleXml(xml), {
+    title: DEFAULT_TITLE,
+  }).sections;
   if (sections.length === 0) {
     throw new ServiceError(
       `parsed zero provisions from the ${date} document — eCFR XML format may have changed (see docs/SPEC.md §3)`,

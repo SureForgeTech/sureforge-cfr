@@ -103,6 +103,22 @@ describe('parseTitleXml', () => {
     expect(() => parseTitleXml(huge)).toThrow(/exceeds/);
   });
 
+  it('rejects headings and markdown over the size cap', { timeout: 30_000 }, () => {
+    // The cap bounds every rendered field, not text alone (review finding
+    // F11): markdown tables run ~3x the text size.
+    const bigHead = `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 ${'h'.repeat(8 * 1024 * 1024 + 1)}</HEAD><P>Body.</P></DIV8>`;
+    expect(() => parseTitleXml(bigHead)).toThrow(/exceeds/);
+    const bigTable = `<DIV8 N="1.2" TYPE="SECTION"><HEAD>§ 1.2 Table.</HEAD><TABLE>${'<TR><TD>cell</TD></TR>'.repeat(1_200_000)}</TABLE></DIV8>`;
+    expect(() => parseTitleXml(bigTable)).toThrow(/exceeds/);
+  });
+
+  it('strips image markers from headings and keeps unterminated markers verbatim', () => {
+    const xml = `<DIV8 N="1.3" TYPE="SECTION"><HEAD>§ 1.3 A [image content not included: /graphics/a.png] B [image content not included: open</HEAD><P>Body.</P></DIV8>`;
+    const [section] = parseTitleXml(xml);
+    expect(section?.heading).not.toContain('/graphics/a.png');
+    expect(section?.heading).toContain('open');
+  });
+
   it('returns an empty list for documents without sections', () => {
     expect(parseTitleXml('<ECFR></ECFR>')).toEqual([]);
   });

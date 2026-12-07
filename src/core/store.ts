@@ -95,6 +95,10 @@ export interface SearchHit {
    */
   readonly title: number;
   readonly citation: string;
+  /** The row's own kind — display and URLs must not re-guess it from the
+   * citation text (part-scoped and free-form names defeat any lexical
+   * guess; review finding F2). */
+  readonly kind: SectionKind;
   readonly heading: string;
   readonly part: string | null;
   readonly path: string;
@@ -371,7 +375,7 @@ const AND_TIER_KEY = '(CASE WHEN a.rowid IS NOT NULL THEN 1 ELSE 0 END) DESC';
  */
 const SELECT_MATCHES_SQL = (where: string, orderBy: string): string => `
 ${AND_TIER_CTE}
-SELECT s.title, s.citation, s.heading, s.part, s.path, s.issue_date AS issue_date, ${SNIPPET_EXPR} AS snippet,
+SELECT s.title, s.citation, s.kind, s.heading, s.part, s.path, s.issue_date AS issue_date, ${SNIPPET_EXPR} AS snippet,
        ${SCORE_EXPR}
 FROM sections_fts
 JOIN sections s ON s.id = sections_fts.rowid
@@ -1256,6 +1260,20 @@ export class Store {
   }
 
   /**
+   * Every stored row carrying this citation, either kind, case-insensitive
+   * — the read fallback for citation shapes the strict grammar does not
+   * model (part-scoped disambiguation keys, free-form appendix names). The
+   * store is the authority on what a citation is; UNIQUE(title, citation)
+   * bounds the result to one row per title.
+   */
+  rowsForCitation(citation: string): SectionRow[] {
+    const rows = this.stmt(
+      'SELECT * FROM sections WHERE citation = ? COLLATE NOCASE ORDER BY title',
+    ).all(citation) as Record<string, unknown>[];
+    return rows.map(toSectionRow);
+  }
+
+  /**
    * Citations of indexed sections of `title` (default {@link DEFAULT_TITLE})
    * whose text references `citation` — the reverse of the forward
    * `references` list on a section read. Sorted lexicographically by citing
@@ -1409,6 +1427,7 @@ export class Store {
       const hit = {
         title: Number(record['title'] ?? DEFAULT_TITLE),
         citation: String(record['citation']),
+        kind: String(record['kind']) as SectionKind,
         heading: String(record['heading']),
         part: nullableString(record['part']),
         path: String(record['path']),

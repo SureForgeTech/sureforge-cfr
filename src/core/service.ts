@@ -687,6 +687,7 @@ export class CFRService {
         {
           title: row.title,
           citation: row.citation,
+          kind: row.kind,
           heading: row.heading,
           part: row.part,
           path: row.path,
@@ -712,7 +713,9 @@ export class CFRService {
 
   /** Attach display citation, source URL, direct flag, and inResults to a raw hit. */
   private presentHit(hit: SearchHit, direct: boolean, now: number, inResults = true): PresentedHit {
-    const kind = kindForCitation(hit.citation);
+    // The row's own kind: part-scoped and free-form citations defeat any
+    // lexical re-guess (review finding F2).
+    const kind = hit.kind;
     const partTitleValue =
       hit.part === null || hit.part === undefined
         ? null
@@ -829,10 +832,15 @@ export class CFRService {
     if (!parsed.success) toServiceError(parsed.error, CITATION_HINTS);
     const normalized = parseCitation(parsed.data);
     if (normalized === null) {
-      throw new ServiceError(
-        `unrecognized citation: ${JSON.stringify(citationInput)} (expected e.g. "4.125" or "38 CFR 4.125")`,
-        'invalid_input',
-      );
+      // The strict grammar exists to keep search-pin heuristics honest. A
+      // READ, though, should serve every stored provision: part-scoped
+      // disambiguation keys and free-form appendix names (Supplement/SFAR/
+      // Index shapes) are citations the store resolves exactly even though
+      // the grammar does not model them (review finding F2, and the
+      // pre-existing free-form appendix gap — only `Appendix…`-prefixed
+      // names ever parsed). Fall back to an exact store lookup; the
+      // not-found path keeps the contract's title=N guidance.
+      return this.readLooseSection(parsed.data, titleInput);
     }
     const requested = this.parseTitle(titleInput);
     if (
@@ -849,6 +857,66 @@ export class CFRService {
     }
     const scope = requested === undefined ? normalized.title : requested;
     const row = this.resolveSection(normalized.citation, normalized.kind, scope);
+    return this.sectionDetail(row);
+  }
+
+  /**
+   * Read by exact stored citation, for shapes the strict grammar rejects.
+   * Scope rules mirror the grammar path: a `title=N` argument or an
+   * explicit `N CFR` prefix settles the authority; an untitled name reads
+   * within Title 38 only, and a miss names every other title that holds it.
+   */
+  private readLooseSection(raw: string, titleInput: number | string | undefined): SectionDetail {
+    const titled = /^(\d{1,2})\s+c\.?f\.?r\.?\.?\s+(.+)$/i.exec(raw);
+    const namedTitle = titled !== null ? Number(titled[1]) : undefined;
+    const name = titled !== null ? (titled[2] ?? raw) : raw;
+    const requested = this.parseTitle(titleInput);
+    if (
+      requested !== undefined &&
+      requested !== 'all' &&
+      namedTitle !== undefined &&
+      requested !== namedTitle
+    ) {
+      throw new ServiceError(
+        `the citation names Title ${namedTitle} but the read asked for Title ${requested} — ` +
+          'name one title',
+        'invalid_input',
+      );
+    }
+    if (requested === 'all') {
+      throw new ServiceError(
+        'a section read names ONE title — `all` is a search-only scope; ' +
+          'pass the title you want (e.g. `title=32`)',
+        'invalid_input',
+      );
+    }
+    const scope = requested === undefined ? namedTitle : requested;
+    const all = this.store.rowsForCitation(name);
+    const rows = all.filter((row) =>
+      scope === undefined ? row.title === DEFAULT_TITLE : row.title === scope,
+    );
+    const row = rows[0];
+    if (row !== undefined) return this.sectionDetail(row);
+    if (all.length === 0) {
+      // Nothing anywhere carries this name: it is not a citation this
+      // index knows. Keep the strict contract's invalid_input so garbage
+      // stays distinguishable from a scoped miss (frozen expectations pin
+      // exactly this for "not a citation at all").
+      throw new ServiceError(
+        `unrecognized citation: ${JSON.stringify(raw)} (expected e.g. "4.125" or "38 CFR 4.125")`,
+        'invalid_input',
+      );
+    }
+    let message = this.notFoundMessage(name, scope);
+    if (scope === undefined) {
+      for (const other of all) {
+        message += `. Title ${other.title} holds ${name}; pass title=${other.title}`;
+      }
+    }
+    throw new ServiceError(message, 'not_found');
+  }
+
+  private sectionDetail(row: SectionRow): SectionDetail {
     const status = this.indexFreshness(row.title);
     return {
       title: row.title,

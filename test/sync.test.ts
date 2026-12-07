@@ -203,19 +203,25 @@ describe('syncIndex', () => {
   });
 
   it('counts identical repeats inside a heterogeneous group', async () => {
+    // With part and path in the identity (review finding F5), the part-6
+    // row is a copy in ANOTHER part, not a repeat: every part keeps its
+    // own authority. Reconciliation still holds — 3 parsed, 3 stored.
     const deps = makeDeps(makeFetch({ xml: HETEROGENEOUS_REPEAT_XML }));
     try {
       const report = await syncIndex(deps);
-      expect(report.sections).toBe(2);
-      expect(report.partDisambiguated).toBe(2);
-      // The part-6 row repeats the part-5 text verbatim: collapsed, counted,
-      // and the two stored rows reconcile (2 sections + 1 appendix = 3 of 4 parsed).
-      expect(report.collapsedDuplicates).toBe(1);
+      expect(report.sections).toBe(3);
+      expect(report.partDisambiguated).toBe(3);
+      expect(report.collapsedDuplicates).toBe(0);
       const citations = deps.store
         .allSections()
         .map((row) => row.citation)
         .sort();
-      expect(citations).toEqual(['4.125 (part 4)', '4.125 (part 5)', 'Appendix A to Part 4']);
+      expect(citations).toEqual([
+        '4.125 (part 4)',
+        '4.125 (part 5)',
+        '4.125 (part 6)',
+        'Appendix A to Part 4',
+      ]);
     } finally {
       deps.temp.cleanup();
     }
