@@ -22,15 +22,24 @@ const FULL_XML = `<?xml version="1.0" encoding="UTF-8"?>
 </ECFR>`;
 
 /**
- * Corrupt payload: a second row with the SAME citation. It parses fine but
- * violates `sections.citation TEXT NOT NULL UNIQUE` at the INSERT step of
- * `Store.replaceAll`, so the rebuild transaction itself throws and rolls
- * back — a data-driven way to fail BENEATH the replacement, with no mocking
- * of store internals.
+ * Corrupt payload: a second row with the SAME citation but different
+ * content. The sync refuses it before the rebuild — a citation naming two
+ * different texts is a human decision, not a silent pick — so nothing
+ * reaches the store's `sections.citation TEXT NOT NULL UNIQUE` INSERT.
  */
 const DUPLICATE_CITATION_XML = FULL_XML.replace(
   '</DIV5>',
   '<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 Duplicate row.</HEAD><P>Duplicate citation row.</P></DIV8></DIV5>',
+);
+
+/**
+ * eCFR's real shape for repeated appendices (Title 14's SFARs): the same
+ * provision published again, byte-identical, in another part. Sync
+ * collapses the repeat — the content lives in the index exactly once.
+ */
+const REPEATED_IDENTICAL_XML = FULL_XML.replace(
+  '</DIV5>',
+  '<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 Diagnosis of mental disorders.</HEAD><P>Body text.</P></DIV8></DIV5>',
 );
 
 interface FetchRouteOptions {
@@ -118,6 +127,36 @@ describe('syncIndex', () => {
         type: 'title',
       });
       expect(deps.logger.records.some((record) => record.message === 'index rebuilt')).toBe(true);
+    } finally {
+      deps.temp.cleanup();
+    }
+  });
+
+  it('collapses a byte-identical repeat of one provision and counts it', async () => {
+    // eCFR publishes some appendices under one citation in several places
+    // (Title 14's SFARs: the full text once, identical editorial-note stubs
+    // elsewhere). The repeat is collapsed — content lives in the index once.
+    const deps = makeDeps(makeFetch({ xml: REPEATED_IDENTICAL_XML }));
+    try {
+      const report = await syncIndex(deps);
+      expect(report.sections).toBe(1);
+      expect(report.collapsedDuplicates).toBe(1);
+      expect(deps.store.countSections()).toBe(2); // the provision once + the appendix
+      expect(
+        deps.logger.records.some((record) => record.message === 'duplicate citation collapsed'),
+      ).toBe(true);
+    } finally {
+      deps.temp.cleanup();
+    }
+  });
+
+  it('refuses a citation that names two different texts', async () => {
+    const deps = makeDeps(makeFetch({ xml: DUPLICATE_CITATION_XML }));
+    try {
+      await expect(syncIndex(deps)).rejects.toThrow(
+        /citation "4\.125" appears twice in title 38 with different content/,
+      );
+      expect(deps.store.countSections()).toBe(0);
     } finally {
       deps.temp.cleanup();
     }
@@ -376,16 +415,16 @@ describe('syncIndex change reporting', () => {
       expect(beforeIssueDate).toBe(ISSUE_DATE);
       expect(beforeCount).toBe(2);
 
-      // 2) Failure INSIDE the rebuild transaction (duplicate citation violates
-      //    the UNIQUE constraint at the INSERT step) → the whole transaction
-      //    rolls back; no partial state may be observable.
+      // 2) Failure BEFORE the rebuild (a citation naming two different
+      //    texts is refused up front) → nothing is written; no partial
+      //    state may be observable.
       await expect(
         syncIndex({
           ecfr: makeEcfr(makeFetch({ issueDate: '2026-10-16', xml: DUPLICATE_CITATION_XML })),
           store: temp.store,
           logger,
         }),
-      ).rejects.toThrow(/UNIQUE constraint failed/i);
+      ).rejects.toThrow(/citation "4\.125" appears twice in title 38 with different content/);
 
       // Same handle: previous index and previous report intact, untouched.
       expect(temp.store.getMeta('issue_date')).toBe(beforeIssueDate);
@@ -528,13 +567,14 @@ describe('syncIndex change reporting', () => {
     }
   });
 
-  it('leaves no state at all when the very first rebuild transaction fails', async () => {
+  it('leaves no state at all when the very first rebuild is refused', async () => {
     const deps = makeDeps(makeFetch({ issueDate: '2026-10-16', xml: DUPLICATE_CITATION_XML }));
     try {
-      await expect(syncIndex(deps)).rejects.toThrow(/UNIQUE constraint failed/i);
-      // The UNIQUE-constraint failure fires in the INSERT loop, before the
-      // meta upserts run: the failed rebuild leaves neither rows nor meta
-      // behind.
+      await expect(syncIndex(deps)).rejects.toThrow(
+        /citation "4\.125" appears twice in title 38 with different content/,
+      );
+      // The refusal fires before the rebuild begins: the failed sync leaves
+      // neither rows nor meta behind.
       expect(deps.store.countSections()).toBe(0);
       expect(deps.store.getMeta('issue_date')).toBeNull();
       expect(deps.store.getMeta('last_changes')).toBeNull();

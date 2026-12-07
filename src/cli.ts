@@ -991,10 +991,16 @@ function formatSyncSummary(report: SyncReport, multi: boolean): string {
     report.imageContentSections > 0
       ? `; ${report.imageContentSections} provisions contain image content not included`
       : '';
+  // eCFR publishes some provisions under one citation in several places
+  // (Title 14's SFARs): byte-identical repeats collapsed, content kept once.
+  const duplicates =
+    report.collapsedDuplicates > 0
+      ? `; ${report.collapsedDuplicates} duplicate repeats collapsed`
+      : '';
   return (
     (multi ? `title ${report.title}: ` : '') +
     `synced ${report.sections} sections + ${report.appendices} appendices ` +
-    `(issue date ${report.issueDate}; ${changes}${images}; ${report.durationMs} ms; ` +
+    `(issue date ${report.issueDate}; ${changes}${images}${duplicates}; ${report.durationMs} ms; ` +
     `corpus hash ${report.corpusHash})`
   );
 }

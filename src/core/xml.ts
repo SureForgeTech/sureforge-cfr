@@ -48,7 +48,18 @@ type StackEntry = { readonly type: string; readonly id: string };
 const ATTR_KEY = ':@';
 const TEXT_KEY = '#text';
 const MAX_DEPTH = 64;
-const MAX_SECTION_CHARS = 400_000;
+/**
+ * The most a single provision's rendered text may hold.
+ *
+ * Measured against every active CFR title (2026-12-07 corpus): the largest
+ * provision is Title 50 § 17.95 at 4 214 744 characters (the endangered
+ * species list), then Title 12 Supplement I to Part 1026 at 2 746 832.
+ * 8 MiB covers the measured maximum with ~2× headroom while still
+ * catching a genuinely pathological document. The MCP wire caps a body at
+ * 100 000 characters regardless (truncated, flagged); this ceiling keeps
+ * the HTTP API and export serving the real corpus whole.
+ */
+const MAX_SECTION_CHARS = 8 * 1024 * 1024;
 const ATTR_PREFIX = '@_';
 
 let sharedParser: XMLParser | undefined;

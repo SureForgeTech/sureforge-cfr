@@ -55,6 +55,13 @@ export interface SyncReport {
    */
   readonly imageContentSections: number;
   /**
+   * Provisions eCFR publishes more than once under one citation within a
+   * title (Title 14's SFARs are the measured case) whose collapsed copies
+   * were byte-identical to the kept row. Nothing was dropped: every unique
+   * citation's full text is in the index exactly once.
+   */
+  readonly collapsedDuplicates: number;
+  /**
    * The corpus receipt: sha256 over every provision's (citation,
    * content-hash) pair — content = text + heading, the change-diff unit
    * (SPEC §4). Together with the issue date it identifies the provisions
@@ -85,6 +92,48 @@ function countKinds(sections: readonly RawSection[]): { sections: number; append
     else sectionCount += 1;
   }
   return { sections: sectionCount, appendices: appendixCount };
+}
+
+/**
+ * Collapse provisions eCFR publishes more than once under one citation
+ * within a title. The measured case is Title 14's Special Federal Aviation
+ * Regulations: the full SFAR text appears once and several other parts
+ * carry an identical editorial-note stub ("For the text of SFAR No. 97,
+ * see part 91 of this chapter"). The store keys rows by (title, citation),
+ * so these collide at insert time.
+ *
+ * Only BYTE-IDENTICAL duplicates are collapsed — the content lives in the
+ * index exactly once, nothing is dropped, and the collapse is counted in
+ * the report. A citation that names two DIFFERENT texts is refused: which
+ * one a reader wanted is a human decision, not a silent pick.
+ */
+function collapseDuplicateCitations(
+  parsed: readonly RawSection[],
+  logger: Logger,
+  title: number,
+): { sections: RawSection[]; collapsed: number } {
+  const byCitation = new Map<string, RawSection>();
+  let collapsed = 0;
+  for (const section of parsed) {
+    const kept = byCitation.get(section.citation);
+    if (kept === undefined) {
+      byCitation.set(section.citation, section);
+      continue;
+    }
+    const identical =
+      kept.kind === section.kind &&
+      kept.heading === section.heading &&
+      kept.text === section.text &&
+      kept.markdown === section.markdown;
+    if (!identical) {
+      throw new SyncError(
+        `citation "${section.citation}" appears twice in title ${title} with different content`,
+      );
+    }
+    collapsed += 1;
+    logger.info('duplicate citation collapsed', { title, citation: section.citation });
+  }
+  return { sections: [...byCitation.values()], collapsed };
 }
 
 function verifyAgainstStructure(
@@ -172,7 +221,7 @@ export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
   logger.info('fetching full title XML', { title, issueDate });
   const xml = await ecfr.getFullTitleXml(issueDate, title);
 
-  const sections = parseTitleXml(xml);
+  const { sections, collapsed } = collapseDuplicateCitations(parseTitleXml(xml), logger, title);
   if (sections.length === 0) {
     throw new SyncError(
       `parsed zero sections for title ${title} — eCFR XML format may have changed (see docs/SPEC.md §3)`,
@@ -282,6 +331,7 @@ export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
     durationMs: Date.now() - startedAt,
     changes: { changed: changes.changed, added: changes.added, removed: changes.removed },
     imageContentSections,
+    collapsedDuplicates: collapsed,
     corpusHash: titleCorpusHash,
   };
   logger.info('index rebuilt', { ...report });
