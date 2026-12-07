@@ -55,6 +55,20 @@ export interface SyncReport {
    */
   readonly imageContentSections: number;
   /**
+   * Provisions eCFR publishes more than once under one citation within a
+   * title (Title 14's SFARs are the measured case) whose collapsed copies
+   * were byte-identical to the kept row. Nothing was dropped: every unique
+   * citation's full text is in the index exactly once.
+   */
+  readonly collapsedDuplicates: number;
+  /**
+   * Rows re-keyed with a part scope because one citation named different
+   * texts in different parts (measured: Title 14's SFAR No. 97, Title 47's
+   * Alphabetical Index). Both authorities stay reachable; neither was
+   * silently preferred.
+   */
+  readonly partDisambiguated: number;
+  /**
    * The corpus receipt: sha256 over every provision's (citation,
    * content-hash) pair — content = text + heading, the change-diff unit
    * (SPEC §4). Together with the issue date it identifies the provisions
@@ -85,6 +99,91 @@ function countKinds(sections: readonly RawSection[]): { sections: number; append
     else sectionCount += 1;
   }
   return { sections: sectionCount, appendices: appendixCount };
+}
+
+/**
+ * Resolve provisions eCFR publishes more than once under one citation
+ * within a title. The store keys rows by (title, citation), so a repeated
+ * citation must be resolved before the rebuild. Two measured shapes:
+ *
+ * - Title 14's Special Federal Aviation Regulations: the full SFAR text
+ *   appears once (part 91) and several other parts carry an identical
+ *   editorial-note stub ("For the text of SFAR No. 97, see part 91 of this
+ *   chapter"). Byte-identical repeats collapse — the content lives in the
+ *   index exactly once, nothing is dropped.
+ * - Title 14's SFAR 97 and Title 47's "Alphabetical Index" also repeat
+ *   under one citation with DIFFERENT texts — each distinct text in a
+ *   different part. The part scopes the citation: every distinct text in
+ *   such a group is keyed `citation (part N)`, so both authorities stay
+ *   reachable and neither is silently preferred; byte-identical repeats
+ *   inside the group collapse into the count as elsewhere, so parsed and
+ *   stored rows always reconcile. A citation that names different texts
+ *   within the SAME part is refused: which one a reader wanted is a human
+ *   decision, not a silent pick.
+ */
+function collapseDuplicateCitations(
+  parsed: readonly RawSection[],
+  logger: Logger,
+  title: number,
+): { sections: RawSection[]; collapsed: number; disambiguated: number } {
+  const groups = new Map<string, RawSection[]>();
+  for (const section of parsed) {
+    const group = groups.get(section.citation);
+    if (group === undefined) groups.set(section.citation, [section]);
+    else group.push(section);
+  }
+  const sections: RawSection[] = [];
+  let collapsed = 0;
+  let disambiguated = 0;
+  for (const [citation, group] of groups) {
+    const distinct = new Map<string, RawSection>();
+    for (const section of group) {
+      const identity = JSON.stringify([
+        section.kind,
+        section.heading,
+        section.text,
+        section.markdown,
+      ]);
+      if (!distinct.has(identity)) distinct.set(identity, section);
+    }
+    collapsed += group.length - distinct.size;
+    if (distinct.size === 1) {
+      const kept = group[0];
+      if (kept === undefined) continue;
+      sections.push(kept);
+      if (group.length > 1) {
+        logger.info('duplicate citation collapsed', { title, citation });
+      }
+      continue;
+    }
+    // The citation names different texts: disambiguate by part.
+    const byPart = new Map<string, RawSection>();
+    for (const section of distinct.values()) {
+      const part = section.part;
+      if (part === null || part.length === 0) {
+        throw new SyncError(
+          `citation "${citation}" names different texts in title ${title} and carries no part to scope them`,
+        );
+      }
+      const scoped = `${citation} (part ${part})`;
+      const clash = byPart.get(scoped);
+      if (clash !== undefined) {
+        throw new SyncError(
+          `citation "${citation}" names different texts within part ${part} of title ${title}`,
+        );
+      }
+      byPart.set(scoped, section);
+    }
+    for (const [scoped, section] of byPart) {
+      sections.push({ ...section, citation: scoped });
+      disambiguated += 1;
+      logger.info('duplicate citation disambiguated by part', {
+        title,
+        citation: scoped,
+      });
+    }
+  }
+  return { sections, collapsed, disambiguated };
 }
 
 function verifyAgainstStructure(
@@ -172,7 +271,11 @@ export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
   logger.info('fetching full title XML', { title, issueDate });
   const xml = await ecfr.getFullTitleXml(issueDate, title);
 
-  const sections = parseTitleXml(xml);
+  const { sections, collapsed, disambiguated } = collapseDuplicateCitations(
+    parseTitleXml(xml),
+    logger,
+    title,
+  );
   if (sections.length === 0) {
     throw new SyncError(
       `parsed zero sections for title ${title} — eCFR XML format may have changed (see docs/SPEC.md §3)`,
@@ -282,6 +385,8 @@ export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
     durationMs: Date.now() - startedAt,
     changes: { changed: changes.changed, added: changes.added, removed: changes.removed },
     imageContentSections,
+    collapsedDuplicates: collapsed,
+    partDisambiguated: disambiguated,
     corpusHash: titleCorpusHash,
   };
   logger.info('index rebuilt', { ...report });

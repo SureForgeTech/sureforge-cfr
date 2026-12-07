@@ -22,15 +22,50 @@ const FULL_XML = `<?xml version="1.0" encoding="UTF-8"?>
 </ECFR>`;
 
 /**
- * Corrupt payload: a second row with the SAME citation. It parses fine but
- * violates `sections.citation TEXT NOT NULL UNIQUE` at the INSERT step of
- * `Store.replaceAll`, so the rebuild transaction itself throws and rolls
- * back — a data-driven way to fail BENEATH the replacement, with no mocking
- * of store internals.
+ * Corrupt payload: a second row with the SAME citation but different
+ * content. The sync refuses it before the rebuild — a citation naming two
+ * different texts is a human decision, not a silent pick — so nothing
+ * reaches the store's `sections.citation TEXT NOT NULL UNIQUE` INSERT.
  */
 const DUPLICATE_CITATION_XML = FULL_XML.replace(
   '</DIV5>',
   '<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 Duplicate row.</HEAD><P>Duplicate citation row.</P></DIV8></DIV5>',
+);
+
+/**
+ * One citation naming DIFFERENT texts in DIFFERENT parts (Title 47's
+ * "Alphabetical Index" is the measured case): both rows are kept, keyed by
+ * a part-scoped citation.
+ */
+const DISAMBIGUATED_XML = FULL_XML.replace(
+  '</DIV5>',
+  `</DIV5><DIV5 N="5" TYPE="PART"><HEAD>Part 5</HEAD>
+<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 A different provision under one citation.</HEAD><P>Different body.</P></DIV8>
+</DIV5>`,
+);
+
+/**
+ * A heterogeneous group that ALSO contains a byte-identical repeat: the
+ * part-6 row repeats the part-5 text verbatim. The repeat collapses into
+ * the count; the two distinct texts disambiguate by part; parsed and
+ * stored rows reconcile.
+ */
+const HETEROGENEOUS_REPEAT_XML = DISAMBIGUATED_XML.replace(
+  '<DIV9 N="Appendix A to Part 4"',
+  `<DIV5 N="6" TYPE="PART"><HEAD>Part 6</HEAD>
+<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 A different provision under one citation.</HEAD><P>Different body.</P></DIV8>
+</DIV5>
+<DIV9 N="Appendix A to Part 4"`,
+);
+
+/**
+ * eCFR's real shape for repeated appendices (Title 14's SFARs): the same
+ * provision published again, byte-identical, in another part. Sync
+ * collapses the repeat — the content lives in the index exactly once.
+ */
+const REPEATED_IDENTICAL_XML = FULL_XML.replace(
+  '</DIV5>',
+  '<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 Diagnosis of mental disorders.</HEAD><P>Body text.</P></DIV8></DIV5>',
 );
 
 interface FetchRouteOptions {
@@ -118,6 +153,81 @@ describe('syncIndex', () => {
         type: 'title',
       });
       expect(deps.logger.records.some((record) => record.message === 'index rebuilt')).toBe(true);
+    } finally {
+      deps.temp.cleanup();
+    }
+  });
+
+  it('collapses a byte-identical repeat of one provision and counts it', async () => {
+    // eCFR publishes some appendices under one citation in several places
+    // (Title 14's SFARs: the full text once, identical editorial-note stubs
+    // elsewhere). The repeat is collapsed — content lives in the index once.
+    const deps = makeDeps(makeFetch({ xml: REPEATED_IDENTICAL_XML }));
+    try {
+      const report = await syncIndex(deps);
+      expect(report.sections).toBe(1);
+      expect(report.collapsedDuplicates).toBe(1);
+      expect(deps.store.countSections()).toBe(2); // the provision once + the appendix
+      expect(
+        deps.logger.records.some((record) => record.message === 'duplicate citation collapsed'),
+      ).toBe(true);
+    } finally {
+      deps.temp.cleanup();
+    }
+  });
+
+  it('disambiguates a citation that names different texts in different parts', async () => {
+    // Title 47's "Alphabetical Index" appears once per part, each index
+    // different. Both stay reachable under a part-scoped citation — the
+    // key shape itself is the invariant: neither text may keep the bare
+    // citation (a silent preference).
+    const deps = makeDeps(makeFetch({ xml: DISAMBIGUATED_XML }));
+    try {
+      const report = await syncIndex(deps);
+      expect(report.sections).toBe(2);
+      expect(report.partDisambiguated).toBe(2);
+      expect(report.collapsedDuplicates).toBe(0);
+      const citations = deps.store
+        .allSections()
+        .map((row) => row.citation)
+        .sort();
+      expect(citations).toEqual(['4.125 (part 4)', '4.125 (part 5)', 'Appendix A to Part 4']);
+      expect(
+        deps.logger.records.some(
+          (record) => record.message === 'duplicate citation disambiguated by part',
+        ),
+      ).toBe(true);
+    } finally {
+      deps.temp.cleanup();
+    }
+  });
+
+  it('counts identical repeats inside a heterogeneous group', async () => {
+    const deps = makeDeps(makeFetch({ xml: HETEROGENEOUS_REPEAT_XML }));
+    try {
+      const report = await syncIndex(deps);
+      expect(report.sections).toBe(2);
+      expect(report.partDisambiguated).toBe(2);
+      // The part-6 row repeats the part-5 text verbatim: collapsed, counted,
+      // and the two stored rows reconcile (2 sections + 1 appendix = 3 of 4 parsed).
+      expect(report.collapsedDuplicates).toBe(1);
+      const citations = deps.store
+        .allSections()
+        .map((row) => row.citation)
+        .sort();
+      expect(citations).toEqual(['4.125 (part 4)', '4.125 (part 5)', 'Appendix A to Part 4']);
+    } finally {
+      deps.temp.cleanup();
+    }
+  });
+
+  it('refuses a citation that names two different texts', async () => {
+    const deps = makeDeps(makeFetch({ xml: DUPLICATE_CITATION_XML }));
+    try {
+      await expect(syncIndex(deps)).rejects.toThrow(
+        /citation "4\.125" names different texts within part 4 of title 38/,
+      );
+      expect(deps.store.countSections()).toBe(0);
     } finally {
       deps.temp.cleanup();
     }
@@ -376,16 +486,16 @@ describe('syncIndex change reporting', () => {
       expect(beforeIssueDate).toBe(ISSUE_DATE);
       expect(beforeCount).toBe(2);
 
-      // 2) Failure INSIDE the rebuild transaction (duplicate citation violates
-      //    the UNIQUE constraint at the INSERT step) → the whole transaction
-      //    rolls back; no partial state may be observable.
+      // 2) Failure BEFORE the rebuild (a citation naming two different
+      //    texts is refused up front) → nothing is written; no partial
+      //    state may be observable.
       await expect(
         syncIndex({
           ecfr: makeEcfr(makeFetch({ issueDate: '2026-10-16', xml: DUPLICATE_CITATION_XML })),
           store: temp.store,
           logger,
         }),
-      ).rejects.toThrow(/UNIQUE constraint failed/i);
+      ).rejects.toThrow(/citation "4\.125" names different texts within part 4 of title 38/);
 
       // Same handle: previous index and previous report intact, untouched.
       expect(temp.store.getMeta('issue_date')).toBe(beforeIssueDate);
@@ -528,13 +638,14 @@ describe('syncIndex change reporting', () => {
     }
   });
 
-  it('leaves no state at all when the very first rebuild transaction fails', async () => {
+  it('leaves no state at all when the very first rebuild is refused', async () => {
     const deps = makeDeps(makeFetch({ issueDate: '2026-10-16', xml: DUPLICATE_CITATION_XML }));
     try {
-      await expect(syncIndex(deps)).rejects.toThrow(/UNIQUE constraint failed/i);
-      // The UNIQUE-constraint failure fires in the INSERT loop, before the
-      // meta upserts run: the failed rebuild leaves neither rows nor meta
-      // behind.
+      await expect(syncIndex(deps)).rejects.toThrow(
+        /citation "4\.125" names different texts within part 4 of title 38/,
+      );
+      // The refusal fires before the rebuild begins: the failed sync leaves
+      // neither rows nor meta behind.
       expect(deps.store.countSections()).toBe(0);
       expect(deps.store.getMeta('issue_date')).toBeNull();
       expect(deps.store.getMeta('last_changes')).toBeNull();

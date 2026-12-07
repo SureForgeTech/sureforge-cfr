@@ -11,7 +11,14 @@ import { VERSION } from '../version.js';
 
 /** Create the eCFR client with a versioned User-Agent. */
 export function createEcfrApi(): EcfrApi {
-  return new EcfrApi(new HttpClient({ userAgent: `cfr-free/${VERSION}` }));
+  // A full-title XML document is buffered whole, and the active catalog
+  // outgrew the client's 50 MiB default: measured 2026-12-07 against every
+  // active title, Title 40 decompresses to 157 449 785 bytes and Title 26
+  // to 87 434 322. 256 MiB covers the measured maximum with margin while
+  // still bounding a runaway response.
+  return new EcfrApi(
+    new HttpClient({ userAgent: `cfr-free/${VERSION}`, maxBytes: 256 * 1024 * 1024 }),
+  );
 }
 
 /**
