@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeCitation } from '../src/core/citations.js';
+import { normalizeCitation, normalizeTitledCitation } from '../src/core/citations.js';
 
 describe('normalizeCitation', () => {
   it('accepts bare section numbers', () => {
@@ -82,4 +82,21 @@ describe('normalizeCitation', () => {
   it('rejects over-long input', () => {
     expect(normalizeCitation('4.'.padEnd(121, '9'))).toBeNull();
   });
+});
+
+describe('normalizeTitledCitation with FAR and DFARS section identifiers', () => {
+  it.each(['52.212-5', '252.204-7012'])('preserves the suffix of %s', (citation) => {
+    expect(normalizeTitledCitation('48 CFR § ' + citation)).toEqual({
+      kind: 'section',
+      citation,
+      title: 48,
+    });
+  });
+
+  it.each(['52.212-', '52.212-5-2', '52.212-extras'])(
+    'rejects malformed section %s',
+    (citation) => {
+      expect(normalizeTitledCitation('48 CFR § ' + citation)).toBeNull();
+    },
+  );
 });
