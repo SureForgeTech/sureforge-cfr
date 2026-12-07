@@ -134,12 +134,59 @@ export const DEMO_SECTIONS: readonly RawSection[] = [
   },
 ];
 
+/** The demo tree, derived from the demo provisions' paths: browse works. */
+const DEMO_STRUCTURE = {
+  type: 'title',
+  identifier: '38',
+  label: 'Title 38 — Pensions, Bonuses, and Veterans\u2019 Relief (demo)',
+  children: [
+    {
+      type: 'chapter',
+      identifier: 'I',
+      label: 'Chapter I — Department of Veterans Affairs (demo)',
+      children: [
+        {
+          type: 'part',
+          identifier: '3',
+          label: 'Part 3 — Adjudication (demo)',
+          children: [
+            {
+              type: 'subpart',
+              identifier: 'A',
+              label: 'Subpart A — Pension, Compensation, and Dependency (demo)',
+              children: [],
+            },
+          ],
+        },
+        {
+          type: 'part',
+          identifier: '4',
+          label: 'Part 4 — Schedule for Rating Disabilities (demo)',
+          children: [
+            {
+              type: 'subpart',
+              identifier: 'B',
+              label: 'Subpart B — Disability Ratings (demo)',
+              children: [],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
 /** Open an in-memory SQLite store populated with the demo provisions. */
 export function openDemoStore(): Store {
   const store = Store.open(':memory:');
   store.replaceAll(DEMO_SECTIONS, DEMO_ISSUE_DATE, {
     issue_date: DEMO_ISSUE_DATE,
-    'parser-version': 'vibe-demo-v1',
+    // The key the freshness surfaces actually read is `parser_version`
+    // (underscore) — the dashed form reported null on /health, and the
+    // missing structure_json made /api/v1/browse 404 (review finding F13).
+    parser_version: 'vibe-demo-v1',
+    structure_json: JSON.stringify(DEMO_STRUCTURE),
+    'title.38.structure_json': JSON.stringify(DEMO_STRUCTURE),
   });
   return store;
 }
