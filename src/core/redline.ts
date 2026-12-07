@@ -6,7 +6,8 @@ import { assertIssueDate } from './diff.js';
 import type { EcfrApi } from './ecfr.js';
 import { POINT_IN_TIME_NOTICE } from './point-in-time.js';
 import { ServiceError } from './errors.js';
-import { SyncError } from './sync.js';
+import { resolveDuplicateCitations, SyncError } from './sync.js';
+import { DEFAULT_TITLE } from './titles.js';
 import { parseTitleXml, type RawSection } from './xml.js';
 
 /** Above this many lines on EITHER side, the LCS is replaced by coarse blocks. */
@@ -82,7 +83,10 @@ export function splitRedlineLines(text: string): string[] {
 
 /** parseTitleXml plus the zero-section tripwire diffIssues applies per date. */
 function parseDated(xml: string, issueDate: string): RawSection[] {
-  const sections = parseTitleXml(xml);
+  // Same citation-key rule as sync (review finding F6).
+  const sections = resolveDuplicateCitations(parseTitleXml(xml), {
+    title: DEFAULT_TITLE,
+  }).sections;
   if (sections.length === 0) {
     throw new SyncError(
       `parsed zero sections for issue date ${issueDate} — eCFR XML format may have changed (see docs/SPEC.md §3)`,

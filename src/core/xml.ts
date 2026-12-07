@@ -145,8 +145,27 @@ function getAttributes(node: OrderNode): Record<string, string> {
  */
 export const IMAGE_MARKER_PREFIX = '[image content not included:';
 
-/** The whole marker, including its closing bracket, for removal/stripping. */
-const IMAGE_MARKER_PATTERN = /\[image content not included:[^\]]*\]/g;
+/**
+ * Remove complete image markers from a heading, LINEARLY. The regex form
+ * (`/…[^\]]*\]/g`) retries at every offset and, on an unterminated marker,
+ * scans to end-of-string each time — quadratic on adversarial headings
+ * (review finding F11). An unterminated marker is left verbatim, exactly
+ * as the regex left it.
+ */
+function stripImageMarkers(value: string): string {
+  const prefix = IMAGE_MARKER_PREFIX;
+  let rest = value;
+  let out = '';
+  for (;;) {
+    const start = rest.indexOf(prefix);
+    if (start < 0) return out + rest;
+    out += rest.slice(0, start);
+    const end = rest.indexOf(']', start + prefix.length);
+    if (end < 0) return out + rest.slice(start);
+    out += ' ';
+    rest = rest.slice(end + 1);
+  }
+}
 
 /**
  * The only image sources the parser will name: a relative eCFR graphics
@@ -482,7 +501,7 @@ function renderBlock(tag: string, children: readonly unknown[], depth: number): 
 function cleanHeading(head: string, citation: string, kind: SectionKind): string {
   // A heading is a title, not content: an image marker that reached it
   // (an <img> inside a <HEAD>) is removed rather than shown as a title.
-  const flat = collapseWhitespace(head.replace(IMAGE_MARKER_PATTERN, ' '));
+  const flat = collapseWhitespace(stripImageMarkers(head));
   if (kind === 'section') {
     const prefix = `§ ${citation}`;
     if (flat.startsWith(prefix)) return flat.slice(prefix.length).trim();
@@ -534,7 +553,15 @@ function extractSection(
   }
 
   const rendered = renderBlocks(content, 0);
-  if (rendered.text.length > MAX_SECTION_CHARS) {
+  // The cap bounds every rendered field of the provision. Bounding text
+  // alone left heading and markdown unbounded: markdown tables run ~3x
+  // the text size, and a heading is parsed on the serving path (review
+  // finding F11).
+  if (
+    rendered.text.length > MAX_SECTION_CHARS ||
+    rendered.markdown.length > MAX_SECTION_CHARS ||
+    head.length > MAX_SECTION_CHARS
+  ) {
     throw new XmlFormatError(
       `${citation} exceeds ${MAX_SECTION_CHARS} characters — unexpected document size`,
     );

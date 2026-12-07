@@ -115,16 +115,22 @@ function countKinds(sections: readonly RawSection[]): { sections: number; append
  *   under one citation with DIFFERENT texts — each distinct text in a
  *   different part. The part scopes the citation: every distinct text in
  *   such a group is keyed `citation (part N)`, so both authorities stay
- *   reachable and neither is silently preferred; byte-identical repeats
- *   inside the group collapse into the count as elsewhere, so parsed and
- *   stored rows always reconcile. A citation that names different texts
- *   within the SAME part is refused: which one a reader wanted is a human
- *   decision, not a silent pick.
+ *   reachable and neither is silently preferred; repeats that are
+ *   identical only because they share a part collapse into the count as
+ *   elsewhere, so parsed and stored rows always reconcile. A citation that
+ *   names different texts within the SAME part is refused: which one a
+ *   reader wanted is a human decision, not a silent pick.
+ *
+ * Part and path are part of a copy's identity: eCFR's SFAR stubs are
+ * byte-identical across parts, and collapsing them anyway would stamp the
+ * kept row with one part while listParts and part filters insist on the
+ * others (review finding F5). Shared by sync and the point-in-time readers
+ * (diff/redline/historical) so every surface resolves one citation the same
+ * way (review finding F6).
  */
-function collapseDuplicateCitations(
+export function resolveDuplicateCitations(
   parsed: readonly RawSection[],
-  logger: Logger,
-  title: number,
+  options: { title: number; logger?: Logger },
 ): { sections: RawSection[]; collapsed: number; disambiguated: number } {
   const groups = new Map<string, RawSection[]>();
   for (const section of parsed) {
@@ -136,54 +142,70 @@ function collapseDuplicateCitations(
   let collapsed = 0;
   let disambiguated = 0;
   for (const [citation, group] of groups) {
-    const distinct = new Map<string, RawSection>();
-    for (const section of group) {
-      const identity = JSON.stringify([
-        section.kind,
-        section.heading,
-        section.text,
-        section.markdown,
-      ]);
-      if (!distinct.has(identity)) distinct.set(identity, section);
-    }
-    collapsed += group.length - distinct.size;
-    if (distinct.size === 1) {
-      const kept = group[0];
-      if (kept === undefined) continue;
-      sections.push(kept);
-      if (group.length > 1) {
-        logger.info('duplicate citation collapsed', { title, citation });
-      }
-      continue;
-    }
-    // The citation names different texts: disambiguate by part.
-    const byPart = new Map<string, RawSection>();
-    for (const section of distinct.values()) {
-      const part = section.part;
-      if (part === null || part.length === 0) {
-        throw new SyncError(
-          `citation "${citation}" names different texts in title ${title} and carries no part to scope them`,
-        );
-      }
-      const scoped = `${citation} (part ${part})`;
-      const clash = byPart.get(scoped);
-      if (clash !== undefined) {
-        throw new SyncError(
-          `citation "${citation}" names different texts within part ${part} of title ${title}`,
-        );
-      }
-      byPart.set(scoped, section);
-    }
-    for (const [scoped, section] of byPart) {
-      sections.push({ ...section, citation: scoped });
-      disambiguated += 1;
-      logger.info('duplicate citation disambiguated by part', {
-        title,
-        citation: scoped,
-      });
-    }
+    const resolved = resolveCitationGroup(citation, group, options);
+    sections.push(...resolved.sections);
+    collapsed += resolved.collapsed;
+    disambiguated += resolved.disambiguated;
   }
   return { sections, collapsed, disambiguated };
+}
+
+/** Resolve one citation's group: identical copies collapse, different
+ * texts in different parts re-key with a part scope. */
+function resolveCitationGroup(
+  citation: string,
+  group: readonly RawSection[],
+  options: { title: number; logger?: Logger },
+): { sections: RawSection[]; collapsed: number; disambiguated: number } {
+  const { title, logger } = options;
+  const distinct = new Map<string, RawSection>();
+  for (const section of group) {
+    const identity = JSON.stringify([
+      section.kind,
+      section.heading,
+      section.text,
+      section.markdown,
+      section.part,
+      section.path,
+    ]);
+    if (!distinct.has(identity)) distinct.set(identity, section);
+  }
+  const collapsed = group.length - distinct.size;
+  if (distinct.size === 1) {
+    const kept = group[0];
+    if (kept === undefined) return { sections: [], collapsed: 0, disambiguated: 0 };
+    if (group.length > 1) {
+      logger?.info('duplicate citation collapsed', { title, citation });
+    }
+    return { sections: [kept], collapsed, disambiguated: 0 };
+  }
+  // The citation names different texts: disambiguate by part.
+  const byPart = new Map<string, RawSection>();
+  for (const section of distinct.values()) {
+    const part = section.part;
+    if (part === null || part.length === 0) {
+      throw new SyncError(
+        `citation "${citation}" names different texts in title ${title} and carries no part to scope them`,
+      );
+    }
+    const scoped = `${citation} (part ${part})`;
+    const clash = byPart.get(scoped);
+    if (clash !== undefined) {
+      throw new SyncError(
+        `citation "${citation}" names different texts within part ${part} of title ${title}`,
+      );
+    }
+    byPart.set(scoped, section);
+  }
+  const sections: RawSection[] = [];
+  for (const [scoped, section] of byPart) {
+    sections.push({ ...section, citation: scoped });
+    logger?.info('duplicate citation disambiguated by part', {
+      title,
+      citation: scoped,
+    });
+  }
+  return { sections, collapsed, disambiguated: sections.length };
 }
 
 function verifyAgainstStructure(
@@ -271,11 +293,10 @@ export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
   logger.info('fetching full title XML', { title, issueDate });
   const xml = await ecfr.getFullTitleXml(issueDate, title);
 
-  const { sections, collapsed, disambiguated } = collapseDuplicateCitations(
-    parseTitleXml(xml),
-    logger,
+  const { sections, collapsed, disambiguated } = resolveDuplicateCitations(parseTitleXml(xml), {
     title,
-  );
+    logger,
+  });
   if (sections.length === 0) {
     throw new SyncError(
       `parsed zero sections for title ${title} — eCFR XML format may have changed (see docs/SPEC.md §3)`,
