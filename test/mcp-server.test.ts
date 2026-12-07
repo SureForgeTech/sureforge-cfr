@@ -116,26 +116,48 @@ describe('MCP server (in-memory transport)', () => {
     expect(text.trimStart().startsWith('{')).toBe(false);
   });
 
-  it('the search wire validates against the published output schema', async () => {
+  it('every tool wire validates against its published output schema', async () => {
     // The consumer check (scripts/verify-consumer.mjs) calls listTools
     // FIRST — that populates the client's schema cache, and callTool then
     // validates structuredContent against the published outputSchema. The
     // repo's other tests call callTool directly and so never validate;
-    // this test replicates the consumer exactly and caught a real drift:
-    // hits carried `kind` while the schema did not declare it (the packed
-    // MCP failed with "must NOT have additional properties").
+    // this replicates the consumer for EVERY tool, and caught a real
+    // drift: search hits carried `kind` while the schema did not declare
+    // it (the packed MCP failed with "must NOT have additional properties").
     const { tools } = await client.listTools();
-    const tool = tools.find((candidate) => candidate.name === 'search_regulations');
-    expect(tool?.outputSchema).toBeDefined();
     const ajv = new Ajv2020({ strict: false, allErrors: true });
     addFormats.default(ajv);
-    const validate = ajv.compile(tool?.outputSchema as object);
-    const result = (await client.callTool({
-      name: 'search_regulations',
-      arguments: { query: 'mental disorder' },
-    })) as ToolCallResult;
-    expect(result.isError).toBeFalsy();
-    expect(validate(result.structuredContent), JSON.stringify(validate.errors ?? [])).toBe(true);
+    const args: Record<string, Record<string, unknown>> = {
+      search_regulations: { query: 'mental disorder' },
+      get_section: { citation: '4.130' },
+      index_status: {},
+      health: {},
+      list_parts: {},
+      compare_snapshots: { from_snapshot: 'x', to_snapshot: 'y' },
+      get_section_at: { citation: '4.130', date: '2026-01-01' },
+      diff_issues: { from: '2026-01-01', to: '2026-01-02' },
+      redline: { from: '2026-01-01', to: '2026-01-02', citation: '4.130' },
+    };
+    let validated = 0;
+    for (const tool of tools) {
+      if (tool.outputSchema === undefined) continue;
+      const result = (await client.callTool({
+        name: tool.name,
+        arguments: args[tool.name] ?? {},
+      })) as ToolCallResult;
+      // A tool that legitimately refuses (missing snapshot, no eCFR)
+      // answers with an error and no structuredContent: the schema
+      // governs the SUCCESS wire, so only that is validated.
+      if (result.structuredContent === undefined) continue;
+      const validate = ajv.compile(tool.outputSchema as object);
+      expect(
+        validate(result.structuredContent),
+        `${tool.name}: ${JSON.stringify(validate.errors ?? [])}`,
+      ).toBe(true);
+      validated += 1;
+    }
+    // The suite's own fixture must exercise at least the index-backed tools.
+    expect(validated).toBeGreaterThanOrEqual(5);
   });
 
   it('search_regulations carries the term grounding', async () => {
