@@ -93,7 +93,8 @@ jobs:
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_parts","arguments":{}}}' \
             | timeout 30 docker run --rm -i -v cfr-release-vol:/data cfr-free:release mcp)"
-          grep 'Schedule for Rating Disabilities' <<<"$reply" >/dev/null
+          grep 'Schedule for Rating Disabilities' <<<"$reply" >/dev/null ||
+            { printf 'unexpected reply:\n%s\n' "$reply"; exit 1; }
 
   publish:
     name: publish to GHCR
