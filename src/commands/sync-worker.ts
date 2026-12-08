@@ -13,8 +13,8 @@
  * the port) means failure.
  */
 import { parentPort, workerData } from 'node:worker_threads';
-import { loadConfig } from '../config.js';
-import { createLogger } from '../logger.js';
+import { loadConfig, type AppConfig } from '../config.js';
+import { createLogger, type Logger } from '../logger.js';
 import { runSyncCommand } from './sync.js';
 
 interface SyncWorkerData {
@@ -23,30 +23,54 @@ interface SyncWorkerData {
   readonly logLevel?: string;
 }
 
-const data = workerData as SyncWorkerData;
-const config = loadConfig({
-  CFR_INDEX_PATH: data.indexPath,
-  CFR_TITLES: data.titles,
-  ...(data.logLevel === undefined ? {} : { CFR_LOG_LEVEL: data.logLevel }),
-});
-// stderr is piped to the parent and forwarded into its structured log.
-const logger = createLogger(config.logLevel, process.stderr);
+/** What the worker posts to its parent; see the contract above. */
+export type SyncWorkerMessage =
+  | { readonly ok: true; readonly titles: number[] }
+  | { readonly ok: false; readonly message: string };
 
-// No Store here: runSyncCommand opens its own (allowSchemaUpgrade) and
-// closes it — a module-level handle would sit unused for the whole sync
-// and run the schema adoption twice (review P2 on this PR).
-void (async () => {
+/**
+ * The worker's outward effects, taken as parameters so the body can run
+ * in-process under test (a main-thread import never starts a sync — the
+ * bootstrap below only fires inside an actual worker).
+ */
+export interface SyncWorkerIo {
+  /** The sync to run; `runSyncCommand` satisfies it, tests substitute a fake. */
+  readonly runSync: (
+    config: AppConfig,
+    logger: Logger,
+  ) => Promise<readonly { readonly title: number }[]>;
+  readonly post: (message: SyncWorkerMessage) => void;
+  readonly onFailure: () => void;
+}
+
+export async function runSyncWorker(data: SyncWorkerData, io: SyncWorkerIo): Promise<void> {
+  const config = loadConfig({
+    CFR_INDEX_PATH: data.indexPath,
+    CFR_TITLES: data.titles,
+    ...(data.logLevel === undefined ? {} : { CFR_LOG_LEVEL: data.logLevel }),
+  });
+  // stderr is piped to the parent and forwarded into its structured log.
+  const logger = createLogger(config.logLevel, process.stderr);
+  // No Store here: runSyncCommand opens its own (allowSchemaUpgrade) and
+  // closes it — a module-level handle would sit unused for the whole sync
+  // and run the schema adoption twice (review P2 on this PR).
   try {
-    const reports = await runSyncCommand(config, logger);
-    parentPort?.postMessage({
-      ok: true,
-      titles: reports.map((report) => report.title),
-    });
+    const reports = await io.runSync(config, logger);
+    io.post({ ok: true, titles: reports.map((report) => report.title) });
   } catch (error) {
-    parentPort?.postMessage({
-      ok: false,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    process.exitCode = 1;
+    io.post({ ok: false, message: error instanceof Error ? error.message : String(error) });
+    io.onFailure();
   }
-})();
+}
+
+// Real worker entry: `parentPort` is null on the main thread, so importing
+// this module (as the tests do) never reaches a sync — only a worker does.
+if (parentPort !== null) {
+  void runSyncWorker(workerData as SyncWorkerData, {
+    runSync: runSyncCommand,
+    post: (message) => parentPort?.postMessage(message),
+    onFailure: () => {
+      process.exitCode = 1;
+    },
+  });
+}
