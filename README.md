@@ -574,19 +574,29 @@ npm run test:coverage
 npm run scan         # gitleaks + osv-scanner + trivy + semgrep (skips missing tools)
 ```
 
-### Local LLM review (Gemma via LM Studio)
+### Local LLM review (optional, LM Studio)
 
 ```bash
-npm run review            # reviews docs/SPEC.md + src/ with the local model
+npm run review            # reviews docs/SPEC.md + src/ with a local model
 npm run review:spec       # spec only
 ```
 
 Talks to LM Studio's OpenAI-compatible endpoint (`http://localhost:1234` by
-default, model `google/gemma-4-12b`). Configure with `LMSTUDIO_BASE_URL`,
-`LMSTUDIO_MODEL`, `LLM_REVIEW_TIMEOUT_MS`, or `--model` / `--base-url` /
-`--max-tokens` / `--instruction` flags. Reasoning models are handled
-automatically (retries with a larger token budget when the visible answer
-has not been emitted yet).
+default). Configure with `LMSTUDIO_BASE_URL`, `LMSTUDIO_MODEL`,
+`LLM_REVIEW_TIMEOUT_MS`, or `--model` / `--base-url` / `--max-tokens` /
+`--instruction` flags — pass `--model` (or set `LMSTUDIO_MODEL`) to choose
+the model you run. Reasoning models are handled automatically (retries with
+a larger token budget when the visible answer has not been emitted yet).
+
+**This is not the review path this repository requires.** The script's
+built-in default, `google/gemma-4-12b`, was retired as a reviewer by
+operator directive on 2026-10-21 after it produced 0/3 usable verdicts
+twice (`docs/research/delivery-log.md`, row 67), so a bare `npm run review`
+is not a usable verdict — supply your own model before relying on any
+output. The review this repository actually merges on is the independent
+fresh-context review of the exact head with no unresolved P0 or P1
+findings, described in [CONTRIBUTING.md](CONTRIBUTING.md#reviews); use that
+process, and treat a local-model pass as an optional extra input to it.
 
 ## Architecture
 
