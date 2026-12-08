@@ -76,9 +76,14 @@ const MCP_ENTRY = {
 /** Determine target config paths for each supported client. */
 export function clientConfigPath(
   client: SupportedClient,
-  options: { cwd: string; homedir: string; workspace?: boolean | undefined },
+  options: {
+    cwd: string;
+    homedir: string;
+    workspace?: boolean | undefined;
+    platform?: NodeJS.Platform | undefined;
+  },
 ): string {
-  const { cwd, homedir, workspace } = options;
+  const { cwd, homedir, workspace, platform = process.platform } = options;
   switch (client) {
     case 'cursor':
       return workspace === false
@@ -98,11 +103,11 @@ export function clientConfigPath(
     case 'windsurf':
       return path.join(homedir, '.codeium', 'windsurf', 'mcp_config.json');
     case 'claude':
-      if (process.platform === 'win32') {
+      if (platform === 'win32') {
         const appData = process.env['APPDATA'] ?? path.join(homedir, 'AppData', 'Roaming');
         return path.join(appData, 'Claude', 'claude_desktop_config.json');
       }
-      if (process.platform === 'darwin') {
+      if (platform === 'darwin') {
         return path.join(
           homedir,
           'Library',
