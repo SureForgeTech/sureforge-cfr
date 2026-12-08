@@ -84,6 +84,11 @@ const searchOutputSchema = z.object({
   indexIssueDate: z.string().nullable(),
   indexStale: z.boolean(),
   notice: z.string().nullable(),
+  demo: z
+    .boolean()
+    .describe(
+      'true when the text behind this response is demo material (serve --demo): abbreviated curated excerpts, not complete regulatory text; always present, false on a live index',
+    ),
   matchedTerms: z.array(z.string()),
   unmatchedTerms: z.array(z.string()),
   hits: z.array(
@@ -167,6 +172,11 @@ const sectionOutputSchema = z.object({
     ),
   indexStale: z.boolean(),
   notice: z.string().nullable(),
+  demo: z
+    .boolean()
+    .describe(
+      'true when this provision text is demo material (serve --demo): an abbreviated curated excerpt, not the complete regulatory text; always present, false on a live index',
+    ),
   truncated: z
     .boolean()
     .describe(

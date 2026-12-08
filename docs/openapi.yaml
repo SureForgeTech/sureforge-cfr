@@ -71,7 +71,7 @@ paths:
       summary: Read-only web UI (HTML shell)
       responses:
         '200':
-          description: 'Static single-page web UI shell (search + section reader, hash-routed against the JSON API below). Sent with a strict Content-Security-Policy (no inline script/style), X-Content-Type-Options: nosniff, CORP same-origin, Cache-Control: no-store.'
+          description: 'Static single-page web UI shell (search + section reader, hash-routed against the JSON API below). Sent with a strict Content-Security-Policy (no inline script/style), X-Content-Type-Options: nosniff, CORP same-origin, Cache-Control: no-store. In demo mode (`serve --demo`) the shell additionally carries a visible, persistent demo notice (role=status) that the served material is abbreviated demo text; a live index serves the same element hidden.'
           content:
             text/html:
               schema: { type: string }
@@ -849,6 +849,7 @@ components:
           indexIssueDate,
           indexStale,
           notice,
+          demo,
           matchedTerms,
           unmatchedTerms,
         ]
@@ -876,6 +877,11 @@ components:
           {
             type: [string, 'null'],
             description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. Null when neither applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
+          }
+        demo:
+          {
+            type: boolean,
+            description: 'True when the text behind this response is demo material (`serve --demo`): abbreviated curated excerpts, not complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
           }
         matchedTerms:
           type: array
@@ -990,6 +996,7 @@ components:
         - citationSupport
         - indexStale
         - notice
+        - demo
       properties:
         title: { type: integer, description: 'The CFR title this provision belongs to.' }
         citation: { type: string }
@@ -1060,6 +1067,11 @@ components:
             never affects search ranking or candidate sets.
         indexStale: { type: boolean }
         notice: { type: [string, 'null'] }
+        demo:
+          {
+            type: boolean,
+            description: 'True when this provision text is demo material (`serve --demo`): an abbreviated curated excerpt, not the complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+          }
       additionalProperties: false
     BrowseResult:
       type: object

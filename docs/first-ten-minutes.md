@@ -100,7 +100,11 @@ network.
 Three surfaces read the local file: the CLI, the HTTP server and the MCP
 server. Two mechanisms fetch from the network, and only one of them repeats.
 The startup auto-sync is a one-shot check: when `search`, `serve` or `mcp`
-starts, it syncs a stale or empty index once, unless `CFR_AUTO_SYNC=0`. Only
+starts, it syncs the configured titles (`CFR_TITLES`) that are missing from
+the index or stale — and an empty index — once, unless `CFR_AUTO_SYNC=0`.
+With `CFR_AUTO_SYNC=0` nothing is fetched; a configured title missing from
+the index is then reported by a warning that names it, and the titles that
+are indexed keep serving. Only
 `CFR_REFRESH_HOURS` arms a periodic timer — and only `serve` and `mcp`
 arm it, re-syncing every N hours while they run (default 0 = off, so no
 timer at all). The local-index reads — `search`, a section read, the

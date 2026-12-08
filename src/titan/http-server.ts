@@ -7,7 +7,7 @@ import type { CFRService } from '../core/service.js';
 import { ServiceError, StructureError, UpstreamFormatError } from '../core/errors.js';
 import type { Logger } from '../logger.js';
 import { canonicalIp, RateLimiter } from './rate-limit.js';
-import { UI_CSP, UI_CSS, UI_HTML, UI_JS } from './ui.js';
+import { UI_CSP, UI_CSS, UI_HTML, UI_HTML_DEMO, UI_JS } from './ui.js';
 import { PLAYGROUND_CSP, PLAYGROUND_HTML } from './playground.js';
 import { calculateCombinedRating } from '../core/va-math.js';
 import { expandSemanticQuery } from '../core/semantic-expansion.js';
@@ -732,13 +732,17 @@ function handleStaticRoutes(
   req: http.IncomingMessage,
   res: http.ServerResponse,
   pathname: string,
+  demo: boolean,
 ): boolean {
   if (pathname === PLAYGROUND_PATH) {
     sendStatic(req, res, HTML_HEADER, PLAYGROUND_HTML, PLAYGROUND_CSP);
     return true;
   }
   if (pathname === UI_PATH) {
-    sendStatic(req, res, HTML_HEADER, UI_HTML, UI_CSP);
+    // The demo shell marks the notice `data-demo` so the page script can
+    // reveal it at load; the live shell ships the same element hidden, so
+    // a live-index page never shows the banner.
+    sendStatic(req, res, HTML_HEADER, demo ? UI_HTML_DEMO : UI_HTML, UI_CSP);
     return true;
   }
   if (pathname === UI_JS_PATH) {
@@ -809,7 +813,7 @@ async function dispatch(
     return;
   }
   if (handleDiscovery(req, res, pathname)) return;
-  if (handleStaticRoutes(req, res, pathname)) return;
+  if (handleStaticRoutes(req, res, pathname, service.demo)) return;
   sendJson(req, res, 404, errorBody('not_found', `no route for ${pathname}`));
 }
 

@@ -67,6 +67,74 @@ function workingEcfr(): EcfrApi {
   return new EcfrApi(new HttpClient({ fetchFn, sleep: async () => undefined, retries: 0 }));
 }
 
+const TITLE_32_XML = `<ECFR><DIV1 N="32" TYPE="TITLE"><HEAD>Title 32</HEAD><DIV3 N="I" TYPE="CHAPTER"><HEAD>Chapter I</HEAD><DIV5 N="70" TYPE="PART"><HEAD>Part 70</HEAD><DIV8 N="70.1" TYPE="SECTION"><HEAD>§ 70.1 Definitions.</HEAD><P>National defense terms.</P></DIV8></DIV5></DIV3></DIV1></ECFR>`;
+
+const TITLE_32_STRUCTURE = {
+  type: 'title',
+  identifier: '32',
+  label: 'Title 32—National Defense',
+  children: [
+    {
+      type: 'chapter',
+      identifier: 'I',
+      label: 'Chapter I',
+      children: [
+        {
+          type: 'part',
+          identifier: '70',
+          label: 'Part 70',
+          children: [{ type: 'section', identifier: '70.1', label: '§ 70.1', children: [] }],
+        },
+      ],
+    },
+  ],
+};
+
+/**
+ * Offline stub serving BOTH configured titles — canned answers only, so no
+ * test here can reach the network. `failTitle` makes that title's document
+ * routes throw (an upstream failure for one title alone), and `fetched`
+ * records every pathname the client asked for, so a test can prove which
+ * fetches the startup decision actually caused.
+ */
+function multiTitleEcfr(
+  options: { readonly failTitle?: number | undefined; readonly fetched?: string[] } = {},
+): EcfrApi {
+  const fetchFn: FetchLike = async (input) => {
+    const url = new URL(String(input));
+    options.fetched?.push(url.pathname);
+    if (url.pathname.endsWith('/titles.json')) {
+      return Response.json({
+        titles: [
+          {
+            number: 38,
+            name: 'Pensions',
+            latest_issue_date: '2026-08-27',
+            up_to_date_as_of: '2026-10-09',
+            latest_amended_on: null,
+          },
+          {
+            number: 32,
+            name: 'National Defense',
+            latest_issue_date: '2026-11-06',
+            up_to_date_as_of: '2026-11-06',
+            latest_amended_on: null,
+          },
+        ],
+      });
+    }
+    const title32 = url.pathname.includes('title-32');
+    if (options.failTitle !== undefined && url.pathname.includes(`title-${options.failTitle}`)) {
+      throw new TypeError('network disabled in tests');
+    }
+    if (url.pathname.includes('/structure/')) {
+      return Response.json(title32 ? TITLE_32_STRUCTURE : MINIMAL_STRUCTURE);
+    }
+    return new Response(title32 ? TITLE_32_XML : MINIMAL_XML, { status: 200 });
+  };
+  return new EcfrApi(new HttpClient({ fetchFn, sleep: async () => undefined, retries: 0 }));
+}
+
 /** Seed fixture sections but mark the index as long-stale. */
 function seedStale(store: {
   replaceAll: (
@@ -117,6 +185,114 @@ describe('ensureIndex', () => {
         statusTitle: servingTitle(config.titles),
       });
       expect(service.status().sections).toBe(1);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('starts offline from a usable Title 32-only index without building a client', async () => {
+    // Issue #314 acceptance 1: readiness comes from the CONFIGURED title,
+    // and an auto-sync-off boot must never reach for the network — the
+    // injected client below throws if it is even created.
+    const temp = openTempStore({
+      sections: [makeSection({ title: 32, citation: '70.1', text: 'Title 32 body.' })],
+    });
+    try {
+      const config = loadConfig({ CFR_AUTO_SYNC: '0', CFR_TITLES: '32' });
+      let clients = 0;
+      const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
+        createEcfr: () => {
+          clients += 1;
+          throw new Error('a fresh offline boot must not create an eCFR client');
+        },
+      });
+      expect(freshness).toBe('fresh');
+      expect(clients).toBe(0);
+      expect(temp.store.countSections(32)).toBe(1);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('prepares a configured Title 32 missing from a current Title 38 index', async () => {
+    // Issue #314 acceptance 2: before the fix this returned 'fresh' with
+    // zero clients — the fresh serving title masked the never-indexed
+    // configured title, which was then never synced.
+    const temp = openTempStore();
+    try {
+      expect(temp.store.countSections(32)).toBe(0);
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38,32' });
+      const fetched: string[] = [];
+      let clients = 0;
+      const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
+        createEcfr: () => {
+          clients += 1;
+          return multiTitleEcfr({ fetched });
+        },
+      });
+      expect(freshness).toBe('synced');
+      expect(clients).toBe(1);
+      // The injected client was used, for Title 32's own endpoints — and
+      // only the missing title was synced: no Title 38 document was pulled
+      // to prepare it.
+      expect(fetched.some((path) => path.includes('title-32'))).toBe(true);
+      expect(fetched.some((path) => path.includes('title-38'))).toBe(false);
+      expect(temp.store.countSections(32)).toBe(1);
+      expect(temp.store.getMeta('title.32.issue_date')).toBe('2026-11-06');
+      // The valid Title 38 slice keeps serving, untouched.
+      expect(temp.store.countSections(38)).toBe(FIXTURE_SECTIONS.length);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('names a missing configured title without calling the indexed titles empty', async () => {
+    // Issue #314 acceptance 3: with auto-sync off the store still starts,
+    // the warning names exactly the missing title, and neither the store
+    // nor the valid Title 38 is described as empty — and the verdict is
+    // NOT 'fresh', so no caller can read "all configured titles present".
+    const temp = openTempStore();
+    try {
+      const config = loadConfig({ CFR_AUTO_SYNC: '0', CFR_TITLES: '38,32' });
+      const logger = createTestLogger();
+      const freshness = await ensureIndex(temp.store, config, logger);
+      expect(freshness).toBe('stale');
+      const warnings = logger.records.filter((record) => record.level === 'warn');
+      expect(warnings.length).toBeGreaterThan(0);
+      // The warning names exactly the missing title, in its own field.
+      const gap = warnings.find((record) => record.message.includes('missing from the index'));
+      expect(gap, 'a warning must report the gap').toBeDefined();
+      expect(gap?.fields?.['titles']).toEqual([32]);
+      // Neither the warning nor any other line calls the store empty.
+      expect(warnings.map((record) => record.message).join(' ')).not.toMatch(/empty/i);
+      expect(temp.store.countSections(38)).toBe(FIXTURE_SECTIONS.length);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('serves the existing index with a warning when the secondary title fails to sync', async () => {
+    // Issue #314 acceptance 4, failure half: the injected upstream throws
+    // for Title 32 only. Startup must not crash — the already-indexed
+    // Title 38 keeps serving, and the warning says which refresh failed.
+    const temp = openTempStore();
+    try {
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38,32' });
+      const logger = createTestLogger();
+      const freshness = await ensureIndex(temp.store, config, logger, {
+        createEcfr: () => multiTitleEcfr({ failTitle: 32 }),
+      });
+      expect(freshness).toBe('stale');
+      expect(
+        logger.records.some(
+          (record) => record.level === 'warn' && record.message.includes('refresh failed'),
+        ),
+      ).toBe(true);
+      // The failure was the SECONDARY title's, and it is on the record.
+      const errors = logger.records.filter((record) => record.level === 'error');
+      expect(JSON.stringify(errors)).toContain('title-32');
+      expect(temp.store.countSections(38)).toBe(FIXTURE_SECTIONS.length);
+      expect(temp.store.countSections(32)).toBe(0);
     } finally {
       temp.cleanup();
     }

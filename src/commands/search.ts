@@ -61,6 +61,7 @@ export async function runSearchCommand(
     }
     const service = new CFRService(store, config.maxAgeDays, createEcfrApi(), logger, {
       statusTitle: servingTitle(config.titles),
+      demo: options.demo === true,
     });
     const result = service.search({ query: effectiveQuery, ...options });
     if (semanticNotice) {
@@ -137,6 +138,11 @@ export function formatSearchResults(result: SearchResponse): string {
         : ''),
   );
   if (result.notice !== null) lines.push(`warning: ${result.notice}`);
+  if (result.demo === true) {
+    lines.push(
+      'warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR',
+    );
+  }
   return `${lines.join('\n')}\n`;
 }
 
