@@ -96,7 +96,10 @@ describe('parseTitleXml', () => {
     expect(() => parseTitleXml(broken)).toThrow(/without N attribute/);
   });
 
-  it('rejects sections larger than the size cap', () => {
+  // 30 s of load headroom, as on the heading/markdown sibling below: this
+  // fixture is irreducible (the cap is what it must exceed) and the box
+  // has been measured at load ~7, where this case alone needs seconds.
+  it('rejects sections larger than the size cap', { timeout: 30_000 }, () => {
     // The cap is 8 MiB — measured against the 2026-12-07 corpus, whose
     // largest provision (Title 50 § 17.95) renders 4 214 744 characters.
     const huge = `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 big</HEAD><P>${'a'.repeat(8 * 1024 * 1024 + 1)}</P></DIV8>`;
