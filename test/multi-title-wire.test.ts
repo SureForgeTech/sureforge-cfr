@@ -959,3 +959,231 @@ describe("the CLI's title flag", () => {
     }
   });
 });
+
+/**
+ * Part-scoped records (issue #316).
+ *
+ * When ONE citation names DIFFERENT texts in different parts of a title,
+ * sync keys them `4.125 (part 4)` — an index artifact, never an upstream
+ * name. Three things must hold for such a record:
+ *
+ *  - the citation the product PRINTS reads back, so a reader who copies a
+ *    hit's citation into a read gets that record (the round trip);
+ *  - a read of the BARE upstream name names the candidates instead of
+ *    silently returning one of them;
+ *  - the response carries an explicit verification gap instead of a URL
+ *    built from the synthetic label, which would resolve to nothing — or,
+ *    worse, to a different provision than the text being quoted.
+ *
+ * Fixtures are synthetic and local: no network, no eCFR.
+ */
+describe('part-scoped records (round trip, candidates, verification gap)', () => {
+  /** Two records under ONE upstream citation in Title 38, an ordinary row, and a Title 47 appendix. */
+  function partScopedStore(): TempStore {
+    return openTempStore({
+      sections: [
+        makeSection({ citation: '4.125 (part 4)', part: '4', text: 'Part four text.' }),
+        makeSection({ citation: '4.125 (part 5)', part: '5', text: 'Part five text.' }),
+        makeSection({ citation: '4.130', text: 'Ordinary provision text.' }),
+        makeSection({
+          title: 47,
+          kind: 'appendix',
+          citation: 'Alphabetical Index (part 73)',
+          part: '73',
+          path: '/title:47/chapter:I/part:73',
+          text: 'The index text.',
+        }),
+      ],
+    });
+  }
+
+  /** The code and message a read threw, so a test can assert both. */
+  function readError(run: () => unknown): { code: string; message: string } {
+    try {
+      run();
+    } catch (error) {
+      const failure = error as { code?: string; message?: string };
+      return { code: String(failure.code), message: String(failure.message) };
+    }
+    throw new Error('expected the read to throw, but it returned a provision');
+  }
+
+  async function serve(temp: TempStore): Promise<{ url: string; close: () => Promise<void> }> {
+    const server = createHttpServer(serviceOver(temp), createTestLogger());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address() as AddressInfo;
+    return {
+      url: `http://127.0.0.1:${address.port}`,
+      close: async () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+    };
+  }
+
+  it('reads back the exact citation a search hit displays', () => {
+    const temp = partScopedStore();
+    try {
+      const service = serviceOver(temp);
+      const hit = service
+        .search({ query: 'Part four', title: 38 })
+        .hits.find((row) => row.citation === '4.125 (part 4)');
+      expect(hit?.citationDisplay).toBe('38 C.F.R. § 4.125 (part 4)');
+
+      // The round trip: paste the displayed citation straight back in.
+      const section = service.getSection(String(hit?.citationDisplay));
+      expect(section.citation).toBe('4.125 (part 4)');
+      expect(section.title).toBe(38);
+      expect(section.part).toBe('4');
+      expect(section.text).toContain('Part four text.');
+
+      // The other title's part-scoped appendix round-trips too, in the
+      // display form that title uses (no §, its own title prefix).
+      const appendixHit = service
+        .search({ query: 'index text', title: 47 })
+        .hits.find((row) => row.citation === 'Alphabetical Index (part 73)');
+      expect(appendixHit?.citationDisplay).toBe('47 CFR Alphabetical Index (part 73)');
+      const appendix = service.getSection(String(appendixHit?.citationDisplay));
+      expect(appendix.citation).toBe('Alphabetical Index (part 73)');
+      expect(appendix.title).toBe(47);
+      expect(appendix.part).toBe('73');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('round-trips the displayed citation over HTTP, with the gap on the wire', async () => {
+    const temp = partScopedStore();
+    const server = await serve(temp);
+    try {
+      const search = (await (
+        await fetch(`${server.url}/api/v1/search?q=Part+four&title=38`)
+      ).json()) as {
+        hits: Array<{
+          citation: string;
+          citationDisplay: string;
+          sourceUrl: string | null;
+          sourceUrlGap: string | null;
+        }>;
+      };
+      const hit = search.hits.find((row) => row.citation === '4.125 (part 4)');
+      expect(hit?.citationDisplay).toBe('38 C.F.R. § 4.125 (part 4)');
+      expect(hit?.sourceUrl).toBeNull();
+      expect(hit?.sourceUrlGap).toContain('no exact official link');
+
+      const response = await fetch(
+        `${server.url}/api/v1/sections/${encodeURIComponent(String(hit?.citationDisplay))}?title=38`,
+      );
+      expect(response.status).toBe(200);
+      const section = (await response.json()) as {
+        citation: string;
+        title: number;
+        part: string | null;
+        sourceUrl: string | null;
+        sourceUrlAtIndexDate: string | null;
+        sourceUrlGap: string | null;
+      };
+      expect(section.citation).toBe('4.125 (part 4)');
+      expect(section.title).toBe(38);
+      expect(section.part).toBe('4');
+      expect(section.sourceUrl).toBeNull();
+      expect(section.sourceUrlAtIndexDate).toBeNull();
+      expect(section.sourceUrlGap).toContain('no exact official link');
+      expect(section.sourceUrlGap).toContain('4.125');
+    } finally {
+      await server.close();
+      temp.cleanup();
+    }
+  });
+
+  it('round-trips the displayed citation over MCP, with the gap on the wire', async () => {
+    const temp = partScopedStore();
+    const server = buildMcpServer(serviceOver(temp), createTestLogger());
+    const client = new Client({ name: 'part-scoped-test', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const search = (await client.callTool({
+        name: 'search_regulations',
+        arguments: { query: 'Part four', title: 38 },
+      })) as { isError?: boolean; structuredContent?: Record<string, unknown> };
+      expect(search.isError).toBeFalsy();
+      const hits = search.structuredContent?.['hits'] as Array<Record<string, unknown>>;
+      const hit = hits.find((row) => row['citation'] === '4.125 (part 4)');
+      expect(String(hit?.['citationDisplay'])).toBe('38 C.F.R. § 4.125 (part 4)');
+      expect(hit?.['sourceUrl']).toBeNull();
+      expect(String(hit?.['sourceUrlGap'])).toContain('no exact official link');
+
+      const read = (await client.callTool({
+        name: 'get_section',
+        arguments: { citation: String(hit?.['citationDisplay']), title: 38 },
+      })) as { isError?: boolean; structuredContent?: Record<string, unknown> };
+      expect(read.isError).toBeFalsy();
+      expect(read.structuredContent?.['citation']).toBe('4.125 (part 4)');
+      expect(read.structuredContent?.['sourceUrl']).toBeNull();
+      expect(String(read.structuredContent?.['sourceUrlGap'])).toContain('no exact official link');
+    } finally {
+      await client.close();
+      await server.close();
+      temp.cleanup();
+    }
+  });
+
+  it('names the part-scoped candidates instead of silently selecting one', () => {
+    const temp = partScopedStore();
+    try {
+      const service = serviceOver(temp);
+      // The bare upstream name is NOT a stored key: two records carry it,
+      // and only the caller can choose between them.
+      const bare = readError(() => service.getSection('4.125'));
+      expect(bare.code).toBe('not_found');
+      expect(bare.message).toContain('4.125 (part 4)');
+      expect(bare.message).toContain('4.125 (part 5)');
+
+      // A name no title holds at all keeps the strict contract's
+      // invalid_input, so garbage stays distinguishable from a scoped miss.
+      const garbage = readError(() => service.getSection('No Such Provision'));
+      expect(garbage.code).toBe('invalid_input');
+      expect(garbage.message).toContain('unrecognized citation');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('returns an explicit verification gap instead of a link it cannot stand behind', () => {
+    const temp = partScopedStore();
+    try {
+      const service = serviceOver(temp);
+      const scoped = service.getSection('4.125 (part 4)');
+      expect(scoped.sourceUrl).toBeNull();
+      expect(scoped.sourceUrlAtIndexDate).toBeNull();
+      expect(scoped.sourceUrlGap).toContain('no exact official link');
+      expect(scoped.sourceUrlGap).toContain('4.125');
+
+      // An ordinary record keeps its exact links, and says nothing about a gap.
+      const plain = service.getSection('4.130');
+      expect(plain.sourceUrl).toBe('https://www.ecfr.gov/current/title-38/section-4.130');
+      expect(plain.sourceUrlAtIndexDate).toBe(
+        'https://www.ecfr.gov/on/2026-10-09/title-38/section-4.130',
+      );
+      expect(plain.sourceUrlGap).toBeNull();
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it("builds a miss's verify link from the upstream citation, never the storage label", () => {
+    const temp = partScopedStore();
+    try {
+      const service = serviceOver(temp);
+      const failure = readError(() => service.getSection('Appendix Z to Part 9 (part 9)'));
+      expect(failure.code).toBe('not_found');
+      // The link names the upstream appendix, not the synthetic scope.
+      expect(failure.message).toContain('searchTerm=Appendix%20Z%20to%20Part%209');
+      expect(failure.message).not.toContain('(part%209');
+    } finally {
+      temp.cleanup();
+    }
+  });
+});

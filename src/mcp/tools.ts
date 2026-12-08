@@ -96,8 +96,20 @@ const searchOutputSchema = z.object({
         .enum(['section', 'appendix'])
         .describe("the row's own kind — display and URLs never re-guess it from the citation text"),
       citationDisplay: z.string(),
-      sourceUrl: z.string(),
-      sourceUrlAtIndexDate: z.string(),
+      sourceUrl: z
+        .string()
+        .nullable()
+        .describe('CURRENT eCFR text; null when no exact official link exists (see sourceUrlGap)'),
+      sourceUrlAtIndexDate: z
+        .string()
+        .nullable()
+        .describe('the dated link that proves which revision was read; null with sourceUrlGap'),
+      sourceUrlGap: z
+        .string()
+        .nullable()
+        .describe(
+          'why no exact official verification link exists for this record; null when sourceUrl is exact',
+        ),
       issueDate: z.string(),
       indexStale: z.boolean(),
       direct: z.boolean(),
@@ -125,8 +137,20 @@ const sectionOutputSchema = z.object({
   issueDate: z.string(),
   markdown: z.string(),
   text: z.string(),
-  sourceUrl: z.string(),
-  sourceUrlAtIndexDate: z.string(),
+  sourceUrl: z
+    .string()
+    .nullable()
+    .describe('CURRENT eCFR text; null when no exact official link exists (see sourceUrlGap)'),
+  sourceUrlAtIndexDate: z
+    .string()
+    .nullable()
+    .describe('the dated link that proves which revision was read; null with sourceUrlGap'),
+  sourceUrlGap: z
+    .string()
+    .nullable()
+    .describe(
+      'why no exact official verification link exists for this record; null when sourceUrl is exact',
+    ),
   references: z.array(z.object({ citation: z.string(), available: z.boolean() })),
   citedBy: z.array(z.string()),
   citationSupport: z

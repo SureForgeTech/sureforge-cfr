@@ -149,3 +149,26 @@ export function findProvision<T extends { readonly kind: string; readonly citati
     (section) => section.kind === kind && section.citation.toLowerCase() === wanted,
   );
 }
+
+/** ` (part 4)` — the scope sync mints for a citation that names different texts in different parts of one title. */
+const PART_SCOPE_SUFFIX_RE = /\s+\(part\s+\d{1,4}\)$/;
+
+/**
+ * The upstream citation a stored key was derived from.
+ *
+ * A provision that eCFR publishes more than once under one citation within a
+ * title is stored as `<citation> (part N)` (see `resolveCitationGroup`), so
+ * the STORED key is an index artifact, not an upstream name. A permalink must
+ * be built from the upstream name: `section-4.125 (part 4)` answers 404,
+ * while `section-4.125` is the locator the citation was minted from.
+ *
+ * The suffix is minted here, in exactly this shape, so stripping it is a
+ * string operation with no guessing — and it only ever removes ONE scope.
+ *
+ * @returns The citation with a trailing ` (part N)` scope removed, or the
+ *   citation unchanged when it carries no scope (or a scope this rule does
+ *   not recognise, which is then left alone rather than mis-stripped).
+ */
+export function upstreamCitation(citation: string): string {
+  return citation.replace(PART_SCOPE_SUFFIX_RE, '');
+}

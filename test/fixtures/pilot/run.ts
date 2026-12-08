@@ -269,8 +269,8 @@ function f1CitationLookup(service: CFRService, issueDate: string): RehearsalTask
     check(
       'the section read carries the dated verification URL',
       '§6.3 F1',
-      section.sourceUrlAtIndexDate.includes(`/on/${issueDate}/`),
-      `dated url was ${section.sourceUrlAtIndexDate}`,
+      section.sourceUrlAtIndexDate?.includes(`/on/${issueDate}/`) === true,
+      `dated url was ${String(section.sourceUrlAtIndexDate)}`,
     ),
   );
   checks.push(
@@ -563,8 +563,8 @@ function f5aExportAndCopy(service: CFRService, issueDate: string): RehearsalTask
     check(
       'the copy block can state the dated verification URL',
       '§6.7 F5-A',
-      section.sourceUrlAtIndexDate.includes(`/on/${issueDate}/`),
-      `dated url was ${section.sourceUrlAtIndexDate}`,
+      section.sourceUrlAtIndexDate?.includes(`/on/${issueDate}/`) === true,
+      `dated url was ${String(section.sourceUrlAtIndexDate)}`,
     ),
   );
   // The export must be READABLE by the tools most participants have, so

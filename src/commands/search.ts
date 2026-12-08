@@ -84,6 +84,10 @@ export async function runSearchCommand(
  * memo has cited text they cannot show they read. This is the same
  * distinction the section read and the UI's copy block make, and it is what
  * the pilot protocol's F1 task asks the participant to state.
+ *
+ * A record with no exact official link (a part-scoped key) prints the
+ * verification gap where the URL would be: the reader is told why rather
+ * than handed a link that may resolve to a different provision.
  */
 function formatHit(hit: PresentedHit, rank: number): string {
   let part = '';
@@ -93,9 +97,13 @@ function formatHit(hit: PresentedHit, rank: number): string {
       part = part + ': ' + String(hit.partTitle);
     }
   }
+  // A part-scoped record carries no exact official link, so its line says
+  // why instead of printing a URL that may resolve to a different
+  // provision than the text being quoted.
+  const verify = hit.sourceUrlAtIndexDate ?? hit.sourceUrlGap ?? '';
   return [
     `${rank}. ${hit.citationDisplay} — ${hit.heading}${part}`,
-    `   ${hit.sourceUrlAtIndexDate}`,
+    `   ${verify}`,
     `   ${hit.snippet}`,
   ].join('\n');
 }

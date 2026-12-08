@@ -198,8 +198,11 @@ export const PLAYGROUND_HTML = `<!doctype html>
           }
           text += '\\nHits: ' + data.total + ' candidates\\n';
           data.hits.slice(0, 3).forEach((h, i) => {
+            const verify = h.sourceUrlAtIndexDate === null
+              ? 'no exact official link: ' + String(h.sourceUrlGap)
+              : 'URL: ' + h.sourceUrlAtIndexDate;
             text += '\\n[' + (i + 1) + '] ' + h.citationDisplay + ' — ' + h.heading + '\\n' +
-                    '    URL: ' + h.sourceUrlAtIndexDate + '\\n';
+                    '    ' + verify + '\\n';
           });
           resBox.textContent = text;
         } catch (err) {

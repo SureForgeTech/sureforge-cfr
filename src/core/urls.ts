@@ -11,6 +11,7 @@
  * The shapes live here now, once. Both callers use them.
  */
 
+import { upstreamCitation } from './citations.js';
 import { DEFAULT_TITLE } from './titles.js';
 
 /** The kind of provision a permalink points at. */
@@ -27,6 +28,11 @@ function kindSegment(kind: PermalinkKind): string {
  * An appendix has no stable anchor on eCFR's site, so it links to the
  * site's search for the appendix name; a section links to its own page.
  *
+ * The citation is the UPSTREAM name: a part-scoped storage key such as
+ * `4.125 (part 4)` names an index artifact, and a permalink built from it
+ * answers 404. Both builders strip the scope here, once, so no caller can
+ * pass a synthetic label into a URL (see `upstreamCitation`).
+ *
  * The title is the provision's OWN title (default {@link DEFAULT_TITLE}):
  * eCFR serves every title under its own path, so a permalink that named
  * the wrong title would point at a different provision (or at nothing).
@@ -36,7 +42,7 @@ export function sourceUrlFor(
   kind: PermalinkKind,
   title: number = DEFAULT_TITLE,
 ): string {
-  const encoded = encodeURIComponent(citation);
+  const encoded = encodeURIComponent(upstreamCitation(citation));
   if (kind === 'appendix') {
     return `https://www.ecfr.gov/search?searchTerm=${encoded}&titles=${title}`;
   }
@@ -47,7 +53,8 @@ export function sourceUrlFor(
  * The permalink to a provision as it stood at a given issue date.
  *
  * eCFR serves every issue date of every title under `/on/<date>/title-N/…`,
- * so this shape is the same for both kinds.
+ * so this shape is the same for both kinds. The citation is stripped of its
+ * part scope for the same reason as {@link sourceUrlFor}.
  */
 export function datedSourceUrlFor(
   citation: string,
@@ -55,6 +62,6 @@ export function datedSourceUrlFor(
   issueDate: string,
   title: number = DEFAULT_TITLE,
 ): string {
-  const encoded = encodeURIComponent(citation);
+  const encoded = encodeURIComponent(upstreamCitation(citation));
   return `https://www.ecfr.gov/on/${issueDate}/title-${title}/${kindSegment(kind)}-${encoded}`;
 }
