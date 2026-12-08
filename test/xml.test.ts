@@ -105,10 +105,17 @@ describe('parseTitleXml', () => {
 
   it('rejects headings and markdown over the size cap', { timeout: 30_000 }, () => {
     // The cap bounds every rendered field, not text alone (review finding
-    // F11): markdown tables run ~3x the text size.
+    // F11): markdown tables run wider than their text. The table below is
+    // sized so its markdown crosses 8 MiB while its text stays under — text
+    // runs cell+1 characters per row and markdown cell+5 (measured) — which
+    // keeps that discriminator with an 8.5 MB fixture instead of the old
+    // 26.4 MB one (5.9 s -> 0.2 s, measured 2026-12-08). The 30 s timeout
+    // stays as load headroom: the gate box has been measured at load ~7,
+    // where file durations triple.
     const bigHead = `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 ${'h'.repeat(8 * 1024 * 1024 + 1)}</HEAD><P>Body.</P></DIV8>`;
     expect(() => parseTitleXml(bigHead)).toThrow(/exceeds/);
-    const bigTable = `<DIV8 N="1.2" TYPE="SECTION"><HEAD>§ 1.2 Table.</HEAD><TABLE>${'<TR><TD>cell</TD></TR>'.repeat(1_200_000)}</TABLE></DIV8>`;
+    const cell = 'x'.repeat(1000);
+    const bigTable = `<DIV8 N="1.2" TYPE="SECTION"><HEAD>§ 1.2 Table.</HEAD><TABLE>${`<TR><TD>${cell}</TD></TR>`.repeat(8_364)}</TABLE></DIV8>`;
     expect(() => parseTitleXml(bigTable)).toThrow(/exceeds/);
   });
 
