@@ -79,17 +79,21 @@ jobs:
           curl -fsS 'http://127.0.0.1:8787/api/v1/search?q=mental+disorder&per_page=1' | grep '"citation"'
           # The UI assets are read from disk at startup: a container that
           # does not ship them serves a 404 for /ui.js, and the page is dead.
-          curl -fsS http://127.0.0.1:8787/ui.js | grep -q 'function byId'
-          curl -fsS http://127.0.0.1:8787/ui.css | grep -q 'body'
+          curl -fsS http://127.0.0.1:8787/ui.js | grep 'function byId' >/dev/null
+          curl -fsS http://127.0.0.1:8787/ui.css | grep 'body' >/dev/null
           docker rm -f cfr
       - name: MCP stdio handshake against the synced index
+        # The reply is captured before it is searched. The default shell has
+        # no pipefail, so a pipeline reports only its LAST command: ending
+        # this one in `| head -1` passed even when the server crashed.
+        # With `-e`, a failed assignment stops the step.
         run: |
-          printf '%s\n' \
+          reply="$(printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1.0.0"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_parts","arguments":{}}}' \
-            | timeout 30 docker run --rm -i -v cfr-release-vol:/data cfr-free:release mcp \
-            | grep -o 'Schedule for Rating Disabilities' | head -1
+            | timeout 30 docker run --rm -i -v cfr-release-vol:/data cfr-free:release mcp)"
+          grep 'Schedule for Rating Disabilities' <<<"$reply" >/dev/null
 
   publish:
     name: publish to GHCR
