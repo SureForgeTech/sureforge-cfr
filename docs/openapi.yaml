@@ -911,6 +911,7 @@ components:
         - citationDisplay
         - sourceUrl
         - sourceUrlAtIndexDate
+        - sourceUrlGap
         - issueDate
         - indexStale
         - direct
@@ -939,13 +940,26 @@ components:
           items: { type: string }
           description: 'Query terms this hit answered — the term itself, or the corpus phrase a synonym stands for (a hit that matched "special monthly compensation" answers the term "smc").'
         citationDisplay: { type: string, description: 'Paste-ready form, e.g. 38 C.F.R. § 4.130.' }
-        sourceUrl: { type: string, format: uri }
+        sourceUrl:
+          type: [string, 'null']
+          format: uri
+          description: >-
+            Permalink to the CURRENT eCFR text. Null when no exact official
+            link exists for this record — see `sourceUrlGap`.
         sourceUrlAtIndexDate:
-          {
-            type: string,
-            format: uri,
-            description: 'The same provision at the index issue date: the URL that proves which revision the text was read at. `sourceUrl` is the CURRENT text.',
-          }
+          type: [string, 'null']
+          format: uri
+          description: >-
+            The same provision at the index issue date: the URL that proves
+            which revision the text was read at. `sourceUrl` is the CURRENT
+            text. Null when no exact official link exists — see
+            `sourceUrlGap`.
+        sourceUrlGap:
+          type: [string, 'null']
+          description: >-
+            Why no exact official verification link exists for this record (a
+            part-scoped key, whose upstream citation names more than one
+            provision in its title); null when `sourceUrl` is exact.
         issueDate: { type: string, description: Indexed issue date of this hit's provision. }
         indexStale: { type: boolean, description: Whether the index for this hit's title is stale. }
         direct: { type: boolean, description: Pinned hit (query was this citation). }
@@ -976,6 +990,7 @@ components:
         - text
         - sourceUrl
         - sourceUrlAtIndexDate
+        - sourceUrlGap
         - references
         - citedBy
         - citationSupport
@@ -994,9 +1009,14 @@ components:
         issueDate: { type: string }
         markdown: { type: string }
         text: { type: string }
-        sourceUrl: { type: string, format: uri }
+        sourceUrl:
+          type: [string, 'null']
+          format: uri
+          description: >-
+            Permalink to the CURRENT eCFR text. Null when no exact official
+            link exists for this record — see `sourceUrlGap`.
         sourceUrlAtIndexDate:
-          type: string
+          type: [string, 'null']
           format: uri
           description: >-
             The same provision at the revision this index was built from (the
@@ -1005,7 +1025,14 @@ components:
             index actually holds. eCFR serves the point-in-time archive only
             from 2017 onward (measured 2026-10-20), so for an index older
             than that the link names the revision correctly but will not
-            resolve.
+            resolve. Null when no exact official link exists — see
+            `sourceUrlGap`.
+        sourceUrlGap:
+          type: [string, 'null']
+          description: >-
+            Why no exact official verification link exists for this record
+            (a part-scoped key, whose upstream citation names more than one
+            provision in its title); null when `sourceUrl` is exact.
         references:
           type: array
           items:

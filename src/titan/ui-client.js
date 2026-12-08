@@ -833,6 +833,10 @@
     }
     if (typeof section.sourceUrlAtIndexDate === 'string' && section.sourceUrlAtIndexDate !== '') {
       lines.push('Verify at the indexed revision: ' + section.sourceUrlAtIndexDate);
+    } else if (typeof section.sourceUrlGap === 'string' && section.sourceUrlGap !== '') {
+      // No exact official link exists for this record: say why, so a copied
+      // citation never silently loses its verification line without a word.
+      lines.push('Verification gap: ' + section.sourceUrlGap);
     }
     const body = String(section.text);
     if (body.indexOf('[image content not included:') !== -1) {

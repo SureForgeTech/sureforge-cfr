@@ -218,7 +218,11 @@ The response carries the citation, the heading, the hierarchy (`chapter`,
 `part`, `subpart`), the `issueDate`, the full text as `markdown` and any
 cross-references — and **two** eCFR URLs. `sourceUrl` points at the current
 eCFR revision of that citation; `sourceUrlAtIndexDate` points at the revision
-your index actually holds. Cite the dated one: it is the text you read.
+your index actually holds. Cite the dated one: it is the text you read. (A
+record the index had to part-scope — its citation named different texts in
+different parts — carries neither URL, and says why in `sourceUrlGap`
+instead: the upstream citation alone cannot say which provision is being
+quoted.)
 
 Over MCP, the same read is the `get_section` tool, which accepts `3.310`,
 `§ 3.310` or `38 CFR 3.310`.

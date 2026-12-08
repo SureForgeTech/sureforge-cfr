@@ -181,7 +181,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 '1. Call index_status; if the index is stale, say so before concluding.\n' +
                 '2. Call search_regulations with focused keywords; check the matches on each hit.\n' +
                 '3. Read the most relevant hits with get_section. Check truncation and missing images.\n' +
-                '4. Cite each section with its returned sourceUrlAtIndexDate and issueDate. ' +
+                '4. Cite each section with its returned sourceUrlAtIndexDate (when present) and issueDate. ' +
                 'If missing or truncated text prevents verification, withhold the affected conclusion.\n' +
                 `5. ${UNTRUSTED_DATA_NOTE}`,
             },
@@ -247,7 +247,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 'wrap exact regulatory language in "quotes" to search it as a phrase.\n' +
                 '3. For current-text questions, read the candidates with get_section. Follow ' +
                 'references[] that bear on the issue and cite each provision with its returned ' +
-                'sourceUrlAtIndexDate and issueDate.\n' +
+                'sourceUrlAtIndexDate (when present) and issueDate.\n' +
                 '4. For date-sensitive questions, ask for the applicable date if it is missing. ' +
                 'Use the index only to find candidate citations. Read each relevant provision ' +
                 'using get_section_at and quote and cite only from a successful dated read ' +
