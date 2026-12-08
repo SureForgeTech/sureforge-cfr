@@ -703,6 +703,26 @@ describe('UI copy-a-citation (M5 slice 1)', () => {
     expect(block.value).toContain('https://www.ecfr.gov/on/2026-10-16/title-38/section-4.130');
   });
 
+  it('states the verification gap when the section has no exact official link', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125%20(part%204)');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.125 (part 4)', 'Heading 4.125'),
+      sourceUrl: null,
+      sourceUrlAtIndexDate: null,
+      sourceUrlGap:
+        'no exact official link: the index holds this record as "4.125 (part 4)" because "4.125" names different texts in different parts of Title 38; the upstream locator alone cannot say which one is being quoted',
+    });
+    await harness.flush();
+
+    const lines = harness.element('citation-block').value.split('\n');
+    // The block never silently drops its verification line: with no exact
+    // link it says why instead.
+    expect(lines.some((line) => line.startsWith('Verification gap:'))).toBe(true);
+    expect(lines.some((line) => line.startsWith('Verify at the indexed revision:'))).toBe(false);
+    expect(harness.element('citation-block').value).toContain('no exact official link');
+  });
+
   it.each([
     ['section', '70.1', '32 CFR § 70.1'],
     ['appendix', 'Appendix A to Part 70', '32 CFR Appendix A to Part 70'],

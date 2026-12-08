@@ -1274,6 +1274,37 @@ export class Store {
   }
 
   /**
+   * Every stored key this citation was part-scoped into, across titles.
+   *
+   * A read of the bare upstream name (`4.125`) when the index holds
+   * `4.125 (part 4)` and `4.125 (part 5)` must NAME those records rather
+   * than resolve to one of them (or to nothing): the scope is what tells
+   * the two apart, and only the caller can choose. Used to turn a bare miss
+   * into an explicit candidate list.
+   *
+   * The suffix is minted by sync in exactly this shape, so a prefix match
+   * on it tests OUR artifact rather than guessing about upstream. `%` and `_`
+   * are LIKE metacharacters and are escaped, so a free-form citation cannot
+   * be read as a wildcard. The query runs on the miss path only.
+   *
+   * @returns The (title, citation) of every part-scoped sibling, ordered by
+   *   title then citation so a message built from them is deterministic.
+   */
+  partScopedSiblings(citation: string): ReadonlyArray<{
+    readonly title: number;
+    readonly citation: string;
+  }> {
+    const escaped = citation.replace(/[\\%_]/g, (char) => `\\${char}`);
+    const rows = this.stmt(
+      "SELECT title, citation FROM sections WHERE citation LIKE ? ESCAPE '\\' ORDER BY title, citation",
+    ).all(`${escaped} (part %`) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      title: Number(row['title']),
+      citation: String(row['citation']),
+    }));
+  }
+
+  /**
    * Citations of indexed sections of `title` (default {@link DEFAULT_TITLE})
    * whose text references `citation` — the reverse of the forward
    * `references` list on a section read. Sorted lexicographically by citing
