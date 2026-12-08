@@ -92,6 +92,9 @@ const searchOutputSchema = z.object({
         .number()
         .describe('the CFR title this hit belongs to — every hit names its own authority'),
       citation: z.string(),
+      kind: z
+        .enum(['section', 'appendix'])
+        .describe("the row's own kind — display and URLs never re-guess it from the citation text"),
       citationDisplay: z.string(),
       sourceUrl: z.string(),
       sourceUrlAtIndexDate: z.string(),
