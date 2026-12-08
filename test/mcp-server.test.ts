@@ -116,50 +116,6 @@ describe('MCP server (in-memory transport)', () => {
     expect(text.trimStart().startsWith('{')).toBe(false);
   });
 
-  it('every tool wire validates against its published output schema', async () => {
-    // The consumer check (scripts/verify-consumer.mjs) calls listTools
-    // FIRST — that populates the client's schema cache, and callTool then
-    // validates structuredContent against the published outputSchema. The
-    // repo's other tests call callTool directly and so never validate;
-    // this replicates the consumer for EVERY tool, and caught a real
-    // drift: search hits carried `kind` while the schema did not declare
-    // it (the packed MCP failed with "must NOT have additional properties").
-    const { tools } = await client.listTools();
-    const ajv = new Ajv2020({ strict: false, allErrors: true });
-    addFormats.default(ajv);
-    const args: Record<string, Record<string, unknown>> = {
-      search_regulations: { query: 'mental disorder' },
-      get_section: { citation: '4.130' },
-      index_status: {},
-      health: {},
-      list_parts: {},
-      compare_snapshots: { from_snapshot: 'x', to_snapshot: 'y' },
-      get_section_at: { citation: '4.130', date: '2026-01-01' },
-      diff_issues: { from: '2026-01-01', to: '2026-01-02' },
-      redline: { from: '2026-01-01', to: '2026-01-02', citation: '4.130' },
-    };
-    let validated = 0;
-    for (const tool of tools) {
-      if (tool.outputSchema === undefined) continue;
-      const result = (await client.callTool({
-        name: tool.name,
-        arguments: args[tool.name] ?? {},
-      })) as ToolCallResult;
-      // A tool that legitimately refuses (missing snapshot, no eCFR)
-      // answers with an error and no structuredContent: the schema
-      // governs the SUCCESS wire, so only that is validated.
-      if (result.structuredContent === undefined) continue;
-      const validate = ajv.compile(tool.outputSchema as object);
-      expect(
-        validate(result.structuredContent),
-        `${tool.name}: ${JSON.stringify(validate.errors ?? [])}`,
-      ).toBe(true);
-      validated += 1;
-    }
-    // The suite's own fixture must exercise at least the index-backed tools.
-    expect(validated).toBeGreaterThanOrEqual(5);
-  });
-
   it('search_regulations carries the term grounding', async () => {
     const result = (await client.callTool({
       name: 'search_regulations',
@@ -1024,6 +980,75 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       },
     };
   }
+
+  it('every tool wire validates against its published output schema', async () => {
+    // The consumer check (scripts/verify-consumer.mjs) calls listTools
+    // FIRST — that populates the client's schema cache, and callTool then
+    // validates structuredContent against the published outputSchema. The
+    // repo's other tests call callTool directly and so never validate;
+    // this replicates the consumer for EVERY registered tool. It caught a
+    // real drift: search hits carried `kind` while the schema did not
+    // declare it (the packed MCP failed with "must NOT have additional
+    // properties"). One server with the eCFR stub registers all ten tools,
+    // so every success wire is exercised here.
+    const xml = diffXml(diffSection('4.125', 'RFC text.'));
+    const probe = await connectedServer(stubEcfr({ [FROM_DATE]: xml, [TO_DATE]: xml }));
+    const fromTemp = openTempStore({
+      sections: [makeSection({ citation: '4.1', text: 'Old criteria.' })],
+      issueDate: FROM_DATE,
+    });
+    const toTemp = openTempStore({
+      sections: [makeSection({ citation: '4.1', text: 'New criteria.' })],
+      issueDate: TO_DATE,
+    });
+    const fromPath = path.join(fromTemp.dir, 'from.sqlite');
+    const toPath = path.join(toTemp.dir, 'to.sqlite');
+    fromTemp.store.backupTo(fromPath);
+    toTemp.store.backupTo(toPath);
+    try {
+      const listed = await probe.client.listTools();
+      // Presence: every published tool declares an output schema — a
+      // dropped schema must not silently pass the loop below (review P2).
+      for (const tool of listed.tools) {
+        expect(tool.outputSchema, `${tool.name} publishes no outputSchema`).toBeDefined();
+      }
+      const args: Record<string, Record<string, unknown>> = {
+        search_regulations: { query: 'mental disorder' },
+        get_section: { citation: '4.130' },
+        browse_title38: {},
+        index_status: {},
+        health: {},
+        list_parts: {},
+        get_section_at: { citation: '4.125', at_date: FROM_DATE },
+        diff_issues: { from_date: FROM_DATE, to_date: TO_DATE },
+        redline: { from_date: FROM_DATE, to_date: TO_DATE, citation: '4.125' },
+        compare_snapshots: { from_snapshot: fromPath, to_snapshot: toPath },
+      };
+      const ajv = new Ajv2020({ strict: false, allErrors: true });
+      addFormats.default(ajv);
+      let validated = 0;
+      for (const tool of listed.tools) {
+        const result = (await probe.client.callTool({
+          name: tool.name,
+          arguments: args[tool.name] ?? {},
+        })) as ToolCallResult;
+        // An error answer carries no structuredContent: the schema
+        // governs the SUCCESS wire, and every tool below must reach one.
+        if (result.structuredContent === undefined) continue;
+        const check = ajv.compile(tool.outputSchema as object);
+        expect(
+          check(result.structuredContent),
+          `${tool.name}: ${JSON.stringify(check.errors ?? [])}`,
+        ).toBe(true);
+        validated += 1;
+      }
+      expect(validated).toBe(listed.tools.length);
+    } finally {
+      await probe.close();
+      fromTemp.cleanup();
+      toTemp.cleanup();
+    }
+  });
 
   it('registers diff_issues and redline only when an eCFR client is injected', async () => {
     const withClient = await connectedServer(
