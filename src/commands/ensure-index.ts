@@ -96,12 +96,15 @@ export interface EnsureIndexDeps {
  * is not re-downloaded to prepare a missing Title 32 (issue #314) — and
  * defaults to every configured title.
  *
- * Exported so the background refresh schedulers (`serve`, `mcp`) refresh the
- * same set of titles the startup sync built — a scheduler that refreshed
- * only Title 38 would silently drop the other configured titles from a
- * periodic refresh.
+ * Module-private on purpose: the only callers are the two `ensureIndex`
+ * call sites in this file — the initial sync of an empty store, and the
+ * readiness refresh that narrows to the missing or stale titles. The
+ * background refresh schedulers (`serve`, `mcp`) do NOT call this function;
+ * they go through `syncInWorker`, which runs `runSyncCommand` in a worker
+ * thread over the same `config.titles` in the same `titleSyncOrder`, so the
+ * periodic refresh already covers every configured title.
  */
-export async function syncAllTitles(
+async function syncAllTitles(
   store: Store,
   config: AppConfig,
   logger: Logger,
