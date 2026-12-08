@@ -631,7 +631,7 @@ describe('MCP server (in-memory transport)', () => {
     });
     const text = (result.messages[0]?.content as { text?: string }).text ?? '';
     expect(text).toContain('traumatic brain injury');
-    expect(text).toContain('sourceUrlAtIndexDate and issueDate');
+    expect(text).toContain('sourceUrlAtIndexDate (when present) and issueDate');
     expect(text).toContain('CFR part 4');
     expect(text).toContain('search_regulations');
 
@@ -677,7 +677,7 @@ describe('MCP server (in-memory transport)', () => {
     expect(text).toContain('4.130');
     expect(text).toContain('verbatim');
     expect(text).toContain('references[]');
-    expect(text).toContain('sourceUrlAtIndexDate and issueDate');
+    expect(text).toContain('sourceUrlAtIndexDate (when present) and issueDate');
     expect(text).toContain('get_section_at');
     expect(text).toContain('sourceUrlAtRequestedDate');
     expect(text).toContain('requested version could not be verified');

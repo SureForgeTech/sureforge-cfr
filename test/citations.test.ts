@@ -118,10 +118,17 @@ describe('upstreamCitation', () => {
     expect(upstreamCitation('Supplement I to Part 226')).toBe('Supplement I to Part 226');
   });
 
+  it('strips a scope on a non-numeric part, the way sync can mint it', () => {
+    expect(upstreamCitation('1026.1 (part 8a)')).toBe('1026.1');
+    expect(upstreamCitation('4.125 (part 81-199)')).toBe('4.125');
+    expect(upstreamCitation('4.125 (part four)')).toBe('4.125');
+  });
+
   it('does not mistake an unrelated parenthetical for a part scope', () => {
     expect(upstreamCitation('4.125 (a)')).toBe('4.125 (a)');
     expect(upstreamCitation('4.125 (part)')).toBe('4.125 (part)');
-    expect(upstreamCitation('4.125 (part four)')).toBe('4.125 (part four)');
+    expect(upstreamCitation('4.125 (see part 4)')).toBe('4.125 (see part 4)');
+    expect(upstreamCitation('4.125 (part 4 of this title)')).toBe('4.125 (part 4 of this title)');
     // Only a TRAILING scope is removed, and only once.
     expect(upstreamCitation('4.125 (part 4) (part 5)')).toBe('4.125 (part 4)');
     expect(upstreamCitation('4.125 (part 4) trailing')).toBe('4.125 (part 4) trailing');

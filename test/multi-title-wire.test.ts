@@ -978,7 +978,12 @@ describe("the CLI's title flag", () => {
  * Fixtures are synthetic and local: no network, no eCFR.
  */
 describe('part-scoped records (round trip, candidates, verification gap)', () => {
-  /** Two records under ONE upstream citation in Title 38, an ordinary row, and a Title 47 appendix. */
+  /**
+   * Two records under ONE upstream citation in Title 38, an ordinary row,
+   * a Title 47 part-qualified appendix, and Title 14's measured SFAR shape:
+   * the full record in part 91 and a differently located editorial stub in
+   * part 92 (the two texts `resolveCitationGroup` must keep apart).
+   */
   function partScopedStore(): TempStore {
     return openTempStore({
       sections: [
@@ -992,6 +997,22 @@ describe('part-scoped records (round trip, candidates, verification gap)', () =>
           part: '73',
           path: '/title:47/chapter:I/part:73',
           text: 'The index text.',
+        }),
+        makeSection({
+          title: 14,
+          kind: 'appendix',
+          citation: 'SFAR No. 97 (part 91)',
+          part: '91',
+          path: '/title:14/chapter:I/part:91',
+          text: 'The full text of SFAR No. 97.',
+        }),
+        makeSection({
+          title: 14,
+          kind: 'appendix',
+          citation: 'SFAR No. 97 (part 92)',
+          part: '92',
+          path: '/title:14/chapter:I/part:92',
+          text: 'For the text of SFAR No. 97, see part 91 of this chapter.',
         }),
       ],
     });
@@ -1048,6 +1069,36 @@ describe('part-scoped records (round trip, candidates, verification gap)', () =>
       expect(appendix.citation).toBe('Alphabetical Index (part 73)');
       expect(appendix.title).toBe(47);
       expect(appendix.part).toBe('73');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('keeps a full record and its differently located editorial stub apart', () => {
+    const temp = partScopedStore();
+    try {
+      const service = serviceOver(temp);
+      // Title 14's SFAR 97, the shape sync documents: the full text lives in
+      // part 91 and another part carries an editorial stub pointing at it.
+      const full = service.getSection('14 CFR SFAR No. 97 (part 91)');
+      expect(full.text).toContain('The full text of SFAR No. 97');
+      expect(full.part).toBe('91');
+
+      const stub = service.getSection('14 CFR SFAR No. 97 (part 92)');
+      expect(stub.text).toContain('see part 91');
+      expect(stub.part).toBe('92');
+
+      // Neither text may win the other's key, and both report the gap.
+      expect(full.citation).not.toBe(stub.citation);
+      expect(full.sourceUrlGap).toContain('no exact official link');
+      expect(stub.sourceUrl).toBeNull();
+      expect(stub.sourceUrlAtIndexDate).toBeNull();
+
+      // The bare upstream name names BOTH records instead of picking one.
+      const bare = readError(() => service.getSection('SFAR No. 97'));
+      expect(bare.code).toBe('not_found');
+      expect(bare.message).toContain('SFAR No. 97 (part 91)');
+      expect(bare.message).toContain('SFAR No. 97 (part 92)');
     } finally {
       temp.cleanup();
     }

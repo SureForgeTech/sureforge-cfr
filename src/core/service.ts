@@ -833,10 +833,11 @@ export class CFRService {
    *
    * A bare `4.125` is not a stored key when the index holds `4.125 (part 4)`
    * and `4.125 (part 5)` — the scope is what tells the two apart — so the
-   * miss lists them rather than resolving to one of them. Siblings outside
-   * the read's scope are named with the `title=N` the caller needs, but only
-   * when the read named no title: a read that asked for Title 38 was not
-   * offered another authority's records.
+   * miss lists them rather than resolving to one of them. Siblings in ANOTHER
+   * title are named with the `title=N` the caller needs, whether or not a
+   * title was asked for: a real name the index holds elsewhere must read as
+   * a scoped miss (404 with guidance), never as "not a citation at all"
+   * (400) — which is how every other cross-title name already reads.
    *
    * @param citation The bare (un-scoped) citation the read asked for.
    * @param title The title the read named, when it named one.
@@ -856,11 +857,9 @@ export class CFRService {
           : `${citation} is stored part-scoped as ${names} — read one of those`,
       );
     }
-    if (title === undefined) {
-      for (const row of siblings) {
-        if (row.title === scope) continue;
-        messages.push(`Title ${row.title} holds ${row.citation}; pass title=${row.title}`);
-      }
+    for (const row of siblings) {
+      if (row.title === scope) continue;
+      messages.push(`Title ${row.title} holds ${row.citation}; pass title=${row.title}`);
     }
     return messages.join('. ');
   }

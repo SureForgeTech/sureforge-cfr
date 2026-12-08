@@ -526,14 +526,15 @@ export function registerTools(
         'Fetch the full text of one CFR section or appendix as markdown. Accepts flexible citations: ' +
         '"4.125", "§ 4.125", "38 CFR 4.125", or appendix names like "Appendix A to Part 4". ' +
         'Returns heading, hierarchy path, issue date, the CFR title the provision belongs to, ' +
-        'and an ecfr.gov permalink. ' +
+        'and an ecfr.gov permalink — or null plus `sourceUrlGap` when no exact official link exists. ' +
         'A read without a title in the request or citation checks Title 38 only. ' +
         'A miss returns not_found with title hints for any other stored matches. ' +
         `Also returns \`citationSupport\` — Structural Citation Support diagnostics: how many distinct ` +
         'sections in this title cite this one, overall and narrowed to the same part and subject group. ' +
         'That vector is diagnostic output only — it never affects search ranking or candidate sets. ' +
         `The body is capped at ${PROVISION_TEXT_CAP} characters; a body that was cut sets \`truncated: true\`, ` +
-        'and the truncated text is incomplete — read the rest from sourceUrlAtIndexDate. ' +
+        'and the truncated text is incomplete — read the rest from sourceUrlAtIndexDate when it is present ' +
+        '(a part-scoped record has none; see sourceUrlGap). ' +
         UNTRUSTED_DATA_NOTE,
       inputSchema: {
         citation: z.string().min(1).max(120).describe('the citation to read, e.g. "38 CFR 4.125"'),
