@@ -61,6 +61,7 @@ export async function runServeCommand(
     }
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
       statusTitle: servingTitle(config.titles),
+      demo: options.demo === true,
     });
 
     // Disk capacity for /health and /metrics (delivery log §13 #22): probed once at

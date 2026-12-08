@@ -48,6 +48,15 @@
   const sectionText = byId('section-text');
   const sectionReferences = byId('section-references');
   const sectionCitedBy = byId('section-citedby');
+  const demoNotice = byId('demo-notice');
+  /**
+   * The demo notice sentence, kept here (not in the shell) so there is one
+   * copy of it: the shell ships only the element, marked `data-demo` when
+   * the server runs `serve --demo`, and this script supplies the words when
+   * it reveals the banner.
+   */
+  const DEMO_NOTICE_TEXT =
+    'Demo mode: this server is serving abbreviated demo excerpts of Title 38 provisions, not the complete regulatory text. Verify any quotation against the current eCFR before relying on it.';
   // Incremented on every navigation; a response may only mutate the DOM
   // while the generation it captured is still current.
   let routeGeneration = 0;
@@ -355,6 +364,7 @@
     }
     const total = typeof body.total === 'number' ? body.total : 0;
     const notice = typeof body.notice === 'string' ? body.notice : '';
+    applyDemoNotice(body.demo);
     // The count is the CANDIDATE SET — every provision matching at least one
     // query term — not the number of hits on this page. The tier is always
     // the OR tier, so there is no match mode to report.
@@ -700,6 +710,7 @@
 
   function fillSection(section) {
     sectionHeading.textContent = String(section.heading);
+    applyDemoNotice(section.demo);
     const crumbs = [];
     if (typeof section.kind === 'string') crumbs.push(section.kind);
     if (typeof section.chapter === 'string' && section.chapter !== '') {
@@ -765,6 +776,28 @@
   }
 
   /**
+   * Keep the persistent demo notice in step with what the server says the
+   * text behind this payload IS.
+   *
+   * `demo` is the response's own flag, never a guess from the payload's
+   * shape: `true` reveals the banner (supplying its words), `false` hides
+   * it again, and a payload that carries no flag at all (browse, redline)
+   * leaves it as it was — so the banner persists across routes on a demo
+   * server and never appears on a live one. The unhide happens BEFORE the
+   * text is set, so the `role="status"` live region is in the tree when
+   * its content changes and assistive tech announces the change.
+   */
+  function applyDemoNotice(demo) {
+    if (demoNotice === null) return;
+    if (demo === true) {
+      demoNotice.hidden = false;
+      if (demoNotice.textContent === '') demoNotice.textContent = DEMO_NOTICE_TEXT;
+    } else if (demo === false) {
+      demoNotice.hidden = true;
+    }
+  }
+
+  /**
    * The M5 copy block: the citation, heading, source date, the DATED
    * verification URL (the revision this text came from), and — when the
    * text carries an image marker — an explicit incompleteness warning, so
@@ -790,6 +823,14 @@
     lines.push(
       'Source: ' + authority + ' ' + citation + ' (issue date ' + String(section.issueDate) + ')',
     );
+    // The demo limitation goes BEFORE the verification link, so a copied
+    // citation cannot carry a link that makes an abbreviated excerpt read
+    // like sourced verbatim text.
+    if (section.demo === true) {
+      lines.push(
+        'NOTE: DEMO MATERIAL — this is an abbreviated demo excerpt, not the complete provision text; verify against the current eCFR before relying on this citation.',
+      );
+    }
     if (typeof section.sourceUrlAtIndexDate === 'string' && section.sourceUrlAtIndexDate !== '') {
       lines.push('Verify at the indexed revision: ' + section.sourceUrlAtIndexDate);
     }
@@ -1174,5 +1215,13 @@
 
   window.addEventListener('hashchange', renderRoute);
   wireSkipLink();
+  // A demo shell marks the notice with `data-demo`; reveal it at load so the
+  // banner is visible without interaction while the first payload is still
+  // in flight. A live shell never carries the marker, so this is a no-op
+  // there — and the script cannot reach the shell's `hidden` state through
+  // the payload path until one arrives.
+  if (demoNotice !== null && demoNotice.getAttribute('data-demo') === 'true') {
+    applyDemoNotice(true);
+  }
   renderRoute();
 })();

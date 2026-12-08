@@ -148,6 +148,13 @@ export interface SearchResponse {
   /** Stale-index warning and out-of-scope citation guidance, when applicable. */
   readonly notice: string | null;
   /**
+   * True when the text behind this response is DEMO material (`serve --demo`):
+   * abbreviated curated excerpts, not complete regulatory text. Always
+   * present — false on a live index — so a client never has to treat an
+   * absent field as the signal.
+   */
+  readonly demo: boolean;
+  /**
    * The query's content terms that the returned hits answered.
    *
    * A term counts as answered when a hit's text carries the term's words,
@@ -259,6 +266,13 @@ export interface SectionDetail {
   readonly indexStale: boolean;
   /** Warning to surface when the index is stale; null otherwise. */
   readonly notice: string | null;
+  /**
+   * True when this provision's text is DEMO material (`serve --demo`):
+   * an abbreviated curated excerpt, not the complete regulatory text.
+   * Always present — false on a live index — so a client never has to
+   * treat an absent field as the signal.
+   */
+  readonly demo: boolean;
 }
 
 export interface IndexStatus {
@@ -554,6 +568,12 @@ export class CFRService {
   /** The authority the freshness/status surface describes. */
   private readonly statusTitle: number;
   /**
+   * True when this service serves the curated demo store (`serve --demo`).
+   * Public because the HTTP layer serves the demo browser shell from it —
+   * one source of truth for every surface that labels demo material.
+   */
+  readonly demo: boolean;
+  /**
    * Optional point-in-time stack (batch-7 D2 diff, batch-8 E1 redline):
    * injected by `serve`/`mcp`, absent in plain index readers and tests — the
    * facades below fail closed without it.
@@ -572,7 +592,7 @@ export class CFRService {
     maxAgeDays: number,
     ecfr?: EcfrApi,
     logger?: Logger,
-    options: { readonly statusTitle?: number } = {},
+    options: { readonly statusTitle?: number; readonly demo?: boolean } = {},
   ) {
     this.store = store;
     this.maxAgeDays = maxAgeDays;
@@ -584,6 +604,10 @@ export class CFRService {
     // un-indexed Title 38 there made a healthy store look empty (review
     // finding F3).
     this.statusTitle = options.statusTitle ?? DEFAULT_TITLE;
+    // `serve --demo` (and `search --demo`) serve the curated demo store;
+    // every response that returns text then carries `demo: true` so a
+    // client can tell an abbreviated excerpt from indexed source text.
+    this.demo = options.demo === true;
   }
 
   search(input: SearchInput): SearchResponse {
@@ -636,6 +660,7 @@ export class CFRService {
       hits,
       ...freshness,
       notice: [freshness.notice, scopeNotice].filter(Boolean).join('. ') || null,
+      demo: this.demo,
       matchedTerms: groundingTerms.matchedTerms,
       unmatchedTerms: groundingTerms.unmatchedTerms,
     };
@@ -945,6 +970,7 @@ export class CFRService {
       citationSupport: this.store.citationSupport(row.citation, row.title),
       indexStale: status.stale,
       notice: noticeFor(status, row.title),
+      demo: this.demo,
     };
   }
 

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { corpusHash, hashContent } from '../src/core/changes.js';
 import type { EcfrApi } from '../src/core/ecfr.js';
 import { HttpError } from '../src/core/http-client.js';
+import { openDemoStore } from '../src/core/demo-data.js';
 import { POINT_IN_TIME_NOTICE } from '../src/core/point-in-time.js';
 import { CFRService } from '../src/core/service.js';
 import { buildMcpServer } from '../src/mcp/server.js';
@@ -124,6 +125,49 @@ describe('MCP server (in-memory transport)', () => {
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent?.['matchedTerms']).toEqual(['mental', 'disorder']);
     expect(result.structuredContent?.['unmatchedTerms']).toEqual([]);
+  });
+
+  it('labels demo material with demo:true and live index text with demo:false (issue #315)', async () => {
+    // The fixture service reads a live index: the flag is present and false,
+    // so absence is never the signal a client has to decode.
+    const liveSearch = (await client.callTool({
+      name: 'search_regulations',
+      arguments: { query: 'mental disorder' },
+    })) as ToolCallResult;
+    expect(liveSearch.structuredContent?.['demo']).toBe(false);
+    const liveSection = (await client.callTool({
+      name: 'get_section',
+      arguments: { citation: '4.125' },
+    })) as ToolCallResult;
+    expect(liveSection.structuredContent?.['demo']).toBe(false);
+
+    // A demo-flagged service over the demo store flips both tools.
+    const demoStore = openDemoStore();
+    const demoServer = buildMcpServer(
+      new CFRService(demoStore, 7, undefined, undefined, { demo: true }),
+      createTestLogger(),
+    );
+    const demoClient = new Client({ name: 'demo-client', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([demoServer.connect(serverTransport), demoClient.connect(clientTransport)]);
+    try {
+      const demoSection = (await demoClient.callTool({
+        name: 'get_section',
+        arguments: { citation: '4.130' },
+      })) as ToolCallResult;
+      expect(demoSection.structuredContent?.['demo']).toBe(true);
+      const demoSearch = (await demoClient.callTool({
+        name: 'search_regulations',
+        arguments: { query: 'PTSD' },
+      })) as ToolCallResult;
+      expect(demoSearch.structuredContent?.['demo']).toBe(true);
+      // The text channel renders the same flag for a model reader.
+      expect(demoSection.content[0]?.text).toContain('demo: true');
+    } finally {
+      await demoClient.close();
+      await demoServer.close();
+      demoStore.close();
+    }
   });
 
   it('search_regulations forwards pagination and part filters', async () => {
