@@ -73,6 +73,17 @@ describe('the xml parser under adversarial input', () => {
   it.each([
     ['truncated', '<ECFR><DIV1 N="38" TYPE="TITLE"><HEAD>T</HEAD><DIV3'],
     ['doctype', '<!DOCTYPE x [<!ENTITY a SYSTEM "file:///etc/passwd">]><ECFR/>'],
+  ])('rejects %s with XmlFormatError', (_name, document) => {
+    expect(() => parseTitleXml(document)).toThrow(XmlFormatError);
+  });
+
+  // The remaining shapes are ACCEPTED today (zero sections, no throw).
+  // What is pinned is the contract: parse or XmlFormatError, never a raw
+  // error, never a crash. The DOCTYPE gate itself is pinned separately by
+  // test/xml.test.ts — the seeded fuzz's role is the error-class
+  // backstop, not branch coverage (a seeded draw will practically never
+  // spell a specific word).
+  it.each([
     ['unbalanced', '<ECFR><DIV1 N="38"><DIV1 N="1"></ECFR>'],
     ['control bytes', `<ECFR><DIV1 N="38"><HEAD>\u0001\u0002\u0007</HEAD></DIV1></ECFR>`],
     ['binary junk', `<ECFR>\uFFFE\uD800\uDFFF</ECFR>`],
@@ -80,7 +91,7 @@ describe('the xml parser under adversarial input', () => {
       'script payload',
       '<ECFR><DIV1 N="38"><DIV8 N="4.1"><P><script>alert(1)</script></P></DIV8></DIV1></ECFR>',
     ],
-  ])('rejects %s without crashing', (_name, document) => {
+  ])('never throws anything but XmlFormatError on %s', (_name, document) => {
     try {
       parseTitleXml(document);
     } catch (error) {
@@ -91,7 +102,8 @@ describe('the xml parser under adversarial input', () => {
 
 describe('the citation grammar under adversarial input', () => {
   it('never throws and never returns a malformed citation on 500 seeded strings', () => {
-    const alphabet = ' abc0123456789.()[]{}§"\';\\-*^~`/\\,|<>=+_?!%$#@\u0000\u200b\uFFFD';
+    const alphabet =
+      ' abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.()[]{}§"\';\\-*^~`/\\,|<>=+_?!%$#@\u0000\u200b\uFFFD';
     const rand = mulberry32(0xc17a710);
     for (let i = 0; i < 500; i += 1) {
       const length = Math.floor(rand() * 140);
@@ -156,7 +168,7 @@ describe('search under adversarial input', () => {
   });
 
   it('answers with a response or ServiceError on 300 seeded queries — never a raw error', () => {
-    const alphabet = ' abc0123456789.()"\';\\-*^~`/\\,|<>=+_?';
+    const alphabet = ' abcdefghijklmnopqrstuvwxyz0123456789.()"\';\\-*^~`/\\,|<>=+_?';
     const rand = mulberry32(0x5eac7);
     for (let i = 0; i < 300; i += 1) {
       const length = Math.floor(rand() * 60);
@@ -198,7 +210,7 @@ describe('search under adversarial input', () => {
 
 describe('the FTS query builder', () => {
   it('emits only quoted alphanumeric tokens on 300 seeded inputs', () => {
-    const alphabet = ' abc0123456789.()"\';\\-*^~`/\\,|<>=+_?';
+    const alphabet = ' abcdefghijklmnopqrstuvwxyz0123456789.()"\';\\-*^~`/\\,|<>=+_?';
     const rand = mulberry32(0xf757);
     for (let i = 0; i < 300; i += 1) {
       const length = Math.floor(rand() * 40);
