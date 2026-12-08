@@ -64,7 +64,8 @@ keys, no telemetry — one Node process and one SQLite file.
 - Network access only for `cfr-free sync`, `cfr-free diff`,
   `cfr-free redline` and `cfr-free historical` (~2–3 MB from ecfr.gov
   per full-title fetch; the two-date views fetch twice); the startup
-  refresh of a stale or empty index by `search`, `serve` and `mcp`
+  refresh — of an empty index, or of a configured title that is missing
+  or stale — by `search`, `serve` and `mcp`
   (unless `CFR_AUTO_SYNC=0`); the opt-in periodic re-sync in `serve`
   and `mcp` when `CFR_REFRESH_HOURS` is set (default 0 = off);
   `serve`'s `/api/v1/diff` and `/api/v1/redline` routes; and `mcp`'s
@@ -537,7 +538,7 @@ MCP client configs stay uniform):
 | `CFR_INDEX_PATH`      | `~/.cfr-free/index.sqlite` | SQLite index location                                                                             |
 | `CFR_TITLES`          | `38`                       | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
 | `CFR_MAX_AGE_DAYS`    | `7`                        | Index older than this is reported stale                                                           |
-| `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when index empty/stale                                                            |
+| `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when the index is empty, stale or missing a configured title                      |
 | `CFR_REFRESH_HOURS`   | `0`                        | Hours between background refreshes while serving (0 = off)                                        |
 | `CFR_HOST`            | `127.0.0.1`                | HTTP bind address                                                                                 |
 | `CFR_PORT`            | `8787`                     | HTTP bind port                                                                                    |
