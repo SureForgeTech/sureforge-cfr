@@ -129,6 +129,32 @@ describe('search under adversarial input', () => {
     temp.cleanup();
   });
 
+  it('labels a digit-leading appendix by the ROW kind, not the lexical guess', () => {
+    // kindForCitation guesses section for anything starting with a digit;
+    // the row's kind is the authority (review finding F2). A stored
+    // appendix whose citation starts with a digit pins the divergence.
+    const temp2 = openTempStore({
+      sections: [
+        makeSection({
+          citation: '1-2 Special Appendix',
+          kind: 'appendix',
+          text: 'A digit-leading appendix.',
+        }),
+      ],
+    });
+    try {
+      const svc = new CFRService(temp2.store, 7);
+      const hit = svc.search({ query: 'digit-leading', page: 1, perPage: 10 }).hits[0];
+      expect(hit?.citation).toBe('1-2 Special Appendix');
+      // Title 38 appendices keep their bare published form; the lexical
+      // guess would have produced "38 C.F.R. § 1-2 Special Appendix".
+      expect(hit?.citationDisplay).toBe('1-2 Special Appendix');
+      expect(hit?.citationDisplay).not.toContain('§');
+    } finally {
+      temp2.cleanup();
+    }
+  });
+
   it('answers with a response or ServiceError on 300 seeded queries — never a raw error', () => {
     const alphabet = ' abc0123456789.()"\';\\-*^~`/\\,|<>=+_?';
     const rand = mulberry32(0x5eac7);

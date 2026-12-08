@@ -92,11 +92,9 @@ for (const title of titles) {
   const expectedAppendices = countNodes(structure, 'appendix');
   const countsOk = parsedSections === expectedSections && parsedAppendices === expectedAppendices;
 
-  let resolverOk = true;
   try {
     resolveDuplicateCitations(parsed, { title });
   } catch (error) {
-    resolverOk = false;
     resolverFails += 1;
     console.log(`title ${title}: RESOLVER ${error instanceof Error ? error.message : error}`);
   }
@@ -114,3 +112,6 @@ for (const title of titles) {
 }
 db.close();
 console.log(`\nTITLES=${titles.length} MISMATCHES=${mismatches} RESOLVER_FAILS=${resolverFails}`);
+// A release gate must fail the release: any mismatch or resolver failure
+// exits non-zero so `oracle && ship` never ships on a red oracle.
+if (mismatches > 0 || resolverFails > 0) process.exit(1);
