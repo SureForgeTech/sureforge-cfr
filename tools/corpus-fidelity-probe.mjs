@@ -138,6 +138,41 @@ export const ELEMENT_PATTERNS = {
   TFOOT: /<TFOOT(?=\s|>)[^>]*>([\s\S]*?)<\/TFOOT>/gi,
 };
 
+const NAMED_XML_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+function stripXmlTags(input) {
+  let out = '';
+  let inTag = false;
+  for (let i = 0; i < input.length; i += 1) {
+    const ch = input[i];
+    if (ch === '<') {
+      inTag = true;
+    } else if (ch === '>' && inTag) {
+      inTag = false;
+    } else if (!inTag) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function decodeXmlEntities(input) {
+  return input.replace(
+    /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi,
+    (_all, dec, hex, named) => {
+      if (dec !== undefined) return String.fromCodePoint(Number(dec));
+      if (hex !== undefined) return String.fromCodePoint(Number.parseInt(hex, 16));
+      return NAMED_XML_ENTITIES[named.toLowerCase()];
+    },
+  );
+}
+
 /**
  * Element name -> the text it contains, with tags stripped and whitespace collapsed.
  *
@@ -157,17 +192,7 @@ export function elementText(block, tag) {
     // Tags become NOTHING (not a space): the parser concatenates inline
     // elements without a separator, so inserting one here would make a
     // perfectly preserved construct look lost.
-    const text = match[1]
-      .replace(/<[^>]+>/g, '')
-      .replace(/&#(\d+);/g, (_all, dec) => String.fromCodePoint(Number(dec)))
-      .replace(/&#x([0-9a-f]+);/gi, (_all, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-      .replace(/&amp;/g, '&')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&apos;/g, "'")
-      .replace(/\s+/g, ' ')
-      .trim();
+    const text = decodeXmlEntities(stripXmlTags(match[1])).replace(/\s+/g, ' ').trim();
     if (text.length > 0) out.push(text);
   }
   return out;
