@@ -658,12 +658,14 @@ describe('compareSnapshots', () => {
       // The comparison does the work on the server's own thread, so it has to
       // stay responsive even for the worst case a caller can hand it. This
       // bound is a smoke check on that, with room to spare: the same fixture
-      // measured 78 ms against this 5 000 ms ceiling (2026-12-10), so it is
-      // the shape of the work being watched, not the speed of the machine.
-      // Note the fixture sits exactly AT MAX_REDLINE_LINES (2 000), and the
-      // cap is `> 2 000`, so the line-identity path runs here — the two sides
-      // differ only by a trailing suffix, which prefix/suffix trimming makes
-      // cheap regardless of size.
+      // measured 78 ms against this 5 000 ms ceiling (2026-12-10). What keeps
+      // it cheap is the comparison's OWN line cap, not the redline one: 2 000
+      // lines per side is over SUMMARY_MAX_LINES (500), so changedSummary
+      // returns two clipped excerpt blocks and never reaches the line-identity
+      // LCS at all (src/core/snapshot-compare.ts:278 returns before the
+      // lcsHunks call at :290). No per-line identity is claimed above that
+      // cap, and this test does not exercise lcsHunks — instrument it before
+      // assuming otherwise.
       expect(elapsed).toBeLessThan(5_000);
     } finally {
       fixture.cleanup();
