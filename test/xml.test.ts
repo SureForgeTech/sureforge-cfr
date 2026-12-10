@@ -254,27 +254,46 @@ describe('parseTitleXml', () => {
     expect(section?.markdown).toContain('a < b');
   });
 
-  it('extracts a section of bare reference openers without stalling', () => {
+  it('extracts a section of bare reference openers without stalling', { timeout: 60_000 }, () => {
     // Every line opens a reference definition that never closes. An
     // unbounded lookahead rescans the rest of the section at each opener,
-    // which is quadratic here.
-    const paragraphs = Array.from({ length: 100_000 }, () => '<P>[</P>').join('');
-    const started = Date.now();
-    const [section] = parseTitleXml(
+    // which is quadratic here; the bounded rule reads each opener once.
+    const build = (count: number): string =>
       `<ECFR><DIV1 N="38" TYPE="TITLE"><HEAD>Title 38</HEAD>` +
-        `<DIV3 N="I" TYPE="CHAPTER"><HEAD>Chapter I</HEAD>` +
-        `<DIV5 N="4" TYPE="PART"><HEAD>Part 4</HEAD>` +
-        `<DIV6 N="B" TYPE="SUBPART"><HEAD>Subpart B</HEAD>` +
-        `<DIV7 N="1" TYPE="SUBJGRP"><HEAD>Subject</HEAD>` +
-        `<DIV8 N="4.1" TYPE="SECTION"><HEAD>Sec 4.1</HEAD>` +
-        paragraphs +
-        `</DIV8></DIV7></DIV6></DIV5></DIV3></DIV1></ECFR>`,
-    );
-    expect(section?.citation).toBe('4.1');
-    // The bound is the CommonMark label limit; the work must stay linear.
-    // An unbounded lookahead needs seconds for this input, the bounded
-    // rule a fraction of one.
-    expect(Date.now() - started).toBeLessThan(5_000);
+      `<DIV3 N="I" TYPE="CHAPTER"><HEAD>Chapter I</HEAD>` +
+      `<DIV5 N="4" TYPE="PART"><HEAD>Part 4</HEAD>` +
+      `<DIV6 N="B" TYPE="SUBPART"><HEAD>Subpart B</HEAD>` +
+      `<DIV7 N="1" TYPE="SUBJGRP"><HEAD>Subject</HEAD>` +
+      `<DIV8 N="4.1" TYPE="SECTION"><HEAD>Sec 4.1</HEAD>` +
+      `<P>[</P>`.repeat(count) +
+      `</DIV8></DIV7></DIV6></DIV5></DIV3></DIV1></ECFR>`;
+    const measure = (count: number): { ms: number; citation: string | undefined } => {
+      const xml = build(count);
+      const started = process.hrtime.bigint();
+      const [section] = parseTitleXml(xml);
+      return {
+        ms: Number(process.hrtime.bigint() - started) / 1e6,
+        citation: section?.citation,
+      };
+    };
+    const small = measure(10_000);
+    // Two samples for the large input: only an inflated LARGE sample can
+    // push the ratio over the bound, and a scheduler stall does exactly
+    // that to a single sample. A stalled SMALL sample only lowers the
+    // ratio, so one sample is enough there.
+    const large = measure(100_000);
+    const largeAgain = measure(100_000);
+    expect(large.citation).toBe('4.1');
+    // The guard is the SHAPE of the work, not the speed of the machine: ten
+    // times the input must cost roughly ten times the work, and a quadratic
+    // rescan would cost about a hundred. Both samples are taken in this
+    // process, so load moves them together instead of moving a fixed bound —
+    // the wall-clock bound this replaces read 11 219 ms against a 5 000 ms
+    // limit on a busy box while the same parse took 1 016 ms idle (measured
+    // 2026-12-10). Linear measured 4.65x idle and 7.96x at load ~36;
+    // 30 sits clear of both and an order of magnitude under quadratic.
+    const elapsed = Math.min(large.ms, largeAgain.ms);
+    expect(elapsed / small.ms).toBeLessThan(30);
   });
 
   it('neutralizes an email autolink that starts with a tilde', () => {
