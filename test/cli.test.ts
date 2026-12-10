@@ -88,6 +88,14 @@ async function waitForServingLine(
 }
 
 /**
+ * How long {@link stopServer} waits for a server that may never exit.
+ *
+ * Hoisted so the assertions below cannot drift from the value they check: a
+ * bound raised without a matching test change is the regression this pins.
+ */
+const STOP_BOUND_MS = 2_000;
+
+/**
  * Stop the server and wait for it — but not forever.
  *
  * The abort can arrive before the server registers its listener (it
@@ -100,7 +108,10 @@ async function waitForServingLine(
  */
 async function stopServer(controller: AbortController, running: Promise<number>): Promise<void> {
   controller.abort();
-  await Promise.race([running, new Promise((resolve) => setTimeout(resolve, 2_000).unref())]);
+  await Promise.race([
+    running,
+    new Promise((resolve) => setTimeout(resolve, STOP_BOUND_MS).unref()),
+  ]);
 }
 
 /**
@@ -236,16 +247,25 @@ describe("the wait for the server's URL line", () => {
   });
 
   it('returns even when the server never exits', { timeout: 10_000 }, async () => {
-    // The 2-second bound in stopServer is what keeps a wait that threw
-    // from waiting for a shutdown that may never come. Without the bound
-    // this test hangs and fails on its own timeout — the pin the bound
-    // did not have (review finding on #291).
+    // The bound in stopServer is what keeps a wait that threw from waiting
+    // for a shutdown that may never come. Without the bound this test hangs
+    // and fails on its own timeout — the pin the bound did not have (review
+    // finding on #291).
     const controller = new AbortController();
     const never = new Promise<number>(() => undefined);
     const started = Date.now();
     await stopServer(controller, never);
+    const elapsed = Date.now() - started;
     expect(controller.signal.aborted).toBe(true);
-    expect(Date.now() - started).toBeLessThan(5_000);
+    // `never` cannot settle, so only the bound can have ended the wait — the
+    // lower limit proves it fired rather than the race resolving at once.
+    // This is the one bound here that stays a multiple of a clock duration
+    // instead of a ratio of two measurements: a timer is wall-clock, so CPU
+    // load does not stretch it (measured 2000-2008 ms against a 2000 ms
+    // bound at load 38, 2026-12-10), while 2.5x keeps the same 5000 ms
+    // ceiling the suite had.
+    expect(elapsed).toBeGreaterThanOrEqual(STOP_BOUND_MS - 500);
+    expect(elapsed).toBeLessThan(STOP_BOUND_MS * 2.5);
   });
 });
 

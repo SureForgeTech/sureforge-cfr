@@ -656,10 +656,16 @@ describe('compareSnapshots', () => {
       const elapsed = Date.now() - started;
       expect(result.changed.length).toBeGreaterThan(0);
       // The comparison does the work on the server's own thread, so it has to
-      // stay responsive even for the worst case a caller can hand it. The
-      // line cap is what bounds the work (the line identity is quadratic:
-      // ~12 ms for two 2,000-line sides against ~1 ms for two 500-line
-      // sides); this bound is the smoke check that it holds.
+      // stay responsive even for the worst case a caller can hand it. This
+      // bound is a smoke check on that, with room to spare: the same fixture
+      // measured 78 ms against this 5 000 ms ceiling (2026-12-10). What keeps
+      // it cheap is the comparison's OWN line cap, not the redline one: 2 000
+      // lines per side is over SUMMARY_MAX_LINES (500), so changedSummary
+      // returns two clipped excerpt blocks and never reaches the line-identity
+      // LCS at all (src/core/snapshot-compare.ts:278 returns before the
+      // lcsHunks call at :290). No per-line identity is claimed above that
+      // cap, and this test does not exercise lcsHunks — instrument it before
+      // assuming otherwise.
       expect(elapsed).toBeLessThan(5_000);
     } finally {
       fixture.cleanup();
