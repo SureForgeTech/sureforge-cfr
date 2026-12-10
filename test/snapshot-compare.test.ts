@@ -656,10 +656,14 @@ describe('compareSnapshots', () => {
       const elapsed = Date.now() - started;
       expect(result.changed.length).toBeGreaterThan(0);
       // The comparison does the work on the server's own thread, so it has to
-      // stay responsive even for the worst case a caller can hand it. The
-      // line cap is what bounds the work (the line identity is quadratic:
-      // ~12 ms for two 2,000-line sides against ~1 ms for two 500-line
-      // sides); this bound is the smoke check that it holds.
+      // stay responsive even for the worst case a caller can hand it. This
+      // bound is a smoke check on that, with room to spare: the same fixture
+      // measured 78 ms against this 5 000 ms ceiling (2026-12-10), so it is
+      // the shape of the work being watched, not the speed of the machine.
+      // Note the fixture sits exactly AT MAX_REDLINE_LINES (2 000), and the
+      // cap is `> 2 000`, so the line-identity path runs here — the two sides
+      // differ only by a trailing suffix, which prefix/suffix trimming makes
+      // cheap regardless of size.
       expect(elapsed).toBeLessThan(5_000);
     } finally {
       fixture.cleanup();
