@@ -88,4 +88,19 @@ describe('corpus fidelity probe element patterns', () => {
       'TFOOT',
     ]);
   });
+
+  it('decodes XML entities in a single pass without double-unescaping', () => {
+    expect(
+      elementText(
+        '<NOTE>&amp;lt;tag&amp;gt; &lt;ok&gt; &#65; &#x42; &quot;q&quot; &apos;a&apos;</NOTE>',
+        'NOTE',
+      ),
+    ).toEqual(['&lt;tag&gt; <ok> A B "q" \'a\'']);
+  });
+
+  it('strips inline XML tags cleanly without leaving fragments', () => {
+    expect(elementText('<FP>See <E T="03">section</E> <I>4.1</I>.</FP>', 'FP')).toEqual([
+      'See section 4.1.',
+    ]);
+  });
 });

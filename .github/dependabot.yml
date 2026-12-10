@@ -16,8 +16,17 @@ updates:
     # typescript-eslint 8.71.2 rejects TypeScript 7, so a grouped bump fails
     # npm install in CI (PR #161); take the major once the lint stack
     # declares support.
+    #
+    # @types/node must track the OLDEST supported runtime line, not the
+    # newest: `engines` is >=22.16 and CI runs Node 22 and 24, so types a
+    # major ahead typecheck APIs those runtimes do not have (PR #329 pinned
+    # it back to ^22 after a grouped bump moved it to 26). Patch and minor
+    # updates within v22 stay allowed.
     ignore:
       - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
+      - dependency-name: '@types/node'
         update-types:
           - version-update:semver-major
 
