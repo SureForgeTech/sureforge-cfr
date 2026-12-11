@@ -1,4 +1,4 @@
-import type { AppConfig } from '../config.js';
+import { servingTitle, type AppConfig } from '../config.js';
 import { openDemoStore } from '../core/demo-data.js';
 import { expandSemanticQuery } from '../core/semantic-expansion.js';
 import { CFRService, type PresentedHit, type SearchResponse } from '../core/service.js';
@@ -59,7 +59,10 @@ export async function runSearchCommand(
         semanticNotice = `clinical semantic mapping: ${mapped}`;
       }
     }
-    const service = new CFRService(store, config.maxAgeDays, createEcfrApi(), logger);
+    const service = new CFRService(store, config.maxAgeDays, createEcfrApi(), logger, {
+      statusTitle: servingTitle(config.titles),
+      demo: options.demo === true,
+    });
     const result = service.search({ query: effectiveQuery, ...options });
     if (semanticNotice) {
       return {
@@ -82,6 +85,10 @@ export async function runSearchCommand(
  * memo has cited text they cannot show they read. This is the same
  * distinction the section read and the UI's copy block make, and it is what
  * the pilot protocol's F1 task asks the participant to state.
+ *
+ * A record with no exact official link (a part-scoped key) prints the
+ * verification gap where the URL would be: the reader is told why rather
+ * than handed a link that may resolve to a different provision.
  */
 function formatHit(hit: PresentedHit, rank: number): string {
   let part = '';
@@ -91,9 +98,13 @@ function formatHit(hit: PresentedHit, rank: number): string {
       part = part + ': ' + String(hit.partTitle);
     }
   }
+  // A part-scoped record carries no exact official link, so its line says
+  // why instead of printing a URL that may resolve to a different
+  // provision than the text being quoted.
+  const verify = hit.sourceUrlAtIndexDate ?? hit.sourceUrlGap ?? '';
   return [
     `${rank}. ${hit.citationDisplay} — ${hit.heading}${part}`,
-    `   ${hit.sourceUrlAtIndexDate}`,
+    `   ${verify}`,
     `   ${hit.snippet}`,
   ].join('\n');
 }
@@ -127,6 +138,11 @@ export function formatSearchResults(result: SearchResponse): string {
         : ''),
   );
   if (result.notice !== null) lines.push(`warning: ${result.notice}`);
+  if (result.demo === true) {
+    lines.push(
+      'warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR',
+    );
+  }
   return `${lines.join('\n')}\n`;
 }
 

@@ -100,7 +100,11 @@ network.
 Three surfaces read the local file: the CLI, the HTTP server and the MCP
 server. Two mechanisms fetch from the network, and only one of them repeats.
 The startup auto-sync is a one-shot check: when `search`, `serve` or `mcp`
-starts, it syncs a stale or empty index once, unless `CFR_AUTO_SYNC=0`. Only
+starts, it syncs the configured titles (`CFR_TITLES`) that are missing from
+the index or stale — and an empty index — once, unless `CFR_AUTO_SYNC=0`.
+With `CFR_AUTO_SYNC=0` nothing is fetched; a configured title missing from
+the index is then reported by a warning that names it, and the titles that
+are indexed keep serving. Only
 `CFR_REFRESH_HOURS` arms a periodic timer — and only `serve` and `mcp`
 arm it, re-syncing every N hours while they run (default 0 = off, so no
 timer at all). The local-index reads — `search`, a section read, the
@@ -214,7 +218,11 @@ The response carries the citation, the heading, the hierarchy (`chapter`,
 `part`, `subpart`), the `issueDate`, the full text as `markdown` and any
 cross-references — and **two** eCFR URLs. `sourceUrl` points at the current
 eCFR revision of that citation; `sourceUrlAtIndexDate` points at the revision
-your index actually holds. Cite the dated one: it is the text you read.
+your index actually holds. Cite the dated one: it is the text you read. (A
+record the index had to part-scope — its citation named different texts in
+different parts — carries neither URL, and says why in `sourceUrlGap`
+instead: the upstream citation alone cannot say which provision is being
+quoted.)
 
 Over MCP, the same read is the `get_section` tool, which accepts `3.310`,
 `§ 3.310` or `38 CFR 3.310`.

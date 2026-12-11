@@ -41,7 +41,8 @@ export const UI_CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
 /** The single-page HTML shell: static structure only, no dynamic content. */
-export const UI_HTML = `<!doctype html>
+function shell(demoNotice: string): string {
+  return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -65,6 +66,7 @@ export const UI_HTML = `<!doctype html>
       <p>This page needs JavaScript. The JSON API stays available at /api/v1/… without it.</p>
     </noscript>
     <main id="main" tabindex="-1">
+      ${demoNotice}
       <p id="view-announcer" class="visually-hidden" role="status" aria-live="polite"></p>
       <section id="search-view">
         <h2 id="search-heading" tabindex="-1">Search Title 38</h2>
@@ -139,6 +141,32 @@ export const UI_HTML = `<!doctype html>
   </body>
 </html>
 `;
+}
+
+/**
+ * The demo notice element.
+ *
+ * Present in BOTH shells so the markup (and its `role="status"` live
+ * region) is identical; the demo shell only marks the element with
+ * `data-demo="true"`, which is what the page script reads at load to
+ * reveal it before the first payload. The text itself lives in
+ * `ui-client.js` — one copy, not two that could drift.
+ */
+function demoNotice(demo: boolean): string {
+  return `<p id="demo-notice" class="demo-notice" role="status" aria-live="polite"${
+    demo ? ' data-demo="true"' : ''
+  } hidden></p>`;
+}
+
+/** The shell a live index serves: the demo notice present but hidden. */
+export const UI_HTML = shell(demoNotice(false));
+
+/**
+ * The shell `serve --demo` serves: the same markup with the notice
+ * marked for reveal at load, so the banner is visible without interaction
+ * while the first payload is still in flight.
+ */
+export const UI_HTML_DEMO = shell(demoNotice(true));
 
 /**
  * Read an asset that sits beside this module — `src/titan/` in

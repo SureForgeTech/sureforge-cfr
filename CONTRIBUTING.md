@@ -74,6 +74,12 @@ Python interpreter or PyYAML is involved.
    `npm run scan:strict` instead — it fails unless gitleaks and osv-scanner
    actually ran.
 
+   While you develop, `npm run validate` is the fast pre-commit subset over
+   your changed files: format, lint, typecheck, related tests, conflict
+   markers, markdown tables, actionlint and scan. It does **not** replace
+   `npm run ci` — the full gate with coverage, build and audit still runs
+   before you push.
+
 5. Open a pull request using the template. CI must be green
    (`quality (22)`, `quality (24)`, `security`, `actionlint`).
 6. Squash-merged PRs only; keep commit messages meaningful in the squash

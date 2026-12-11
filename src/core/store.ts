@@ -95,6 +95,10 @@ export interface SearchHit {
    */
   readonly title: number;
   readonly citation: string;
+  /** The row's own kind — display and URLs must not re-guess it from the
+   * citation text (part-scoped and free-form names defeat any lexical
+   * guess; review finding F2). */
+  readonly kind: SectionKind;
   readonly heading: string;
   readonly part: string | null;
   readonly path: string;
@@ -371,7 +375,7 @@ const AND_TIER_KEY = '(CASE WHEN a.rowid IS NOT NULL THEN 1 ELSE 0 END) DESC';
  */
 const SELECT_MATCHES_SQL = (where: string, orderBy: string): string => `
 ${AND_TIER_CTE}
-SELECT s.title, s.citation, s.heading, s.part, s.path, s.issue_date AS issue_date, ${SNIPPET_EXPR} AS snippet,
+SELECT s.title, s.citation, s.kind, s.heading, s.part, s.path, s.issue_date AS issue_date, ${SNIPPET_EXPR} AS snippet,
        ${SCORE_EXPR}
 FROM sections_fts
 JOIN sections s ON s.id = sections_fts.rowid
@@ -583,16 +587,33 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
  * NOT EXISTS` cannot change an existing table's shape, and the old
  * `UNIQUE(citation)` would wrongly reject a citation shared across titles
  * even after a rebuild — so `sections` is rebuilt as a new table with rows
- * copied (ids preserved, title stamped 38), while `section_references` only
- * gains a defaulted column (its key is per citing row and stays correct).
- * Dropping `sections` drops its FTS triggers with it; they are recreated
- * here. Dropping and recreating the FTS5 external-content table's content
- * table under the same name also breaks the virtual table's cached state on
- * this connection (a later DML threw "database disk image is malformed" in
- * reproduction), so the FTS index is rebuilt from the copied rows — one
- * `rebuild` command, keyed by the preserved rowids.
+ * copied (ids preserved, title stamped 38). Dropping `sections` drops its
+ * FTS triggers with it; they are recreated here. Dropping and recreating
+ * the FTS5 external-content table's content table under the same name also
+ * breaks the virtual table's cached state on this connection (a later DML
+ * threw "database disk image is malformed" in reproduction), so the FTS
+ * index is rebuilt from the copied rows — one `rebuild` command, keyed by
+ * the preserved rowids.
+ *
+ * `section_references.citing_id` carries ON DELETE CASCADE onto sections,
+ * so `foreign_keys` is deferred for the migration: with the pragma on, the
+ * DROP below would silently cascade-delete every reverse-reference edge,
+ * leaving an adopted file whose rows are intact but whose citedBy and
+ * citationSupport answer empty (review finding F1). The migration is
+ * row-preserving by construction, so the FK check adds nothing here; it is
+ * restored in the finally. Runs in autocommit: PRAGMA foreign_keys is a
+ * no-op inside a transaction.
  */
 function upgradeSchemaShape(db: DatabaseSync): void {
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    upgradeSchemaShapeInner(db);
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+}
+
+function upgradeSchemaShapeInner(db: DatabaseSync): void {
   const sectionColumns = new Set(
     db
       .prepare("SELECT name FROM pragma_table_info('sections')")
@@ -1151,9 +1172,9 @@ export class Store {
    *
    * Materializes the corpus once: at Title 38 scale that is 2 970 rows /
    * ~16 MB of text+markdown (measured on the live index), which the export
-   * writers serialize immediately. Unlike `captureTextHashes` (folded into
-   * a hash map, so it batches to bound memory), callers here need the text
-   * itself, so the rows are returned in one array by design.
+   * writers serialize immediately. Unlike a hash-folded read (which batches
+   * to bound memory), callers here need the text itself, so the rows are
+   * returned in one array by design.
    *
    * The rows carry their own `title`, so a multi-title store's export says
    * which authority every provision belongs to instead of blending them.
@@ -1239,6 +1260,51 @@ export class Store {
   }
 
   /**
+   * Every stored row carrying this citation, either kind, case-insensitive
+   * — the read fallback for citation shapes the strict grammar does not
+   * model (part-scoped disambiguation keys, free-form appendix names). The
+   * store is the authority on what a citation is; UNIQUE(title, citation)
+   * bounds the result to one row per title.
+   */
+  rowsForCitation(citation: string): SectionRow[] {
+    const rows = this.stmt(
+      'SELECT * FROM sections WHERE citation = ? COLLATE NOCASE ORDER BY title',
+    ).all(citation) as Record<string, unknown>[];
+    return rows.map(toSectionRow);
+  }
+
+  /**
+   * Every stored key this citation was part-scoped into, across titles.
+   *
+   * A read of the bare upstream name (`4.125`) when the index holds
+   * `4.125 (part 4)` and `4.125 (part 5)` must NAME those records rather
+   * than resolve to one of them (or to nothing): the scope is what tells
+   * the two apart, and only the caller can choose. Used to turn a bare miss
+   * into an explicit candidate list.
+   *
+   * The suffix is minted by sync in exactly this shape, so a prefix match
+   * on it tests OUR artifact rather than guessing about upstream. `%` and `_`
+   * are LIKE metacharacters and are escaped, so a free-form citation cannot
+   * be read as a wildcard. The query runs on the miss path only.
+   *
+   * @returns The (title, citation) of every part-scoped sibling, ordered by
+   *   title then citation so a message built from them is deterministic.
+   */
+  partScopedSiblings(citation: string): ReadonlyArray<{
+    readonly title: number;
+    readonly citation: string;
+  }> {
+    const escaped = citation.replace(/[\\%_]/g, (char) => `\\${char}`);
+    const rows = this.stmt(
+      "SELECT title, citation FROM sections WHERE citation LIKE ? ESCAPE '\\' ORDER BY title, citation",
+    ).all(`${escaped} (part %`) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      title: Number(row['title']),
+      citation: String(row['citation']),
+    }));
+  }
+
+  /**
    * Citations of indexed sections of `title` (default {@link DEFAULT_TITLE})
    * whose text references `citation` — the reverse of the forward
    * `references` list on a section read. Sorted lexicographically by citing
@@ -1277,41 +1343,10 @@ export class Store {
   }
 
   /**
-   * SHA-256 of every section's text, keyed by citation. Read in bounded
-   * rowid batches: materializing the whole corpus in one `.all()` would
-   * roughly double sync's peak memory (text + map), which matters in the
-   * memory-capped container image.
-   */
-  captureTextHashes(): Map<string, string> {
-    const hashes = new Map<string, string>();
-    const statement = this.stmt(
-      'SELECT id, citation, text, heading FROM sections WHERE id > ? ORDER BY id LIMIT 500',
-    );
-    let cursor = -1;
-    for (;;) {
-      const rows = statement.all(cursor) as Record<string, unknown>[];
-      if (rows.length === 0) break;
-      for (const row of rows) {
-        // TEXT AND HEADING: a heading-only amendment (a retitled section
-        // with an unchanged body) is a change to the provision, and a
-        // text-only hash reported it as "no change". The baseline is this
-        // live table, so there is no hash-compatibility transition: the
-        // previous index's rows carry their headings.
-        hashes.set(
-          String(row['citation']),
-          hashContent(String(row['text']), String(row['heading'])),
-        );
-        cursor = Number(row['id']);
-      }
-    }
-    return hashes;
-  }
-
-  /**
    * SHA-256 of every provision's text+heading for ONE title, optionally
-   * scoped to one part — the offline snapshot-comparison read path. Same
-   * batched read as {@link captureTextHashes}; the citation key is unique
-   * per title, so the map is unambiguous within its scope.
+   * scoped to one part — the offline snapshot-comparison read path. The
+   * citation key is unique per title, so the map is unambiguous within its
+   * scope.
    */
   snapshotTextHashes(title: number, part?: string): Map<string, string> {
     const sql =
@@ -1423,6 +1458,7 @@ export class Store {
       const hit = {
         title: Number(record['title'] ?? DEFAULT_TITLE),
         citation: String(record['citation']),
+        kind: String(record['kind']) as SectionKind,
         heading: String(record['heading']),
         part: nullableString(record['part']),
         path: String(record['path']),

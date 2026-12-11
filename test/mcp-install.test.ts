@@ -46,6 +46,41 @@ describe('mcp-install', () => {
     );
   });
 
+  it('uses APPDATA for the Claude config on win32', () => {
+    const cwd = '/test/workspace';
+    const homedir = '/test/home';
+    const appData = path.join(homedir, 'AppData2');
+    const previous = process.env['APPDATA'];
+    process.env['APPDATA'] = appData;
+    try {
+      expect(clientConfigPath('claude', { cwd, homedir, platform: 'win32' })).toBe(
+        path.join(appData, 'Claude', 'claude_desktop_config.json'),
+      );
+    } finally {
+      if (previous === undefined) {
+        delete process.env['APPDATA'];
+      } else {
+        process.env['APPDATA'] = previous;
+      }
+    }
+  });
+
+  it('falls back to homedir/AppData/Roaming for Claude on win32 without APPDATA', () => {
+    const cwd = '/test/workspace';
+    const homedir = '/test/home';
+    const previous = process.env['APPDATA'];
+    delete process.env['APPDATA'];
+    try {
+      expect(clientConfigPath('claude', { cwd, homedir, platform: 'win32' })).toBe(
+        path.join(homedir, 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json'),
+      );
+    } finally {
+      if (previous !== undefined) {
+        process.env['APPDATA'] = previous;
+      }
+    }
+  });
+
   it('creates target file and injects cfr-free server entry', () => {
     const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-install-'));
     try {

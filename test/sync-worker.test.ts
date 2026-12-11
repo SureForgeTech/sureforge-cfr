@@ -1,0 +1,165 @@
+import { describe, expect, it, vi } from 'vitest';
+import { loadConfig, type AppConfig } from '../src/config.js';
+import { createTestLogger } from './helpers.js';
+import { syncInWorker } from '../src/commands/ensure-index.js';
+import {
+  runSyncWorker,
+  type SyncWorkerIo,
+  type SyncWorkerMessage,
+} from '../src/commands/sync-worker.js';
+
+const config = loadConfig({ CFR_INDEX_PATH: ':memory:' });
+
+function dataUrl(script: string): URL {
+  return new URL(`data:text/javascript,${encodeURIComponent(script)}`);
+}
+
+describe('syncInWorker', () => {
+  it('resolves when the worker exits zero and rejects otherwise', async () => {
+    const ok = dataUrl(
+      `import { parentPort } from 'node:worker_threads'; parentPort.postMessage({ ok: true });`,
+    );
+    await expect(
+      syncInWorker(config, createTestLogger(), { workerUrl: ok }),
+    ).resolves.toBeUndefined();
+
+    const failing = dataUrl(`process.exit(3);`);
+    await expect(syncInWorker(config, createTestLogger(), { workerUrl: failing })).rejects.toThrow(
+      /code 3/,
+    );
+  });
+
+  it('passes the index path, titles and log level through as worker data', async () => {
+    const echo = dataUrl(
+      `import { parentPort, workerData } from 'node:worker_threads';
+       if (workerData.indexPath !== '/tmp/worker-index.sqlite') process.exit(11);
+       if (workerData.titles !== '32,38') process.exit(12);
+       if (workerData.logLevel !== 'error') process.exit(13);
+       parentPort.postMessage({ ok: true });`,
+    );
+    const cfg = loadConfig({
+      CFR_INDEX_PATH: '/tmp/worker-index.sqlite',
+      CFR_TITLES: '32,38',
+      CFR_LOG_LEVEL: 'error',
+    });
+    await expect(
+      syncInWorker(cfg, createTestLogger(), { workerUrl: echo }),
+    ).resolves.toBeUndefined();
+  });
+
+  it('forwards worker stderr into the structured log', async () => {
+    const logger = createTestLogger();
+    const noisy = dataUrl(
+      `import { parentPort } from 'node:worker_threads';
+       process.stderr.write('sync progress 100%\\n');
+       process.stderr.write('\\n');
+       parentPort.postMessage({ ok: true });`,
+    );
+    await expect(syncInWorker(config, logger, { workerUrl: noisy })).resolves.toBeUndefined();
+    // The stderr pipe flushes around the exit event, so wait for the record.
+    await vi.waitFor(() => {
+      expect(logger.records).toContainEqual(
+        expect.objectContaining({ level: 'warn', fields: { detail: 'sync progress 100%' } }),
+      );
+    });
+    // A blank line carries no detail, so it must never become a record.
+    expect(logger.records.filter((record) => record.fields?.['detail'] === '')).toHaveLength(0);
+  });
+
+  it('logs a failure the worker reports on the port without failing the exit code', async () => {
+    const logger = createTestLogger();
+    const withMessage = dataUrl(
+      `import { parentPort } from 'node:worker_threads';
+       parentPort.postMessage({ ok: false, message: 'sync failed' });`,
+    );
+    await expect(syncInWorker(config, logger, { workerUrl: withMessage })).resolves.toBeUndefined();
+    await vi.waitFor(() => {
+      expect(logger.records).toContainEqual(
+        expect.objectContaining({
+          level: 'error',
+          message: 'refresh worker reported failure',
+          fields: { message: 'sync failed' },
+        }),
+      );
+    });
+
+    const withoutMessage = dataUrl(
+      `import { parentPort } from 'node:worker_threads'; parentPort.postMessage({ ok: false });`,
+    );
+    await expect(
+      syncInWorker(config, logger, { workerUrl: withoutMessage }),
+    ).resolves.toBeUndefined();
+    await vi.waitFor(() => {
+      expect(logger.records).toContainEqual(
+        expect.objectContaining({
+          level: 'error',
+          message: 'refresh worker reported failure',
+          fields: { message: null },
+        }),
+      );
+    });
+  });
+});
+
+describe('runSyncWorker', () => {
+  const capture = (
+    runSync: SyncWorkerIo['runSync'],
+  ): {
+    posted: SyncWorkerMessage[];
+    state: { failed: boolean };
+    io: SyncWorkerIo;
+  } => {
+    const posted: SyncWorkerMessage[] = [];
+    const state = { failed: false };
+    return {
+      posted,
+      state,
+      io: {
+        runSync,
+        post: (message: SyncWorkerMessage) => {
+          posted.push(message);
+        },
+        onFailure: () => {
+          state.failed = true;
+        },
+      },
+    };
+  };
+
+  it('syncs the configured titles and posts them on success', async () => {
+    let seen: AppConfig | undefined;
+    const { posted, state, io } = capture(async (config) => {
+      seen = config;
+      return [{ title: 32 }, { title: 38 }];
+    });
+    await runSyncWorker(
+      { indexPath: '/tmp/worker-index.sqlite', titles: '32,38', logLevel: 'error' },
+      io,
+    );
+    expect(posted).toEqual([{ ok: true, titles: [32, 38] }]);
+    expect(state.failed).toBe(false);
+    // The worker data must reach the sync as configuration, not as raw env.
+    expect(seen?.indexPath).toBe('/tmp/worker-index.sqlite');
+    expect(seen?.titles).toEqual([32, 38]);
+    expect(seen?.logLevel).toBe('error');
+  });
+
+  it('posts the failure and signals non-zero when the sync throws', async () => {
+    const { posted, state, io } = capture(async () => {
+      throw new Error('upstream unavailable');
+    });
+    await runSyncWorker({ indexPath: '/tmp/worker-index.sqlite', titles: '38' }, io);
+    expect(posted).toEqual([{ ok: false, message: 'upstream unavailable' }]);
+    expect(state.failed).toBe(true);
+  });
+
+  it('stringifies a rejection that is not an Error', async () => {
+    const notAnError: unknown = 'upstream unavailable';
+    const { posted, state, io } = capture(async () => {
+      throw notAnError;
+    });
+    await runSyncWorker({ indexPath: '/tmp/worker-index.sqlite', titles: '38' }, io);
+    expect(posted).toEqual([{ ok: false, message: 'upstream unavailable' }]);
+    expect(state.failed).toBe(true);
+  });
+});

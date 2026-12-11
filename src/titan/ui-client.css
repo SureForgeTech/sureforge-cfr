@@ -151,6 +151,30 @@ blockquote {
 }
 
 /*
+ * The demo notice: a persistent banner above the views when the server
+ * runs `serve --demo`. Hidden in the live shell; the page script reveals
+ * it (and supplies its text) from the `demo` flag on each payload, so a
+ * live-index page never shows it. Amber-on-cream in light mode, darkened
+ * for the dark scheme below, so it reads as a caution rather than content.
+ */
+.demo-notice {
+  margin: 0.75rem 0;
+  padding: 0.5rem 0.75rem;
+  border: 2px solid #b45309;
+  border-radius: 0.25rem;
+  background: #fff7ed;
+  color: #7c2d12;
+  font-weight: 600;
+}
+
+@media (prefers-color-scheme: dark) {
+  .demo-notice {
+    background: #431407;
+    color: #fed7aa;
+  }
+}
+
+/*
  * A skip link: the first thing in the tab order, so a keyboard user can
  * reach the content without walking the header on every view.
  *

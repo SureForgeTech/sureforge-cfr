@@ -155,9 +155,14 @@ describe('the ESLint configuration', () => {
     const exempt: string[] = [];
     for (const name of scripts) {
       const config = await eslint.calculateConfigForFile(path.join(SCRIPTS_DIR, name));
-      const rule = config.rules?.['no-restricted-syntax'];
+      const rule = config?.rules?.['no-restricted-syntax'];
       const severity = Array.isArray(rule) ? rule[0] : rule;
-      if (severity === 0 || severity === 'off') exempt.push(name);
+      // `calculateConfigForFile` normalizes severities to 0/1/2 — the
+      // literal `off` in the override never survives to be compared, so 0
+      // alone identifies the exemption (verified against every script in
+      // scripts/). A rule the config does not set at all stays undefined
+      // and is correctly not exempt.
+      if (severity === 0) exempt.push(name);
     }
     expect(exempt, 'the computed-command rule is off in scripts/').toEqual([CHILD_PROCESS_EXEMPT]);
   }, 60_000);

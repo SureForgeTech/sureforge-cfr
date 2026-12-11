@@ -41,7 +41,7 @@ jobs:
         uses: google/osv-scanner-action/osv-scanner-action@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
         with:
           scan-args: --lockfile package-lock.json
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -103,13 +103,18 @@ jobs:
           curl -fsS http://127.0.0.1:8787/ui.css | grep 'body' >/dev/null
           docker rm -f cfr
       - name: MCP stdio handshake against the synced index
+        # The reply is captured before it is searched. The default shell has
+        # no pipefail, so a pipeline reports only its LAST command: ending
+        # this one in `| head -1` passed even when the server crashed.
+        # With `-e`, a failed assignment stops the step.
         run: |
-          printf '%s\n' \
+          reply="$(printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1.0.0"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
             '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_parts","arguments":{}}}' \
-            | timeout 30 docker run --rm -i -v cfr-release-vol:/data cfr-free:release mcp \
-            | grep -o 'Schedule for Rating Disabilities' | head -1
+            | timeout 30 docker run --rm -i -v cfr-release-vol:/data cfr-free:release mcp)"
+          grep 'Schedule for Rating Disabilities' <<<"$reply" >/dev/null ||
+            { printf 'unexpected reply:\n%s\n' "$reply"; exit 1; }
 
   publish:
     name: publish to GHCR
@@ -258,7 +263,7 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing (OIDC) — no token secret
     steps:
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org/

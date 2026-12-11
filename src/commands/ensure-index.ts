@@ -1,11 +1,11 @@
+import { Worker } from 'node:worker_threads';
 import { titleSyncOrder, type AppConfig } from '../config.js';
 import { HttpClient } from '../core/http-client.js';
 import { EcfrApi } from '../core/ecfr.js';
 import { CommandError, EXIT } from '../exit-codes.js';
 import type { Logger } from '../logger.js';
-import type { Store } from '../core/store.js';
+import { DEFAULT_TITLE, type Store } from '../core/store.js';
 import { syncIndex, type SyncDeps, type SyncReport } from '../core/sync.js';
-import { CFRService } from '../core/service.js';
 import { upstreamFailure } from './upstream-guidance.js';
 import { VERSION } from '../version.js';
 
@@ -66,6 +66,18 @@ export async function syncWithGuidance(
   }
 }
 
+/**
+ * What startup did about the CONFIGURED titles' readiness.
+ *
+ * - `fresh` — every configured title is present locally and no sync was
+ *   needed or attempted. Age alone never flips this: with auto-sync off a
+ *   complete-but-stale index still starts as `fresh`.
+ * - `synced` — startup ran a sync (an initial build, or a refresh of the
+ *   configured titles that were missing or stale) and it succeeded.
+ * - `stale` — startup serves an existing index that does NOT cover every
+ *   configured title: a title is missing and auto-sync is off, or the
+ *   startup sync failed. The warning names the titles in either case.
+ */
 export type Freshness = 'fresh' | 'synced' | 'stale';
 
 /** Injectable dependencies (tests supply an offline eCFR client). */
@@ -74,25 +86,38 @@ export interface EnsureIndexDeps {
 }
 
 /**
- * Sync every configured title sequentially (38 first, then ascending) with
- * one shared eCFR client. A failure in any title propagates to the caller;
+ * Sync configured titles sequentially (38 first, then ascending) with one
+ * shared eCFR client. A failure in any title propagates to the caller;
  * the earlier titles' commits are already durable, and the failure names
  * the title through the structured log's fields.
  *
- * Exported so the background refresh schedulers (`serve`, `mcp`) refresh the
- * same set of titles the startup sync built — a scheduler that refreshed
- * only Title 38 would silently drop the other configured titles from a
- * periodic refresh.
+ * `options.only` narrows the run to a subset — the startup readiness path
+ * syncs exactly the titles that are missing or stale, so a fresh Title 38
+ * is not re-downloaded to prepare a missing Title 32 (issue #314) — and
+ * defaults to every configured title.
+ *
+ * Module-private on purpose: the only callers are the two `ensureIndex`
+ * call sites in this file — the initial sync of an empty store, and the
+ * readiness refresh that narrows to the missing or stale titles. The
+ * background refresh schedulers (`serve`, `mcp`) do NOT call this function;
+ * they go through `syncInWorker`, which runs `runSyncCommand` in a worker
+ * thread over the same `config.titles` in the same `titleSyncOrder`, so the
+ * periodic refresh already covers every configured title.
  */
-export async function syncAllTitles(
+async function syncAllTitles(
   store: Store,
   config: AppConfig,
   logger: Logger,
   deps: EnsureIndexDeps = {},
+  options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
+  const only = options.only;
+  const ordered = titleSyncOrder(config.titles);
+  const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
+  if (titles.length === 0) return;
   const createEcfr = deps.createEcfr ?? createEcfrApi;
   const ecfr = createEcfr();
-  for (const title of titleSyncOrder(config.titles)) {
+  for (const title of titles) {
     await syncWithGuidance(
       { ecfr, store, logger, title },
       logger,
@@ -102,11 +127,97 @@ export async function syncAllTitles(
 }
 
 /**
+ * Run a full multi-title sync in a worker thread (review finding F4).
+ *
+ * `syncIndex` is synchronous end to end (parse, hash, rebuild), so running
+ * a refresh on the serving event loop stalls every request for seconds.
+ * The worker opens its OWN SQLite connection to the same file; WAL and the
+ * busy timeout make the two connections coexist, meta reads are live per
+ * statement, and the serving side sees committed results immediately.
+ *
+ * `workerUrl` exists so tests can substitute a data-URL worker; production
+ * uses the compiled sibling of this module.
+ */
+export function syncInWorker(
+  config: AppConfig,
+  logger: Logger,
+  options: { workerUrl?: URL } = {},
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(options.workerUrl ?? new URL('./sync-worker.js', import.meta.url), {
+      workerData: {
+        indexPath: config.indexPath,
+        titles: config.titles.join(','),
+        logLevel: config.logLevel,
+      },
+      // Pipe the worker's stderr into the parent's structured log: the
+      // worker logs its sync progress there.
+      stderr: true,
+    });
+    worker.stderr?.on('data', (chunk: Buffer) => {
+      const line = String(chunk).trim();
+      if (line.length > 0) logger.warn('refresh worker', { detail: line });
+    });
+    worker.on('message', (message: { ok: boolean; message?: string }) => {
+      if (!message.ok) {
+        logger.error('refresh worker reported failure', { message: message.message ?? null });
+      }
+    });
+    worker.on('error', reject);
+    worker.on('exit', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`refresh worker exited with code ${code}`));
+    });
+  });
+}
+
+/** One configured title's startup readiness facts. */
+interface TitleReadiness {
+  /** The configured title number. */
+  readonly title: number;
+  /** Rows this title holds locally; 0 means the title was never indexed. */
+  readonly rows: number;
+  /** True when the title has no rows, or its freshness record is missing or aged past `maxAgeDays`. */
+  readonly needsSync: boolean;
+}
+
+/**
+ * Readiness facts for every CONFIGURED title, from the per-title metadata
+ * and row counts the sync already maintains — no new schema (issue #314).
+ *
+ * The freshness record read is `title.<N>.synced_at`, or the legacy
+ * unprefixed `synced_at` for Title 38 — the exact key rule
+ * `CFRService.indexFreshness` uses, so startup and the status surfaces can
+ * never disagree about one title's age. A title with no rows needs a sync
+ * whether or not a record survived for it.
+ */
+function titleReadiness(store: Store, config: AppConfig, now = Date.now()): TitleReadiness[] {
+  const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
+  return config.titles.map((title) => {
+    const rows = store.countSections(title);
+    const syncedAt = store.getMeta(
+      (title === DEFAULT_TITLE ? '' : `title.${title}.`) + 'synced_at',
+    );
+    const ageMs = syncedAt === null ? Number.NaN : now - Date.parse(syncedAt);
+    const stale = syncedAt === null || !Number.isFinite(ageMs) || ageMs > maxAgeMs;
+    return { title, rows, needsSync: rows === 0 || stale };
+  });
+}
+
+/**
  * Guarantee a usable index before serving.
  *
- * Policy (delivery log §10 #2): sync before serving; if a refresh fails but rows
- * exist, serve the stale index with a warning; if there are no rows at all,
- * fail with an actionable error.
+ * Readiness is decided PER CONFIGURED TITLE (`CFR_TITLES`), never from the
+ * serving title's status alone: a fresh Title 38 must not mask a configured
+ * Title 32 that was never indexed (issue #314).
+ *
+ * Policy (delivery log §10 #2, extended by #314): sync before serving — with
+ * auto-sync on, every configured title that is missing or stale is synced
+ * (only those titles, in `titleSyncOrder`); if a refresh fails but rows
+ * exist, serve the stale index with a warning; with auto-sync off, never
+ * invent data — a missing configured title is reported by a warning that
+ * names it, and the store still starts because it holds rows; if there are
+ * no rows at all, fail with an actionable error.
  *
  * @throws {CommandError} (exit 3) when the index is empty and auto-sync is
  *   off; `CommandError` (exit 1) when the initial sync fails and the index
@@ -118,10 +229,10 @@ export async function ensureIndex(
   logger: Logger,
   deps: EnsureIndexDeps = {},
 ): Promise<Freshness> {
-  const service = new CFRService(store, config.maxAgeDays);
-  const status = service.status();
-
-  if (status.sections === 0) {
+  // Whole-store emptiness, one statement: a title-scoped count would call a
+  // store indexed for a CFR_TITLES list without 38 empty and either
+  // re-sync every boot or refuse to start (review finding F3).
+  if (store.storeSummary().provisions === 0) {
     if (!config.autoSync) {
       throw new CommandError(
         `index at ${config.indexPath} is empty — run \`cfr-free sync\` first`,
@@ -133,20 +244,44 @@ export async function ensureIndex(
     return 'synced';
   }
 
-  if (status.stale && config.autoSync) {
-    logger.info('index is stale, refreshing', {
-      syncedAt: status.syncedAt,
+  // Per-configured-title readiness (issue #314): the serving title's own
+  // status used to be the WHOLE decision, so a fresh Title 38 reported
+  // `fresh` while a configured Title 32 had no rows and no freshness
+  // record — and was never prepared. The facts come from the per-title
+  // metadata the sync already writes and the per-title row counts.
+  const readiness = titleReadiness(store, config);
+  const missing = readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title);
+  const needsSync = readiness.filter((entry) => entry.needsSync).map((entry) => entry.title);
+
+  if (config.autoSync && needsSync.length > 0) {
+    logger.info('configured titles missing or stale, refreshing', {
+      titles: needsSync,
       maxAgeDays: config.maxAgeDays,
     });
     try {
-      await syncAllTitles(store, config, logger, deps);
+      await syncAllTitles(store, config, logger, deps, { only: needsSync });
       return 'synced';
     } catch (error) {
       logger.warn('refresh failed, serving existing index', {
         message: error instanceof Error ? error.message : String(error),
+        titles: needsSync,
       });
       return 'stale';
     }
+  }
+
+  if (missing.length > 0) {
+    // Auto-sync is off: report the gap honestly without inventing data and
+    // without calling the rest of the store empty — the titles that ARE
+    // indexed stay served, and the warning names exactly the ones that are
+    // not. A stale-but-complete index keeps starting `fresh` (unchanged
+    // contract); only an absent configured title changes the verdict.
+    logger.warn('configured titles are missing from the index', {
+      titles: missing,
+      index: config.indexPath,
+      advice: 'run `cfr-free sync` to build them',
+    });
+    return 'stale';
   }
 
   return 'fresh';

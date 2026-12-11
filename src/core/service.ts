@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
-import { normalizeCitation, normalizeTitledCitation } from './citations.js';
+import { normalizeCitation, normalizeTitledCitation, upstreamCitation } from './citations.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
 import { extractReferences } from './references.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './part-number.js';
@@ -106,13 +106,25 @@ export interface PresentedHit extends SearchHit {
   readonly title: number;
   /** Paste-ready legal citation, e.g. `38 C.F.R. § 4.130`. */
   readonly citationDisplay: string;
-  /** Permalink to the provision on ecfr.gov. */
-  readonly sourceUrl: string;
+  /** Permalink to the provision on ecfr.gov, or null when no exact official link exists. */
+  readonly sourceUrl: string | null;
   /**
    * The same provision at the index's issue date — the URL that proves which
    * revision the text was read at. `sourceUrl` is the CURRENT text.
+   *
+   * Null when no exact official link exists: see {@link sourceUrlGap}.
    */
-  readonly sourceUrlAtIndexDate: string;
+  readonly sourceUrlAtIndexDate: string | null;
+  /**
+   * Why no exact official verification link exists, or null when one does.
+   *
+   * A part-scoped key (`4.125 (part 4)`) is an index artifact: the upstream
+   * citation it was minted from names more than one provision in its title,
+   * so no single eCFR page can be claimed for THIS record. Handing a link
+   * anyway would offer a reader a page that may resolve to a different
+   * provision than the text being quoted — so the response says so instead.
+   */
+  readonly sourceUrlGap: string | null;
   /** True when this row was pinned because the query *is* this citation. */
   readonly direct: boolean;
   /** True when the section matched the ranked search. For non-pin hits
@@ -147,6 +159,13 @@ export interface SearchResponse {
   readonly indexStale: boolean;
   /** Stale-index warning and out-of-scope citation guidance, when applicable. */
   readonly notice: string | null;
+  /**
+   * True when the text behind this response is DEMO material (`serve --demo`):
+   * abbreviated curated excerpts, not complete regulatory text. Always
+   * present — false on a live index — so a client never has to treat an
+   * absent field as the signal.
+   */
+  readonly demo: boolean;
   /**
    * The query's content terms that the returned hits answered.
    *
@@ -226,15 +245,25 @@ export interface SectionDetail {
   readonly issueDate: string;
   readonly markdown: string;
   readonly text: string;
-  readonly sourceUrl: string;
+  /** Permalink to the CURRENT text, or null when no exact official link exists. */
+  readonly sourceUrl: string | null;
   /**
    * The same provision at the revision THIS index was built from — the
    * eCFR point-in-time URL for the index's issue date. `sourceUrl` points
    * at the CURRENT text (for navigation and verification); this one points
    * at the text the index actually holds, so a reader (or an agent) can
    * open exactly the words that were quoted.
+   *
+   * Null when no exact official link exists: see {@link sourceUrlGap}.
    */
-  readonly sourceUrlAtIndexDate: string;
+  readonly sourceUrlAtIndexDate: string | null;
+  /**
+   * Why no exact official verification link exists, or null when one does.
+   *
+   * Non-null only for a part-scoped record, whose storage key is an index
+   * artifact rather than an upstream name (see {@link PresentedHit.sourceUrlGap}).
+   */
+  readonly sourceUrlGap: string | null;
   /** Citations referenced from this text, with local-availability flags. */
   readonly references: ReadonlyArray<{ readonly citation: string; readonly available: boolean }>;
   /**
@@ -259,6 +288,13 @@ export interface SectionDetail {
   readonly indexStale: boolean;
   /** Warning to surface when the index is stale; null otherwise. */
   readonly notice: string | null;
+  /**
+   * True when this provision's text is DEMO material (`serve --demo`):
+   * an abbreviated curated excerpt, not the complete regulatory text.
+   * Always present — false on a live index — so a client never has to
+   * treat an absent field as the signal.
+   */
+  readonly demo: boolean;
 }
 
 export interface IndexStatus {
@@ -475,6 +511,32 @@ function displayCitation(kind: 'section' | 'appendix', citation: string, title: 
   return `${title} CFR § ${citation}`;
 }
 
+/**
+ * The verification gap for a stored key, or null when an exact official
+ * link can be established.
+ *
+ * A key is part-scoped only when sync minted it — that happens when ONE
+ * citation named DIFFERENT texts in different parts of a title, so by
+ * construction the upstream citation it was minted from is held by more
+ * than one record in that title. No single eCFR page can therefore be
+ * claimed for this record: `section-4.125` (if it resolved at all) would
+ * name the citation, not WHICH part's text is being quoted.
+ *
+ * @param citation The stored key as the index holds it.
+ * @param part The row's part column, when it has one.
+ * @param title The row's title.
+ * @returns The gap text, or null for a key that carries no part scope.
+ */
+function verificationGap(citation: string, title: number): string | null {
+  const upstream = upstreamCitation(citation);
+  if (upstream === citation) return null;
+  return (
+    `no exact official link: the index holds this record as "${citation}" because ` +
+    `"${upstream}" names different texts in different parts of Title ${title}; ` +
+    'the upstream locator alone cannot say which one is being quoted'
+  );
+}
+
 /** Strip trailing paragraph designators: `3.350(a)(4)` → `3.350`. */
 function stripParagraphSuffix(query: string): string {
   // Loop with a flat anchored pattern instead of one nested quantifier —
@@ -551,6 +613,14 @@ function noticeFor(
 export class CFRService {
   private readonly store: Store;
   private readonly maxAgeDays: number;
+  /** The authority the freshness/status surface describes. */
+  private readonly statusTitle: number;
+  /**
+   * True when this service serves the curated demo store (`serve --demo`).
+   * Public because the HTTP layer serves the demo browser shell from it —
+   * one source of truth for every surface that labels demo material.
+   */
+  readonly demo: boolean;
   /**
    * Optional point-in-time stack (batch-7 D2 diff, batch-8 E1 redline):
    * injected by `serve`/`mcp`, absent in plain index readers and tests — the
@@ -563,13 +633,29 @@ export class CFRService {
    * structure tree names ITS parts, and a Title 32 part 70 is not Title
    * 38's part 70.
    */
-  private partTitles: Map<number, Map<string, string>> = new Map();
+  private partTitles: Map<string, Map<string, string>> = new Map();
 
-  constructor(store: Store, maxAgeDays: number, ecfr?: EcfrApi, logger?: Logger) {
+  constructor(
+    store: Store,
+    maxAgeDays: number,
+    ecfr?: EcfrApi,
+    logger?: Logger,
+    options: { readonly statusTitle?: number; readonly demo?: boolean } = {},
+  ) {
     this.store = store;
     this.maxAgeDays = maxAgeDays;
     this.ecfr = ecfr;
     this.logger = logger;
+    // The freshness/status surface describes ONE authority: Title 38 when
+    // it is enabled, else the first configured title. A CFR_TITLES list
+    // without 38 is supported (config.titleSyncOrder), and reporting the
+    // un-indexed Title 38 there made a healthy store look empty (review
+    // finding F3).
+    this.statusTitle = options.statusTitle ?? DEFAULT_TITLE;
+    // `serve --demo` (and `search --demo`) serve the curated demo store;
+    // every response that returns text then carries `demo: true` so a
+    // client can tell an abbreviated excerpt from indexed source text.
+    this.demo = options.demo === true;
   }
 
   search(input: SearchInput): SearchResponse {
@@ -577,7 +663,6 @@ export class CFRService {
   }
 
   private searchIndexed(input: SearchInput): SearchResponse {
-    this.partTitles.clear();
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
     // The scope is the SERVICE's decision: an absent title means Title 38
     // (the wire-compatible default), `all` means every stored title.
@@ -623,6 +708,7 @@ export class CFRService {
       hits,
       ...freshness,
       notice: [freshness.notice, scopeNotice].filter(Boolean).join('. ') || null,
+      demo: this.demo,
       matchedTerms: groundingTerms.matchedTerms,
       unmatchedTerms: groundingTerms.unmatchedTerms,
     };
@@ -674,6 +760,7 @@ export class CFRService {
         {
           title: row.title,
           citation: row.citation,
+          kind: row.kind,
           heading: row.heading,
           part: row.part,
           path: row.path,
@@ -699,17 +786,24 @@ export class CFRService {
 
   /** Attach display citation, source URL, direct flag, and inResults to a raw hit. */
   private presentHit(hit: SearchHit, direct: boolean, now: number, inResults = true): PresentedHit {
-    const kind = kindForCitation(hit.citation);
+    // The row's own kind: part-scoped and free-form citations defeat any
+    // lexical re-guess (review finding F2).
+    const kind = hit.kind;
     const partTitleValue =
       hit.part === null || hit.part === undefined
         ? null
         : (this.partTitleMap(hit.title).get(hit.part) ?? null);
+    // A part-scoped key carries no exact official link: say so rather than
+    // handing over a URL that may resolve to a different provision.
+    const gap = verificationGap(hit.citation, hit.title);
     return {
       ...hit,
       indexStale: this.indexFreshness(hit.title, now).stale,
       citationDisplay: displayCitation(kind, hit.citation, hit.title),
-      sourceUrl: sourceUrlFor(hit.citation, kind, hit.title),
-      sourceUrlAtIndexDate: datedSourceUrlFor(hit.citation, kind, hit.issueDate, hit.title),
+      sourceUrl: gap === null ? sourceUrlFor(hit.citation, kind, hit.title) : null,
+      sourceUrlAtIndexDate:
+        gap === null ? datedSourceUrlFor(hit.citation, kind, hit.issueDate, hit.title) : null,
+      sourceUrlGap: gap,
       direct,
       inResults,
       partTitle: partTitleValue,
@@ -722,6 +816,11 @@ export class CFRService {
    * looked for in — so say that, link the provision on eCFR, and surface
    * indexed sections that mention it (neighbors like `4.151a` frequently
    * explain the gap).
+   *
+   * A miss whose upstream name is held PART-SCOPED names those records as
+   * candidates instead: the scope is what tells them apart, and only the
+   * caller can choose — silently returning one of them would be returning a
+   * different provision than the one asked for.
    *
    * The title it names is the one the read asked for; a read that named
    * none keeps the Title-38 wording, which is the published guidance for
@@ -746,8 +845,48 @@ export class CFRService {
       kindForCitation(citation),
       title ?? DEFAULT_TITLE,
     )}`;
-    if (mentions.length === 0) return `${base}; ${verify}`;
-    return `${base}; ${verify}. Indexed sections that mention it: ${mentions.join(', ')}`;
+    const candidates = this.partScopedCandidates(citation, title);
+    const parts = [`${base}; ${verify}`];
+    if (candidates !== '') parts.push(candidates);
+    if (mentions.length > 0) parts.push(`Indexed sections that mention it: ${mentions.join(', ')}`);
+    return parts.join('. ');
+  }
+
+  /**
+   * The part-scoped records a bare upstream citation names, formatted for a
+   * miss message.
+   *
+   * A bare `4.125` is not a stored key when the index holds `4.125 (part 4)`
+   * and `4.125 (part 5)` — the scope is what tells the two apart — so the
+   * miss lists them rather than resolving to one of them. Siblings in ANOTHER
+   * title are named with the `title=N` the caller needs, whether or not a
+   * title was asked for: a real name the index holds elsewhere must read as
+   * a scoped miss (404 with guidance), never as "not a citation at all"
+   * (400) — which is how every other cross-title name already reads.
+   *
+   * @param citation The bare (un-scoped) citation the read asked for.
+   * @param title The title the read named, when it named one.
+   * @returns The candidate sentence, or '' when the index holds no
+   *   part-scoped record under this citation.
+   */
+  private partScopedCandidates(citation: string, title: number | undefined): string {
+    const scope = title ?? DEFAULT_TITLE;
+    const siblings = this.store.partScopedSiblings(citation);
+    const inScope = siblings.filter((row) => row.title === scope);
+    const messages: string[] = [];
+    if (inScope.length > 0) {
+      const names = inScope.map((row) => row.citation).join(', ');
+      messages.push(
+        title === undefined
+          ? `Title ${scope} holds it part-scoped as ${names} — read one of those`
+          : `${citation} is stored part-scoped as ${names} — read one of those`,
+      );
+    }
+    for (const row of siblings) {
+      if (row.title === scope) continue;
+      messages.push(`Title ${row.title} holds ${row.citation}; pass title=${row.title}`);
+    }
+    return messages.join('. ');
   }
 
   /**
@@ -816,10 +955,15 @@ export class CFRService {
     if (!parsed.success) toServiceError(parsed.error, CITATION_HINTS);
     const normalized = parseCitation(parsed.data);
     if (normalized === null) {
-      throw new ServiceError(
-        `unrecognized citation: ${JSON.stringify(citationInput)} (expected e.g. "4.125" or "38 CFR 4.125")`,
-        'invalid_input',
-      );
+      // The strict grammar exists to keep search-pin heuristics honest. A
+      // READ, though, should serve every stored provision: part-scoped
+      // disambiguation keys and free-form appendix names (Supplement/SFAR/
+      // Index shapes) are citations the store resolves exactly even though
+      // the grammar does not model them (review finding F2, and the
+      // pre-existing free-form appendix gap — only `Appendix…`-prefixed
+      // names ever parsed). Fall back to an exact store lookup; the
+      // not-found path keeps the contract's title=N guidance.
+      return this.readLooseSection(parsed.data, titleInput);
     }
     const requested = this.parseTitle(titleInput);
     if (
@@ -836,7 +980,77 @@ export class CFRService {
     }
     const scope = requested === undefined ? normalized.title : requested;
     const row = this.resolveSection(normalized.citation, normalized.kind, scope);
+    return this.sectionDetail(row);
+  }
+
+  /**
+   * Read by exact stored citation, for shapes the strict grammar rejects.
+   * Scope rules mirror the grammar path: a `title=N` argument or an
+   * explicit `N CFR` prefix settles the authority; an untitled name reads
+   * within Title 38 only, and a miss names every other title that holds it.
+   */
+  private readLooseSection(raw: string, titleInput: number | string | undefined): SectionDetail {
+    const titled = /^(\d{1,2})\s+c\.?f\.?r\.?\.?\s+(.+)$/i.exec(raw);
+    const namedTitle = titled !== null ? Number(titled[1]) : undefined;
+    // The product PRINTS `38 C.F.R. § 4.125 (part 4)`. A `§` that survived
+    // the strict grammar must not become part of the key looked up here, or
+    // the very citation the search hit displayed cannot be read back — the
+    // round trip this path exists to serve.
+    const name = (titled !== null ? (titled[2] ?? raw) : raw).replace(/^§\s*/, '');
+    const requested = this.parseTitle(titleInput);
+    if (
+      requested !== undefined &&
+      requested !== 'all' &&
+      namedTitle !== undefined &&
+      requested !== namedTitle
+    ) {
+      throw new ServiceError(
+        `the citation names Title ${namedTitle} but the read asked for Title ${requested} — ` +
+          'name one title',
+        'invalid_input',
+      );
+    }
+    if (requested === 'all') {
+      throw new ServiceError(
+        'a section read names ONE title — `all` is a search-only scope; ' +
+          'pass the title you want (e.g. `title=32`)',
+        'invalid_input',
+      );
+    }
+    const scope = requested === undefined ? namedTitle : requested;
+    const all = this.store.rowsForCitation(name);
+    const rows = all.filter((row) =>
+      scope === undefined ? row.title === DEFAULT_TITLE : row.title === scope,
+    );
+    const row = rows[0];
+    if (row !== undefined) return this.sectionDetail(row);
+    if (all.length === 0) {
+      // Nothing anywhere carries this name, so it is not a citation this
+      // index knows — UNLESS the index holds it part-scoped, in which case
+      // the name IS real and the scope is what the caller is missing: name
+      // the candidates rather than refuse. Garbage keeps invalid_input, so
+      // a made-up name stays distinguishable from a scoped miss (frozen
+      // expectations pin exactly this for "not a citation at all").
+      if (this.partScopedCandidates(name, scope) === '') {
+        throw new ServiceError(
+          `unrecognized citation: ${JSON.stringify(raw)} (expected e.g. "4.125" or "38 CFR 4.125")`,
+          'invalid_input',
+        );
+      }
+      throw new ServiceError(this.notFoundMessage(name, scope), 'not_found');
+    }
+    let message = this.notFoundMessage(name, scope);
+    if (scope === undefined) {
+      for (const other of all) {
+        message += `. Title ${other.title} holds ${name}; pass title=${other.title}`;
+      }
+    }
+    throw new ServiceError(message, 'not_found');
+  }
+
+  private sectionDetail(row: SectionRow): SectionDetail {
     const status = this.indexFreshness(row.title);
+    const gap = verificationGap(row.citation, row.title);
     return {
       title: row.title,
       citation: row.citation,
@@ -849,8 +1063,10 @@ export class CFRService {
       issueDate: row.issueDate,
       markdown: row.markdown,
       text: row.text,
-      sourceUrl: sourceUrlFor(row.citation, row.kind, row.title),
-      sourceUrlAtIndexDate: datedSourceUrlFor(row.citation, row.kind, row.issueDate, row.title),
+      sourceUrl: gap === null ? sourceUrlFor(row.citation, row.kind, row.title) : null,
+      sourceUrlAtIndexDate:
+        gap === null ? datedSourceUrlFor(row.citation, row.kind, row.issueDate, row.title) : null,
+      sourceUrlGap: gap,
       references: extractReferences(row.text).map((citation) => ({
         citation,
         // Check availability within the provision's title because cross-title edges are out of scope.
@@ -864,6 +1080,7 @@ export class CFRService {
       citationSupport: this.store.citationSupport(row.citation, row.title),
       indexStale: status.stale,
       notice: noticeFor(status, row.title),
+      demo: this.demo,
     };
   }
 
@@ -901,16 +1118,21 @@ export class CFRService {
    * counting them here would report a healthy index as drifted.
    */
   status(): IndexStatus {
-    const sections = this.store.countSections(DEFAULT_TITLE);
-    return {
-      ...this.indexFreshness(DEFAULT_TITLE),
-      sections,
-      appendices: Number(this.store.getMeta('appendices_count') ?? '0'),
-      parserVersion: this.store.getMeta('parser_version'),
-      structureDrift: this.structureDrift(sections),
-      lastChanges: this.lastChanges(),
-      corpusHash: this.store.getMeta('corpus_hash'),
-    };
+    // One coherent revision: count and expectation meta must not straddle
+    // a concurrent sync (store.ts names this hazard where storeSummary
+    // documents it) or health reports spurious structure drift.
+    return this.store.readSnapshot(() => {
+      const sections = this.store.countSections(this.statusTitle);
+      return {
+        ...this.indexFreshness(this.statusTitle),
+        sections,
+        appendices: Number(this.store.getMeta('appendices_count') ?? '0'),
+        parserVersion: this.store.getMeta('parser_version'),
+        structureDrift: this.structureDrift(sections),
+        lastChanges: this.lastChanges(),
+        corpusHash: this.store.getMeta('corpus_hash'),
+      };
+    });
   }
 
   private searchFreshness(
@@ -1029,7 +1251,15 @@ export class CFRService {
    * not be re-parsed on every search.
    */
   private partTitleMap(title: number): Map<string, string> {
-    const cached = this.partTitles.get(title);
+    // Keyed on the recorded issue date: a sync that advances the title's
+    // structure invalidates the entry naturally, so the memo survives
+    // across searches (review finding F10 — it used to be cleared at the
+    // top of every searchIndexed, re-parsing ~0.5 MB of JSON per request).
+    const issueDate =
+      this.store.getMeta(`title.${title}.issue_date`) ??
+      (title === DEFAULT_TITLE ? this.store.getMeta('issue_date') : null);
+    const key = `${title}@${issueDate ?? 'unknown'}`;
+    const cached = this.partTitles.get(key);
     if (cached !== undefined) return cached;
     const titles = new Map<string, string>();
     try {
@@ -1042,7 +1272,7 @@ export class CFRService {
     } catch {
       // Unreadable or missing structure: degrade silently to an empty map.
     }
-    this.partTitles.set(title, titles);
+    this.partTitles.set(key, titles);
     return titles;
   }
 

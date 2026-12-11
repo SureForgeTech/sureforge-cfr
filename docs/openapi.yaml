@@ -71,7 +71,7 @@ paths:
       summary: Read-only web UI (HTML shell)
       responses:
         '200':
-          description: 'Static single-page web UI shell (search + section reader, hash-routed against the JSON API below). Sent with a strict Content-Security-Policy (no inline script/style), X-Content-Type-Options: nosniff, CORP same-origin, Cache-Control: no-store.'
+          description: 'Static single-page web UI shell (search + section reader, hash-routed against the JSON API below). Sent with a strict Content-Security-Policy (no inline script/style), X-Content-Type-Options: nosniff, CORP same-origin, Cache-Control: no-store. In demo mode (`serve --demo`) the shell additionally carries a visible, persistent demo notice (role=status) that the served material is abbreviated demo text; a live index serves the same element hidden.'
           content:
             text/html:
               schema: { type: string }
@@ -196,7 +196,7 @@ paths:
       summary: Index freshness report
       responses:
         '200':
-          description: '{ status: "ok", ...service.status() } — issue date, counts, staleness, drift, last sync changes, corpus receipt hash (null on pre-receipt indexes); diskFree/diskTotal present when the platform exposes fs.statfs (as of boot or last refresh round). Cache-Control: no-store.'
+          description: '{ ...service.status(), status: readiness verdict } — issue date, counts, staleness, drift, last sync changes, corpus receipt hash (null on pre-receipt indexes); diskFree/diskTotal present when the platform exposes fs.statfs (as of boot or last refresh round). Cache-Control: no-store.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Health' }
@@ -766,7 +766,7 @@ components:
       additionalProperties: false
     Health:
       type: object
-      description: Index freshness report — the literal `"ok"` plus `service.status()`.
+      description: Index freshness report — `service.status()` with the real readiness verdict. The same four states MCP health() serves.
       required:
         - status
         - issueDate
@@ -780,7 +780,12 @@ components:
         - lastChanges
         - corpusHash
       properties:
-        status: { type: string, enum: [ok] }
+        status:
+          {
+            type: string,
+            enum: [ready, stale, degraded, empty],
+            description: 'The readiness verdict — empty (no rows) → degraded (structure drift) → stale (older than CFR_MAX_AGE_DAYS) → ready. The HTTP status stays 200 so the fields remain readable; orchestrators should gate on this value, and the container healthcheck still answers r.ok for liveness.',
+          }
         issueDate: { type: [string, 'null'] }
         syncedAt: { type: [string, 'null'] }
         sections: { type: integer }
@@ -844,6 +849,7 @@ components:
           indexIssueDate,
           indexStale,
           notice,
+          demo,
           matchedTerms,
           unmatchedTerms,
         ]
@@ -872,6 +878,11 @@ components:
             type: [string, 'null'],
             description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. Null when neither applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
           }
+        demo:
+          {
+            type: boolean,
+            description: 'True when the text behind this response is demo material (`serve --demo`): abbreviated curated excerpts, not complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+          }
         matchedTerms:
           type: array
           items: { type: string }
@@ -890,6 +901,7 @@ components:
       required:
         - title
         - citation
+        - kind
         - heading
         - part
         - path
@@ -899,6 +911,7 @@ components:
         - citationDisplay
         - sourceUrl
         - sourceUrlAtIndexDate
+        - sourceUrlGap
         - issueDate
         - indexStale
         - direct
@@ -911,6 +924,12 @@ components:
             description: 'The CFR title this hit belongs to — every hit names its own authority, so two titles are never blended into one unlabeled list.',
           }
         citation: { type: string }
+        kind:
+          {
+            type: string,
+            enum: [section, appendix],
+            description: "The row's own kind — display and URLs never re-guess it from the citation text.",
+          }
         heading: { type: string }
         part: { type: [string, 'null'] }
         path: { type: string }
@@ -921,13 +940,26 @@ components:
           items: { type: string }
           description: 'Query terms this hit answered — the term itself, or the corpus phrase a synonym stands for (a hit that matched "special monthly compensation" answers the term "smc").'
         citationDisplay: { type: string, description: 'Paste-ready form, e.g. 38 C.F.R. § 4.130.' }
-        sourceUrl: { type: string, format: uri }
+        sourceUrl:
+          type: [string, 'null']
+          format: uri
+          description: >-
+            Permalink to the CURRENT eCFR text. Null when no exact official
+            link exists for this record — see `sourceUrlGap`.
         sourceUrlAtIndexDate:
-          {
-            type: string,
-            format: uri,
-            description: 'The same provision at the index issue date: the URL that proves which revision the text was read at. `sourceUrl` is the CURRENT text.',
-          }
+          type: [string, 'null']
+          format: uri
+          description: >-
+            The same provision at the index issue date: the URL that proves
+            which revision the text was read at. `sourceUrl` is the CURRENT
+            text. Null when no exact official link exists — see
+            `sourceUrlGap`.
+        sourceUrlGap:
+          type: [string, 'null']
+          description: >-
+            Why no exact official verification link exists for this record (a
+            part-scoped key, whose upstream citation names more than one
+            provision in its title); null when `sourceUrl` is exact.
         issueDate: { type: string, description: Indexed issue date of this hit's provision. }
         indexStale: { type: boolean, description: Whether the index for this hit's title is stale. }
         direct: { type: boolean, description: Pinned hit (query was this citation). }
@@ -958,11 +990,13 @@ components:
         - text
         - sourceUrl
         - sourceUrlAtIndexDate
+        - sourceUrlGap
         - references
         - citedBy
         - citationSupport
         - indexStale
         - notice
+        - demo
       properties:
         title: { type: integer, description: 'The CFR title this provision belongs to.' }
         citation: { type: string }
@@ -975,9 +1009,14 @@ components:
         issueDate: { type: string }
         markdown: { type: string }
         text: { type: string }
-        sourceUrl: { type: string, format: uri }
+        sourceUrl:
+          type: [string, 'null']
+          format: uri
+          description: >-
+            Permalink to the CURRENT eCFR text. Null when no exact official
+            link exists for this record — see `sourceUrlGap`.
         sourceUrlAtIndexDate:
-          type: string
+          type: [string, 'null']
           format: uri
           description: >-
             The same provision at the revision this index was built from (the
@@ -986,7 +1025,14 @@ components:
             index actually holds. eCFR serves the point-in-time archive only
             from 2017 onward (measured 2026-10-20), so for an index older
             than that the link names the revision correctly but will not
-            resolve.
+            resolve. Null when no exact official link exists — see
+            `sourceUrlGap`.
+        sourceUrlGap:
+          type: [string, 'null']
+          description: >-
+            Why no exact official verification link exists for this record
+            (a part-scoped key, whose upstream citation names more than one
+            provision in its title); null when `sourceUrl` is exact.
         references:
           type: array
           items:
@@ -1021,6 +1067,11 @@ components:
             never affects search ranking or candidate sets.
         indexStale: { type: boolean }
         notice: { type: [string, 'null'] }
+        demo:
+          {
+            type: boolean,
+            description: 'True when this provision text is demo material (`serve --demo`): an abbreviated curated excerpt, not the complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+          }
       additionalProperties: false
     BrowseResult:
       type: object

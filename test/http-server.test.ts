@@ -8,6 +8,7 @@ import { UpstreamFormatError } from '../src/core/errors.js';
 import { POINT_IN_TIME_NOTICE } from '../src/core/point-in-time.js';
 import { SemaphoreOverflowError } from '../src/core/semaphore.js';
 import { CFRService } from '../src/core/service.js';
+import { openDemoStore } from '../src/core/demo-data.js';
 import { createHttpServer, type HttpServerOptions } from '../src/titan/http-server.js';
 import { createTestLogger, makeSection, openTempStore, type TempStore } from './helpers.js';
 
@@ -50,13 +51,35 @@ describe('Titan HTTP API', () => {
   it('serves health with freshness metadata', async () => {
     const { status, body, headers } = await get('/health');
     expect(status).toBe(200);
-    expect(body['status']).toBe('ok');
+    // The real readiness verdict, not a hardcoded "ok" (review finding
+    // F7): the seeded store is fresh, so "ready".
+    expect(body['status']).toBe('ready');
     expect(body['sections']).toBe(4);
     expect(body['issueDate']).toBe('2026-10-09');
     // Fixtures predate the expected-counts meta: drift unknown, not false.
     expect(body['structureDrift']).toBeNull();
     expect(headers.get('cache-control')).toBe('no-store');
     expect(headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('serves the empty verdict when the index has no rows', async () => {
+    const empty = openTempStore({ seed: false });
+    const logger = createTestLogger();
+    const bare = createHttpServer(new CFRService(empty.store, 7), logger);
+    await new Promise<void>((resolve) => bare.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = bare.address() as AddressInfo;
+      const response = await fetch(`http://127.0.0.1:${address.port}/health`);
+      const body = (await response.json()) as Record<string, unknown>;
+      expect(response.status).toBe(200);
+      expect(body['status']).toBe('empty');
+    } finally {
+      await new Promise<void>((resolve) => {
+        bare.close(() => resolve());
+        bare.closeAllConnections();
+      });
+      empty.cleanup();
+    }
   });
 
   it('tells every route not to leak the URL it was reading', async () => {
@@ -266,6 +289,62 @@ describe('Titan HTTP API', () => {
     // Fixture sections cite nothing: the backlink list is present but empty.
     expect(body['citedBy']).toEqual([]);
     expect(headers.get('cache-control')).toBe('public, max-age=3600');
+  });
+
+  it('labels demo material with demo:true and live index text with demo:false (issue #315)', async () => {
+    // The uniform signal: both surfaces carry the flag on EVERY response,
+    // so a client never has to treat an absent field as "this is live".
+    const liveSearch = await get('/api/v1/search?q=mental+disorder');
+    expect(liveSearch.status).toBe(200);
+    expect(liveSearch.body['demo']).toBe(false);
+    const liveSection = await get('/api/v1/sections/4.125');
+    expect(liveSection.status).toBe(200);
+    expect(liveSection.body['demo']).toBe(false);
+
+    const demoStore = openDemoStore();
+    const demoServer = createHttpServer(
+      new CFRService(demoStore, 7, undefined, createTestLogger(), { demo: true }),
+      createTestLogger(),
+    );
+    await new Promise<void>((resolve) => demoServer.listen(0, '127.0.0.1', resolve));
+    const port = (demoServer.address() as AddressInfo).port;
+    try {
+      const call = async (
+        pathname: string,
+      ): Promise<{ status: number; body: Json; text: string }> => {
+        const response = await fetch(`http://127.0.0.1:${port}${pathname}`);
+        const text = await response.text();
+        const isJson = (response.headers.get('content-type') ?? '').includes('application/json');
+        return {
+          status: response.status,
+          body: isJson ? (JSON.parse(text) as Json) : {},
+          text,
+        };
+      };
+      const demoSearch = await call('/api/v1/search?q=PTSD');
+      expect(demoSearch.status).toBe(200);
+      expect(demoSearch.body['demo']).toBe(true);
+      const demoSection = await call('/api/v1/sections/4.130');
+      expect(demoSection.status).toBe(200);
+      expect(demoSection.body['demo']).toBe(true);
+      // The demo shell marks the notice so the page script reveals it at
+      // load; the live shell below ships the same element unmarked+hidden.
+      const demoHtml = await call('/');
+      expect(demoHtml.status).toBe(200);
+      expect(demoHtml.text).toContain('id="demo-notice"');
+      expect(demoHtml.text).toContain('data-demo="true"');
+    } finally {
+      await new Promise<void>((resolve) => {
+        demoServer.close(() => resolve());
+        demoServer.closeAllConnections();
+      });
+      demoStore.close();
+    }
+
+    const liveHtml = await fetch(`${base}/`);
+    const liveText = await liveHtml.text();
+    expect(liveText).toContain('id="demo-notice"');
+    expect(liveText).not.toContain('data-demo="true"');
   });
 
   it('resolves the dotted citation the search hit displays (P1-03)', async () => {

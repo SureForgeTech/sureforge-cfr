@@ -64,7 +64,8 @@ keys, no telemetry — one Node process and one SQLite file.
 - Network access only for `cfr-free sync`, `cfr-free diff`,
   `cfr-free redline` and `cfr-free historical` (~2–3 MB from ecfr.gov
   per full-title fetch; the two-date views fetch twice); the startup
-  refresh of a stale or empty index by `search`, `serve` and `mcp`
+  refresh — of an empty index, or of a configured title that is missing
+  or stale — by `search`, `serve` and `mcp`
   (unless `CFR_AUTO_SYNC=0`); the opt-in periodic re-sync in `serve`
   and `mcp` when `CFR_REFRESH_HOURS` is set (default 0 = off);
   `serve`'s `/api/v1/diff` and `/api/v1/redline` routes; and `mcp`'s
@@ -537,7 +538,7 @@ MCP client configs stay uniform):
 | `CFR_INDEX_PATH`      | `~/.cfr-free/index.sqlite` | SQLite index location                                                                             |
 | `CFR_TITLES`          | `38`                       | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
 | `CFR_MAX_AGE_DAYS`    | `7`                        | Index older than this is reported stale                                                           |
-| `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when index empty/stale                                                            |
+| `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when the index is empty, stale or missing a configured title                      |
 | `CFR_REFRESH_HOURS`   | `0`                        | Hours between background refreshes while serving (0 = off)                                        |
 | `CFR_HOST`            | `127.0.0.1`                | HTTP bind address                                                                                 |
 | `CFR_PORT`            | `8787`                     | HTTP bind port                                                                                    |
@@ -573,19 +574,29 @@ npm run test:coverage
 npm run scan         # gitleaks + osv-scanner + trivy + semgrep (skips missing tools)
 ```
 
-### Local LLM review (Gemma via LM Studio)
+### Local LLM review (optional, LM Studio)
 
 ```bash
-npm run review            # reviews docs/SPEC.md + src/ with the local model
+npm run review            # reviews docs/SPEC.md + src/ with a local model
 npm run review:spec       # spec only
 ```
 
 Talks to LM Studio's OpenAI-compatible endpoint (`http://localhost:1234` by
-default, model `google/gemma-4-12b`). Configure with `LMSTUDIO_BASE_URL`,
-`LMSTUDIO_MODEL`, `LLM_REVIEW_TIMEOUT_MS`, or `--model` / `--base-url` /
-`--max-tokens` / `--instruction` flags. Reasoning models are handled
-automatically (retries with a larger token budget when the visible answer
-has not been emitted yet).
+default). Configure with `LMSTUDIO_BASE_URL`, `LMSTUDIO_MODEL`,
+`LLM_REVIEW_TIMEOUT_MS`, or `--model` / `--base-url` / `--max-tokens` /
+`--instruction` flags — pass `--model` (or set `LMSTUDIO_MODEL`) to choose
+the model you run. Reasoning models are handled automatically (retries with
+a larger token budget when the visible answer has not been emitted yet).
+
+**This is not the review path this repository requires.** The script's
+built-in default, `google/gemma-4-12b`, was retired as a reviewer by
+operator directive on 2026-10-21 after it produced 0/3 usable verdicts
+twice (`docs/research/delivery-log.md`, row 67), so a bare `npm run review`
+is not a usable verdict — supply your own model before relying on any
+output. The review this repository actually merges on is the independent
+fresh-context review of the exact head with no unresolved P0 or P1
+findings, described in [CONTRIBUTING.md](CONTRIBUTING.md#reviews); use that
+process, and treat a local-model pass as an optional extra input to it.
 
 ## Architecture
 

@@ -10,10 +10,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { corpusHash, hashContent } from '../src/core/changes.js';
 import type { EcfrApi } from '../src/core/ecfr.js';
 import { HttpError } from '../src/core/http-client.js';
+import { openDemoStore } from '../src/core/demo-data.js';
 import { POINT_IN_TIME_NOTICE } from '../src/core/point-in-time.js';
 import { CFRService } from '../src/core/service.js';
 import { buildMcpServer } from '../src/mcp/server.js';
 import { PROVISION_TEXT_CAP } from '../src/mcp/tools.js';
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import addFormats from 'ajv-formats';
 import {
   createTestLogger,
   FIXTURE_SECTIONS,
@@ -122,6 +125,49 @@ describe('MCP server (in-memory transport)', () => {
     expect(result.isError).toBeFalsy();
     expect(result.structuredContent?.['matchedTerms']).toEqual(['mental', 'disorder']);
     expect(result.structuredContent?.['unmatchedTerms']).toEqual([]);
+  });
+
+  it('labels demo material with demo:true and live index text with demo:false (issue #315)', async () => {
+    // The fixture service reads a live index: the flag is present and false,
+    // so absence is never the signal a client has to decode.
+    const liveSearch = (await client.callTool({
+      name: 'search_regulations',
+      arguments: { query: 'mental disorder' },
+    })) as ToolCallResult;
+    expect(liveSearch.structuredContent?.['demo']).toBe(false);
+    const liveSection = (await client.callTool({
+      name: 'get_section',
+      arguments: { citation: '4.125' },
+    })) as ToolCallResult;
+    expect(liveSection.structuredContent?.['demo']).toBe(false);
+
+    // A demo-flagged service over the demo store flips both tools.
+    const demoStore = openDemoStore();
+    const demoServer = buildMcpServer(
+      new CFRService(demoStore, 7, undefined, undefined, { demo: true }),
+      createTestLogger(),
+    );
+    const demoClient = new Client({ name: 'demo-client', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([demoServer.connect(serverTransport), demoClient.connect(clientTransport)]);
+    try {
+      const demoSection = (await demoClient.callTool({
+        name: 'get_section',
+        arguments: { citation: '4.130' },
+      })) as ToolCallResult;
+      expect(demoSection.structuredContent?.['demo']).toBe(true);
+      const demoSearch = (await demoClient.callTool({
+        name: 'search_regulations',
+        arguments: { query: 'PTSD' },
+      })) as ToolCallResult;
+      expect(demoSearch.structuredContent?.['demo']).toBe(true);
+      // The text channel renders the same flag for a model reader.
+      expect(demoSection.content[0]?.text).toContain('demo: true');
+    } finally {
+      await demoClient.close();
+      await demoServer.close();
+      demoStore.close();
+    }
   });
 
   it('search_regulations forwards pagination and part filters', async () => {
@@ -629,7 +675,7 @@ describe('MCP server (in-memory transport)', () => {
     });
     const text = (result.messages[0]?.content as { text?: string }).text ?? '';
     expect(text).toContain('traumatic brain injury');
-    expect(text).toContain('sourceUrlAtIndexDate and issueDate');
+    expect(text).toContain('sourceUrlAtIndexDate (when present) and issueDate');
     expect(text).toContain('CFR part 4');
     expect(text).toContain('search_regulations');
 
@@ -675,7 +721,7 @@ describe('MCP server (in-memory transport)', () => {
     expect(text).toContain('4.130');
     expect(text).toContain('verbatim');
     expect(text).toContain('references[]');
-    expect(text).toContain('sourceUrlAtIndexDate and issueDate');
+    expect(text).toContain('sourceUrlAtIndexDate (when present) and issueDate');
     expect(text).toContain('get_section_at');
     expect(text).toContain('sourceUrlAtRequestedDate');
     expect(text).toContain('requested version could not be verified');
@@ -978,6 +1024,75 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       },
     };
   }
+
+  it('every tool wire validates against its published output schema', async () => {
+    // The consumer check (scripts/verify-consumer.mjs) calls listTools
+    // FIRST — that populates the client's schema cache, and callTool then
+    // validates structuredContent against the published outputSchema. The
+    // repo's other tests call callTool directly and so never validate;
+    // this replicates the consumer for EVERY registered tool. It caught a
+    // real drift: search hits carried `kind` while the schema did not
+    // declare it (the packed MCP failed with "must NOT have additional
+    // properties"). One server with the eCFR stub registers all ten tools,
+    // so every success wire is exercised here.
+    const xml = diffXml(diffSection('4.125', 'RFC text.'));
+    const probe = await connectedServer(stubEcfr({ [FROM_DATE]: xml, [TO_DATE]: xml }));
+    const fromTemp = openTempStore({
+      sections: [makeSection({ citation: '4.1', text: 'Old criteria.' })],
+      issueDate: FROM_DATE,
+    });
+    const toTemp = openTempStore({
+      sections: [makeSection({ citation: '4.1', text: 'New criteria.' })],
+      issueDate: TO_DATE,
+    });
+    const fromPath = path.join(fromTemp.dir, 'from.sqlite');
+    const toPath = path.join(toTemp.dir, 'to.sqlite');
+    fromTemp.store.backupTo(fromPath);
+    toTemp.store.backupTo(toPath);
+    try {
+      const listed = await probe.client.listTools();
+      // Presence: every published tool declares an output schema — a
+      // dropped schema must not silently pass the loop below (review P2).
+      for (const tool of listed.tools) {
+        expect(tool.outputSchema, `${tool.name} publishes no outputSchema`).toBeDefined();
+      }
+      const args: Record<string, Record<string, unknown>> = {
+        search_regulations: { query: 'mental disorder' },
+        get_section: { citation: '4.130' },
+        browse_title38: {},
+        index_status: {},
+        health: {},
+        list_parts: {},
+        get_section_at: { citation: '4.125', at_date: FROM_DATE },
+        diff_issues: { from_date: FROM_DATE, to_date: TO_DATE },
+        redline: { from_date: FROM_DATE, to_date: TO_DATE, citation: '4.125' },
+        compare_snapshots: { from_snapshot: fromPath, to_snapshot: toPath },
+      };
+      const ajv = new Ajv2020({ strict: false, allErrors: true });
+      addFormats.default(ajv);
+      let validated = 0;
+      for (const tool of listed.tools) {
+        const result = (await probe.client.callTool({
+          name: tool.name,
+          arguments: args[tool.name] ?? {},
+        })) as ToolCallResult;
+        // An error answer carries no structuredContent: the schema
+        // governs the SUCCESS wire, and every tool below must reach one.
+        if (result.structuredContent === undefined) continue;
+        const check = ajv.compile(tool.outputSchema as object);
+        expect(
+          check(result.structuredContent),
+          `${tool.name}: ${JSON.stringify(check.errors ?? [])}`,
+        ).toBe(true);
+        validated += 1;
+      }
+      expect(validated).toBe(listed.tools.length);
+    } finally {
+      await probe.close();
+      fromTemp.cleanup();
+      toTemp.cleanup();
+    }
+  });
 
   it('registers diff_issues and redline only when an eCFR client is injected', async () => {
     const withClient = await connectedServer(

@@ -155,6 +155,17 @@ export function titleSyncOrder(titles: readonly number[]): readonly number[] {
   return titles.includes(DEFAULT_TITLE) ? [DEFAULT_TITLE, ...rest] : rest;
 }
 
+/**
+ * The authority the freshness/status surface describes: Title 38 when it
+ * is enabled (the wire-compatible default), else the first configured
+ * title. A `CFR_TITLES` list without 38 is a supported configuration, and
+ * reporting the never-indexed Title 38 there made a healthy store report
+ * `sections: 0` / `empty` (review finding F3).
+ */
+export function servingTitle(titles: readonly number[]): number {
+  return titles.includes(DEFAULT_TITLE) ? DEFAULT_TITLE : (titles[0] ?? DEFAULT_TITLE);
+}
+
 function parseBoundedInt(
   raw: string | undefined,
   fallback: number,

@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { isLoopbackHost, type AppConfig } from '../config.js';
+import { isLoopbackHost, type AppConfig, servingTitle } from '../config.js';
 import type { Logger } from '../logger.js';
 import { CommandError, EXIT } from '../exit-codes.js';
 import { CFRService } from '../core/service.js';
@@ -8,7 +8,7 @@ import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { createHttpServer, type DiskSnapshot } from '../titan/http-server.js';
 import { openDemoStore } from '../core/demo-data.js';
-import { ensureIndex, createEcfrApi, syncAllTitles } from './ensure-index.js';
+import { ensureIndex, createEcfrApi, syncInWorker } from './ensure-index.js';
 import { startRefreshScheduler } from './refresh-scheduler.js';
 
 function listenErrorMessage(error: unknown, config: AppConfig): string {
@@ -59,7 +59,10 @@ export async function runServeCommand(
     } else {
       freshness = 'demo';
     }
-    const service = new CFRService(store, config.maxAgeDays, ecfr, logger);
+    const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
+      statusTitle: servingTitle(config.titles),
+      demo: options.demo === true,
+    });
 
     // Disk capacity for /health and /metrics (delivery log §13 #22): probed once at
     // boot and re-probed after every refresh attempt — success or failure,
@@ -130,8 +133,13 @@ export async function runServeCommand(
               try {
                 // Every configured title, in the same order the startup
                 // sync used: a refresh that covered only Title 38 would
-                // leave the other titles stale.
-                await syncAllTitles(store, config, logger, { createEcfr: () => ecfr });
+                // leave the other titles stale. The sync runs in a WORKER
+                // THREAD — its parse, hash and rebuild are synchronous and
+                // would otherwise stall every request for seconds (review
+                // finding F4). The serving store is untouched: the worker
+                // commits through its own connection and this store reads
+                // live per statement.
+                await syncInWorker(config, logger);
               } finally {
                 // Re-stat the volume regardless of the sync outcome: capacity
                 // visibility must not hinge on sync success. probeDisk never

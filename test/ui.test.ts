@@ -703,6 +703,26 @@ describe('UI copy-a-citation (M5 slice 1)', () => {
     expect(block.value).toContain('https://www.ecfr.gov/on/2026-10-16/title-38/section-4.130');
   });
 
+  it('states the verification gap when the section has no exact official link', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125%20(part%204)');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.125 (part 4)', 'Heading 4.125'),
+      sourceUrl: null,
+      sourceUrlAtIndexDate: null,
+      sourceUrlGap:
+        'no exact official link: the index holds this record as "4.125 (part 4)" because "4.125" names different texts in different parts of Title 38; the upstream locator alone cannot say which one is being quoted',
+    });
+    await harness.flush();
+
+    const lines = harness.element('citation-block').value.split('\n');
+    // The block never silently drops its verification line: with no exact
+    // link it says why instead.
+    expect(lines.some((line) => line.startsWith('Verification gap:'))).toBe(true);
+    expect(lines.some((line) => line.startsWith('Verify at the indexed revision:'))).toBe(false);
+    expect(harness.element('citation-block').value).toContain('no exact official link');
+  });
+
   it.each([
     ['section', '70.1', '32 CFR § 70.1'],
     ['appendix', 'Appendix A to Part 70', '32 CFR Appendix A to Part 70'],
@@ -773,6 +793,83 @@ describe('UI copy-a-citation (M5 slice 1)', () => {
     harness.element('copy-citation').dispatch('click', { preventDefault: () => undefined });
     await harness.flush();
     expect(harness.element('copy-status').textContent).toContain('blocked');
+  });
+});
+
+describe('UI demo notice and copy label (issue #315)', () => {
+  it('reveals and announces the demo notice for a demo payload, and keeps it hidden for live text', async () => {
+    const harness = makeHarness();
+    // The shell ships the notice for BOTH modes, declared as a live region:
+    // that declaration is what makes the reveal an announcement rather than
+    // just a visual change.
+    expect(UI_HTML).toContain('id="demo-notice"');
+    expect(UI_HTML).toMatch(/<p id="demo-notice"[^>]*role="status"[^>]*aria-live="polite"/);
+
+    // A live payload actively HIDES the notice (the stub starts visible, so
+    // this proves the script acts, not that the shell shipped it hidden).
+    await harness.navigate('#/section/4.125');
+    harness.calls[0]?.respond(true, { ...sectionBody('4.125', 'Heading 4.125'), demo: false });
+    await harness.flush();
+    const live = harness.element('demo-notice');
+    expect(live.hidden).toBe(true);
+    expect(live.textContent).toBe('');
+
+    // A demo payload reveals it and supplies the sentence.
+    await harness.navigate('#/section/4.130');
+    harness.calls[1]?.respond(true, { ...sectionBody('4.130', 'Heading 4.130'), demo: true });
+    await harness.flush();
+    const demo = harness.element('demo-notice');
+    expect(demo.hidden).toBe(false);
+    expect(demo.textContent).toContain('Demo mode');
+  });
+
+  it('keeps the notice across routes on a demo server (it is persistent, not per-view)', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.130');
+    harness.calls[0]?.respond(true, { ...sectionBody('4.130', 'Heading 4.130'), demo: true });
+    await harness.flush();
+    expect(harness.element('demo-notice').hidden).toBe(false);
+    // Browse payloads carry no demo field at all: they must leave the
+    // banner standing rather than clear it.
+    await harness.navigate('#/browse');
+    harness.calls[1]?.respond(true, {
+      node: { type: 'chapter', identifier: 'I', label: 'I' },
+      path: [],
+      children: [],
+    });
+    await harness.flush();
+    expect(harness.element('demo-notice').hidden).toBe(false);
+    expect(harness.element('demo-notice').textContent).toContain('Demo mode');
+  });
+
+  it('labels a demo copy block BEFORE the verify link, and adds no such line for live text', async () => {
+    const demo = makeHarness();
+    await demo.navigate('#/section/4.130');
+    demo.calls[0]?.respond(true, { ...sectionBody('4.130', 'Heading 4.130'), demo: true });
+    await demo.flush();
+    const demoLines = demo.element('citation-block').value.split('\n');
+    const demoIdx = demoLines.findIndex((line) => line.includes('DEMO MATERIAL'));
+    const verifyIdx = demoLines.findIndex((line) => line.startsWith('Verify at'));
+    expect(demoIdx, 'the demo limitation line must be in the copied block').toBeGreaterThanOrEqual(
+      0,
+    );
+    expect(verifyIdx, 'the block must still carry the dated verify link').toBeGreaterThan(0);
+    expect(demoIdx).toBeLessThan(verifyIdx);
+
+    const live = makeHarness();
+    await live.navigate('#/section/4.130');
+    live.calls[0]?.respond(true, { ...sectionBody('4.130', 'Heading 4.130'), demo: false });
+    await live.flush();
+    const liveBlock = live.element('citation-block').value;
+    expect(liveBlock).not.toContain('DEMO MATERIAL');
+    // The live block is otherwise byte-identical: same lines, same order.
+    expect(liveBlock).toContain('Verify at the indexed revision:');
+    const liveLines = liveBlock.split('\n');
+    expect(liveLines[0]).toBe('38 C.F.R. § 4.130');
+    expect(liveLines[2]).toBe('Source: 38 CFR 4.130 (issue date 2026-10-16)');
+    expect(liveLines[3]).toBe(
+      'Verify at the indexed revision: https://www.ecfr.gov/on/2026-10-16/title-38/section-4.130',
+    );
   });
 });
 

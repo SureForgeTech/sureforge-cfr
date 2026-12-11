@@ -27,6 +27,15 @@ describe('demo data', () => {
       const searchResult = store.search({ query: 'PTSD', page: 1, perPage: 10 });
       expect(searchResult.total).toBeGreaterThan(0);
       expect(searchResult.hits[0]?.citation).toBe('4.130');
+
+      // The freshness and browse surfaces read these exact keys (review
+      // finding F13): the dashed variant reported null on /health, and the
+      // missing structure_json made /api/v1/browse 404.
+      expect(store.getMeta('parser_version')).toBe('vibe-demo-v1');
+      const structure = JSON.parse(store.getMeta('structure_json') ?? 'null') as {
+        type: string;
+      } | null;
+      expect(structure?.type).toBe('title');
     } finally {
       store.close();
     }

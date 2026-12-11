@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeCitation, normalizeTitledCitation } from '../src/core/citations.js';
+import {
+  normalizeCitation,
+  normalizeTitledCitation,
+  upstreamCitation,
+} from '../src/core/citations.js';
 
 describe('normalizeCitation', () => {
   it('accepts bare section numbers', () => {
@@ -99,4 +103,34 @@ describe('normalizeTitledCitation with FAR and DFARS section identifiers', () =>
       expect(normalizeTitledCitation('48 CFR § ' + citation)).toBeNull();
     },
   );
+});
+
+describe('upstreamCitation', () => {
+  it('strips the part scope sync mints, so a URL is built from the upstream name', () => {
+    expect(upstreamCitation('4.125 (part 4)')).toBe('4.125');
+    expect(upstreamCitation('Alphabetical Index (part 73)')).toBe('Alphabetical Index');
+    expect(upstreamCitation('SFAR No. 97 (part 91)')).toBe('SFAR No. 97');
+  });
+
+  it('leaves a citation that carries no scope alone', () => {
+    expect(upstreamCitation('4.125')).toBe('4.125');
+    expect(upstreamCitation('Appendix A to Part 4')).toBe('Appendix A to Part 4');
+    expect(upstreamCitation('Supplement I to Part 226')).toBe('Supplement I to Part 226');
+  });
+
+  it('strips a scope on a non-numeric part, the way sync can mint it', () => {
+    expect(upstreamCitation('1026.1 (part 8a)')).toBe('1026.1');
+    expect(upstreamCitation('4.125 (part 81-199)')).toBe('4.125');
+    expect(upstreamCitation('4.125 (part four)')).toBe('4.125');
+  });
+
+  it('does not mistake an unrelated parenthetical for a part scope', () => {
+    expect(upstreamCitation('4.125 (a)')).toBe('4.125 (a)');
+    expect(upstreamCitation('4.125 (part)')).toBe('4.125 (part)');
+    expect(upstreamCitation('4.125 (see part 4)')).toBe('4.125 (see part 4)');
+    expect(upstreamCitation('4.125 (part 4 of this title)')).toBe('4.125 (part 4 of this title)');
+    // Only a TRAILING scope is removed, and only once.
+    expect(upstreamCitation('4.125 (part 4) (part 5)')).toBe('4.125 (part 4)');
+    expect(upstreamCitation('4.125 (part 4) trailing')).toBe('4.125 (part 4) trailing');
+  });
 });
