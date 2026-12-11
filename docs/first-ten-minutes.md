@@ -1,7 +1,8 @@
 # First 10 minutes with cfr-free
 
-From “I want to look something up in 38 CFR” to “I have a ranked hit and the
-provision text behind it”.
+From “I want to look something up in the Code of Federal Regulations” to “I
+have a ranked hit and the provision text behind it” (walking through Title 38,
+the default title; set `CFR_TITLES` on `main` to index additional CFR titles).
 
 This is a path, not a reference: the [README](../README.md) stays the canonical
 document for options, configuration, the API contract and the MCP tools. The
@@ -40,17 +41,18 @@ Three things the README records, kept here so they are not lost along the way:
   leaves a command on PATH that does not run (measured; the README has the
   details). Use `npx`, a project-local install, the npm route or Docker.
 - **The routes are not all the same version of the tool**: npm gives the
-  latest **published** release (0.2.1, checked 2026-11-01), the GitHub route
-  compiles the default branch (0.2.3 at this commit), a checkout runs the tree
-  you have, and the Docker image carries whatever its tag was built from. The
-  differences are small today, but a step's output can differ from the
-  examples below.
+  latest **published** release (`0.2.2`, checked 2026-12-11, which covers
+  Title 38), the GitHub route compiles the default branch (`0.2.3` at this
+  commit, including multi-title sync, search, section reads, and export via
+  `CFR_TITLES`), a checkout runs the tree you have, and the Docker image
+  carries whatever its tag was built from. The differences are small today,
+  but a step's output can differ from the examples below.
 
 **The rest of this guide uses the npm route** (`npx -y cfr-free`), because it
 needs neither a compiler nor a checkout:
 
 ```bash
-npx -y cfr-free version    # -> 0.2.1   (the latest published release)
+npx -y cfr-free version    # -> 0.2.2   (the latest published release)
 ```
 
 If you took another route, every step below still applies — swap `npx -y cfr-free`
@@ -65,7 +67,9 @@ README’s [Docker section](../README.md#docker).
 npx -y cfr-free sync
 ```
 
-This is the step that downloads the corpus: it pulls Title 38 from the
+This is the step that downloads the corpus: it pulls Title 38 by default (or
+the comma-separated CFR titles 1–50 named in `CFR_TITLES` on `main`, such as
+`CFR_TITLES=38,32`) from the
 [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1) and writes one
 SQLite file — `~/.cfr-free/index.sqlite` by default (`CFR_INDEX_PATH` moves
 it; see [Configuration](../README.md#configuration)). The README records the

@@ -7,17 +7,18 @@
 [![CI](https://github.com/SureForgeTech/sureforge-cfr/actions/workflows/ci.yml/badge.svg)](https://github.com/SureForgeTech/sureforge-cfr/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/SureForgeTech/sureforge-cfr/blob/main/LICENSE)
 
-Self-hosted **Title 38 CFR data service**: it builds a local, full-text
-searchable index of Title 38 of the Code of Federal Regulations (the VA
-benefits rulebook) straight from the public
-[eCFR API](https://www.ecfr.gov/developers/documentation/api/v1), and serves
-it through an **MCP server** (for AI assistants like Claude) and a small
-**HTTP API** ("Titan-style" query surface). No cloud dependencies, no API
-keys, no telemetry — one Node process and one SQLite file.
+Self-hosted **Code of Federal Regulations (CFR) data service**: it builds a
+local, full-text searchable index of U.S. CFR titles (Titles 1–50 via
+`CFR_TITLES`, defaulting to Title 38 — Veterans' Benefits) straight from the
+public [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1), and
+serves it through an **MCP server** (for AI assistants like Claude), a **CLI**,
+and a small **HTTP API** ("Titan-style" query surface). No cloud dependencies,
+no API keys, no telemetry — one Node process and one SQLite file.
 
 ## What you get
 
-- **Local full-text search** over every section and appendix of Title 38,
+- **Local full-text search** over every synced CFR title (sections and
+  appendices; Title 38 by default, additional titles via `CFR_TITLES`),
   powered by SQLite FTS5 (BM25-ranked with citation/heading weighting,
   relevance snippets, and the matched terms shown per hit).
 - **Honest about images:** a few provisions publish their rating tables as
@@ -42,10 +43,14 @@ keys, no telemetry — one Node process and one SQLite file.
 - **Freshness tracking**: the index records the eCFR issue date it was built
   from and warns when it goes stale or drifts from the structure tree.
 - **One store, several titles**: `CFR_TITLES` names the CFR titles a sync
-  covers (Title 38 by default). Each title's provisions are stored under its
-  own authority — a Title 32 sync never touches Title 38's rows — with
-  per-title issue dates, structure and corpus receipts. Reads still default to
-  Title 38.
+  covers (Titles 1–50; Title 38 by default). Each title's provisions are stored
+  under its own authority — a Title 32 sync never touches Title 38's rows — with
+  per-title issue dates, structure and corpus receipts. Search (`title=N` or
+  `title=all`), section reads (`title=N` or an explicit `<N> CFR …` citation),
+  and exports cover every synced title; reads default to Title 38 when omitted.
+  (`browse_title38`, `list_parts`, `verify`, point-in-time `diff`/`redline`/`historical`,
+  and the Web UI currently target Title 38; full all-title support across those
+  surfaces is tracked in [#308](https://github.com/SureForgeTech/sureforge-cfr/issues/308).)
 - **Backup-friendly**: `cfr-free export <path> [jsonl|md]` writes a consistent
   snapshot of the index you can copy anywhere (sqlite default; `jsonl` and `md`
   for pipeline ingestion). `cfr-free compare <from> <to>` and the
@@ -429,7 +434,9 @@ path to the built CLI, because MCP clients do not inherit your shell's
 ```
 
 Then ask things like _"What does 38 CFR 4.125 say about diagnosing mental
-disorders?"_ or _"Search Title 38 for traumatic brain injury compensation."_
+disorders?"_, _"Search Title 38 for traumatic brain injury compensation."_, or
+(when additional titles are synced via `CFR_TITLES`) _"Search Title 32 for
+records access."_
 
 ### MCP tools
 
