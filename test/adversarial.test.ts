@@ -232,14 +232,44 @@ describe('the FTS query builder', () => {
 });
 
 describe('the HTTP request handler under adversarial input', () => {
+  /**
+   * The status reported when the handler never ends the response.
+   *
+   * Not a real HTTP status, so it can never satisfy
+   * `expect(status).toBe(expected)`. The deadline used to resolve with
+   * `res.statusCode`, which is **200** on a response that never ended — so
+   * the header-bomb and oversized-header cases, which expect 200, would
+   * have passed while the handler hung. Answering for a hung handler is
+   * how a security case silently stops guarding.
+   */
+  const NO_RESPONSE = -1;
+
+  /**
+   * Resolve with the status the handler actually wrote, or
+   * {@link NO_RESPONSE} after `timeoutMs`.
+   *
+   * A socket-less ServerResponse never emits `finish` — the writes stay
+   * buffered until a socket exists — so this polls `writableEnded`, which
+   * `end()` sets the moment the handler calls it. A handler that never
+   * answers is left to the caller's timeout rather than answered for here.
+   */
+  function responseStatus(res: http.ServerResponse, timeoutMs: number): Promise<number> {
+    return new Promise((resolve) => {
+      const deadline = Date.now() + timeoutMs;
+      const poll = (): void => {
+        if (res.writableEnded) return resolve(res.statusCode);
+        if (Date.now() > deadline) return resolve(NO_RESPONSE);
+        setTimeout(poll, 5);
+      };
+      poll();
+    });
+  }
+
   function requestStatus(
     options: HttpServerOptions,
     url: string,
     headers: http.IncomingHttpHeaders,
   ): Promise<number> {
-    // A socket-less ServerResponse never emits `finish` — the writes are
-    // buffered until a socket exists. Poll `writableEnded` (set the moment
-    // the handler calls end()) instead, with a deadline.
     return new Promise((resolve) => {
       const temp = openTempStore();
       const server = createHttpServer(new CFRService(temp.store, 7), createTestLogger(), options);
@@ -250,24 +280,30 @@ describe('the HTTP request handler under adversarial input', () => {
       req.url = url;
       req.headers = headers;
       const res = new http.ServerResponse(req);
-      let settled = false;
-      const finish = (status: number): void => {
-        if (settled) return;
-        settled = true;
-        resolve(status);
-        temp.cleanup();
-      };
       server.emit('request', req, res);
-      const deadline = Date.now() + 1_000;
-      const poll = (): void => {
-        if (settled) return;
-        if (res.writableEnded) return finish(res.statusCode);
-        if (Date.now() > deadline) return finish(res.statusCode);
-        setTimeout(poll, 5);
-      };
-      poll();
+      void responseStatus(res, 1_000).then((status) => {
+        temp.cleanup();
+        resolve(status);
+      });
     });
   }
+
+  it('reports NO_RESPONSE for a handler that never answers, instead of 200', async () => {
+    // The regression this pins: a response that never ends has
+    // `statusCode === 200`, so a deadline that resolved with it made every
+    // 200-expecting adversarial case pass without the handler replying.
+    const res = new http.ServerResponse(new http.IncomingMessage(new net.Socket()));
+    await expect(responseStatus(res, 50)).resolves.toBe(NO_RESPONSE);
+    expect(res.writableEnded).toBe(false);
+  });
+
+  it('reports the status the handler actually wrote', async () => {
+    const res = new http.ServerResponse(new http.IncomingMessage(new net.Socket()));
+    const pending = responseStatus(res, 1_000);
+    res.statusCode = 404;
+    res.end();
+    await expect(pending).resolves.toBe(404);
+  });
 
   it.each([
     ['garbage request line', 'GARBAGE\r\n', {}, 404],
