@@ -48,7 +48,8 @@ no API keys, no telemetry — one Node process and one SQLite file.
   per-title issue dates, structure and corpus receipts. Search (`title=N` or
   `title=all`), section reads (`title=N` or an explicit `<N> CFR …` citation),
   and exports cover every synced title; reads default to Title 38 when omitted.
-  (`browse_title38`, `list_parts`, `verify`, point-in-time `diff`/`redline`/`historical`,
+  (`browse_title38`, `/api/v1/browse`, `list_parts`, `verify`,
+  `compare`/`compare_snapshots`, point-in-time `diff`/`redline`/`historical`,
   and the Web UI currently target Title 38; full all-title support across those
   surfaces is tracked in [#308](https://github.com/SureForgeTech/sureforge-cfr/issues/308).)
 - **Backup-friendly**: `cfr-free export <path> [jsonl|md]` writes a consistent

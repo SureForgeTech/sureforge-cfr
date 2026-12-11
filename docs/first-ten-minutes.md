@@ -188,10 +188,8 @@ summary line:
 Real output, trimmed, verified on 2026-11-01 against a local index whose issue
 date was 2026-10-27. The summary line names the index's issue date, then any
 terms the hits did not answer (`; terms not answered by these hits: …`), and a
-stale index adds a `warning:` line after it. The trailing
-`— part 3: Adjudication` is this checkout's hit format: the published 0.2.1
-that `npx -y cfr-free` runs does not print it yet, so on the npm route your hit
-line ends at the heading.
+stale index adds a `warning:` line after it. Each hit line includes the
+trailing `— part N: <partTitle>` summary (shipped in `0.2.2` and `main`).
 
 Three things to know about it:
 
@@ -204,9 +202,11 @@ Three things to know about it:
   as hit 1 — the pin outranks the text match. Otherwise the ranking is BM25
   over the index’s FTS5 text, weighted toward citations and headings — a
   lexical score, not a legal one. Read the provision before you rely on it.
-- **The command takes a query and nothing else.** There is no `--part` or
-  `--per_page` flag — an unknown option is a usage error (exit 2) — and the
-  query must be 3–200 characters. For filters, use the
+- **CLI flags and length limits.** The query must be 3–200 characters (shorter
+  or longer queries fail before opening the index with exit 2). `cfr-free search`
+  supports `--part`, `--per-page`, `--page`, `--kind`, `--chapter`, `--json`,
+  `--demo`, and `--semantic` (plus `--title <N|all>` on `main`), and an unknown
+  option is a usage error (exit 2). For programmatic access, use the
   [HTTP API](../README.md#http-api) (`/api/v1/search?q=…&part=4&per_page=…`)
   or the `search_regulations` MCP tool.
 
@@ -263,22 +263,17 @@ section reads and copy-a-citation over the same JSON API.
 
 ## When something goes wrong
 
-| What you see                                                              | Exit | What it means                                          | What to do                                        |
-| ------------------------------------------------------------------------- | ---- | ------------------------------------------------------ | ------------------------------------------------- |
-| ``index at … is empty — run `cfr-free sync` first``                       | 3    | no index yet, and auto-sync is off (`CFR_AUTO_SYNC=0`) | run `cfr-free sync`, or unset `CFR_AUTO_SYNC`     |
-| `unknown option for search: --part`                                       | 2    | the CLI search takes a query only                      | use the HTTP API or the MCP tool for filters      |
-| `invalid input: query: Too small: expected string to have >=3 characters` | 1    | the query is too short — npm 0.2.1                     | use a longer query                                |
-| `the search query needs at least 3 characters`                            | 2    | the query is too short — checkout 0.2.3                | use a longer query                                |
-| `port 8787 is already in use`                                             | 4    | the bind failed                                        | set `CFR_PORT`                                    |
-| `refusing to overwrite existing file`                                     | 5    | `export` will not clobber                              | remove the file or choose another path            |
-| `npm install -g github:…` leaves a command that does not run              | —    | npm’s own failure, measured on npm 11.20.0             | use `npx`, a project-local install, npm or Docker |
+| What you see                                                 | Exit | What it means                                          | What to do                                        |
+| ------------------------------------------------------------ | ---- | ------------------------------------------------------ | ------------------------------------------------- |
+| ``index at … is empty — run `cfr-free sync` first``          | 3    | no index yet, and auto-sync is off (`CFR_AUTO_SYNC=0`) | run `cfr-free sync`, or unset `CFR_AUTO_SYNC`     |
+| `unknown option for search: --bogus`                         | 2    | unrecognized CLI option                                | run `cfr-free help` to see supported options      |
+| `the search query needs at least 3 characters`               | 2    | the query is too short (checked before opening index)  | use a longer query                                |
+| `port 8787 is already in use`                                | 4    | the bind failed                                        | set `CFR_PORT`                                    |
+| `refusing to overwrite existing file`                        | 5    | `export` will not clobber                              | remove the file or choose another path            |
+| `npm install -g github:…` leaves a command that does not run | —    | npm’s own failure, measured on npm 11.20.0             | use `npx`, a project-local install, npm or Docker |
 
-The two short-query rows are version-specific: the CLI prints every failure
-as `cfr-free: <message>`. npm 0.2.1 checks the query after the index is built,
-so on a machine with no index yet it downloads the corpus first, then prints
-the `Too small` message and exits 1. The 0.2.3 checkout refuses the query
-before it opens the index — no download — and exits 2. Every other row is the
-same in both versions.
+The CLI prints every failure as `cfr-free: <message>`, and both `0.2.2` and
+`0.2.3` validate short queries before opening or syncing the index (exit 2).
 
 The README’s [exit codes](../README.md#exit-codes) table is the full list.
 
