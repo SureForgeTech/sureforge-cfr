@@ -164,11 +164,35 @@ function stripXmlTags(input) {
 
 function decodeXmlEntities(input) {
   return input.replace(
-    /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi,
-    (_all, dec, hex, named) => {
-      if (dec !== undefined) return String.fromCodePoint(Number(dec));
-      if (hex !== undefined) return String.fromCodePoint(Number.parseInt(hex, 16));
-      return NAMED_XML_ENTITIES[named.toLowerCase()];
+    // Case matters here, and the runtime decoder (src/core/xml.ts,
+    // NUMERIC_ENTITY_RE) is the standard this probe measures against: a
+    // LOWERCASE `x` before the hex digits, hex digits in either case, and
+    // the five predefined names in lowercase only. A /i flag would decode
+    // `&#XA7;` and `&AMP;`, which the index keeps literal — and a fragment
+    // the index does not hold is reported as a lost provision.
+    /&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g,
+    (match, dec, hex, named) => {
+      if (named !== undefined) return NAMED_XML_ENTITIES[named];
+      const code = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
+      // Every class below is measured against parseTitleXml, because the
+      // probe's whole job is to say whether the INDEX kept this text: a
+      // class decoded here but dropped there (or the reverse) is reported
+      // as a lost provision that was never lost.
+      //
+      // The parser drops NUL, the other C0 controls and surrogate halves
+      // before the runtime decoder runs, so drop them here too.
+      if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return '';
+      if (code >= 0xd800 && code <= 0xdfff) return '';
+      // Out-of-range values, DEL and the C1 block reach the index as
+      // literal text (the runtime decoder refuses them), so keep the
+      // reference verbatim. This is also what stops String.fromCodePoint
+      // throwing: a crafted `&#999999999;` in a fetched document used to
+      // escape as RangeError out of a tool whose contract is to REPORT a
+      // parse failure, not to crash on one.
+      if (!Number.isInteger(code) || code > 0x10ffff || (code >= 0x7f && code <= 0x9f)) {
+        return match;
+      }
+      return String.fromCodePoint(code);
     },
   );
 }
