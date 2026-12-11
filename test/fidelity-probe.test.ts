@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseTitleXml } from '../src/core/xml.js';
 
 /**
  * The corpus fidelity probe's element patterns must match the EXACT element
@@ -102,5 +103,72 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<FP>See <E T="03">section</E> <I>4.1</I>.</FP>', 'FP')).toEqual([
       'See section 4.1.',
     ]);
+  });
+
+  it('decodes numeric references the way the parser does, without ever throwing', () => {
+    // Every class below is measured against parseTitleXml: a reference
+    // decoded here but refused there — or dropped there — is reported as a
+    // lost provision that was never lost.
+    //
+    // Reach the index as literal text (the parser passes them through and
+    // the runtime decoder refuses them):
+    expect(elementText('<FP>A&#999999999;B</FP>', 'FP')).toEqual(['A&#999999999;B']);
+    expect(elementText('<FP>A&#xFFFFFF;B</FP>', 'FP')).toEqual(['A&#xFFFFFF;B']);
+    expect(elementText('<FP>A&#x110000;B</FP>', 'FP')).toEqual(['A&#x110000;B']);
+    expect(elementText('<FP>A&#x85;B</FP>', 'FP')).toEqual(['A&#x85;B']);
+    expect(elementText('<FP>A&#x7F;B</FP>', 'FP')).toEqual(['A&#x7F;B']);
+    // Dropped by the parser before the index is written:
+    expect(elementText('<FP>A&#0;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#1;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#55296;B</FP>', 'FP')).toEqual(['AB']);
+    // Valid scalar values decode, extremes included:
+    expect(elementText('<FP>A&#9;B</FP>', 'FP')).toEqual(['A B']);
+    expect(elementText('<FP>A&#x10FFFF;B</FP>', 'FP')).toEqual(['A\u{10FFFF}B']);
+  });
+
+  it('never throws on a crafted numeric reference', () => {
+    // 400 digits: Number() is Infinity, and String.fromCodePoint rejects
+    // every value outside 0..0x10FFFF — a RangeError here used to escape
+    // a tool whose contract is to report a parse failure, not crash on one.
+    const huge = `&#${'9'.repeat(400)};`;
+    expect(elementText(`<FP>A${huge}B</FP>`, 'FP')).toEqual([`A${huge}B`]);
+    expect(elementText('<FP>A&#55296;B</FP>', 'FP')).toEqual(['AB']);
+  });
+
+  it('produces fragments the indexed text actually contains', () => {
+    // The probe calls a provision intact only when its fragment appears in
+    // section.text (the flat.includes comparison in the tool). This pins
+    // that contract for every numeric-reference class against the REAL
+    // parser: a divergence here is exactly the false "lost" the probe
+    // exists to avoid, and it is what the two tests above encode.
+    const refs = [
+      '&#999999999;',
+      '&#xFFFFFF;',
+      '&#x110000;',
+      '&#x85;',
+      '&#x7F;',
+      '&#0;',
+      '&#1;',
+      '&#55296;',
+      '&#9;',
+      '&#xA;',
+      '&#xD;',
+      '&#xE000;',
+      '&#x10FFFF;',
+      '&#xA7;',
+    ];
+    for (const ref of refs) {
+      const [section] = parseTitleXml(
+        `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD><FP>A${ref}B</FP></DIV8>`,
+      );
+      const indexed = (section?.text ?? '').replace(/\s+/g, '');
+      const fragments = elementText(`<FP>A${ref}B</FP>`, 'FP');
+      expect(fragments.length, `${ref} must yield probe text`).toBeGreaterThan(0);
+      for (const fragment of fragments) {
+        expect(indexed, `${ref}: probe fragment must appear in the indexed text`).toContain(
+          fragment.replace(/\s+/g, ''),
+        );
+      }
+    }
   });
 });
