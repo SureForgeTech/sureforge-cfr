@@ -124,6 +124,15 @@ describe('corpus fidelity probe element patterns', () => {
     // Valid scalar values decode, extremes included:
     expect(elementText('<FP>A&#9;B</FP>', 'FP')).toEqual(['A B']);
     expect(elementText('<FP>A&#x10FFFF;B</FP>', 'FP')).toEqual(['A\u{10FFFF}B']);
+    // Case is significant, exactly as on the runtime side: a lowercase `x`
+    // and the lowercase predefined names only. Decoding `&#XA7;` or
+    // `&AMP;` here would produce a fragment the index does not hold —
+    // reported as a lost provision. Hex DIGITS, though, are case-
+    // insensitive on both sides (`&#xFF;` decodes in the runtime too).
+    expect(elementText('<FP>A&#XA7;B</FP>', 'FP')).toEqual(['A&#XA7;B']);
+    expect(elementText('<FP>A&AMP;B</FP>', 'FP')).toEqual(['A&AMP;B']);
+    expect(elementText('<FP>A&#xFF;B</FP>', 'FP')).toEqual(['AÿB']);
+    expect(elementText('<FP>A&#xa7;B</FP>', 'FP')).toEqual(['A§B']);
   });
 
   it('never throws on a crafted numeric reference', () => {
@@ -156,6 +165,9 @@ describe('corpus fidelity probe element patterns', () => {
       '&#xE000;',
       '&#x10FFFF;',
       '&#xA7;',
+      '&#XA7;',
+      '&AMP;',
+      '&#xFF;',
     ];
     for (const ref of refs) {
       const [section] = parseTitleXml(

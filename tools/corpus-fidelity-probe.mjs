@@ -164,9 +164,15 @@ function stripXmlTags(input) {
 
 function decodeXmlEntities(input) {
   return input.replace(
-    /&(?:#(\d+)|#x([0-9a-f]+)|(amp|lt|gt|quot|apos));/gi,
+    // Case matters here, and the runtime decoder (src/core/xml.ts,
+    // NUMERIC_ENTITY_RE) is the standard this probe measures against: a
+    // LOWERCASE `x` before the hex digits, hex digits in either case, and
+    // the five predefined names in lowercase only. A /i flag would decode
+    // `&#XA7;` and `&AMP;`, which the index keeps literal — and a fragment
+    // the index does not hold is reported as a lost provision.
+    /&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g,
     (match, dec, hex, named) => {
-      if (named !== undefined) return NAMED_XML_ENTITIES[named.toLowerCase()];
+      if (named !== undefined) return NAMED_XML_ENTITIES[named];
       const code = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
       // Every class below is measured against parseTitleXml, because the
       // probe's whole job is to say whether the INDEX kept this text: a
