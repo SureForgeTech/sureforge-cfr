@@ -1,10 +1,10 @@
 # cfr-free — Spec
 
-A self-hosted **38 CFR data service ("Titan")** plus an **MCP server**, TypeScript, vetted by local scanning gates (lint, strict TS, coverage floors, dependency audit + local security scanners).
+A self-hosted **Code of Federal Regulations (CFR) data service ("Titan")** plus an **MCP server**, TypeScript, vetted by local scanning gates (lint, strict TS, coverage floors, dependency audit + local security scanners).
 
 ## 1. Goals
 
-- Index all of Title 38 CFR locally (SQLite + FTS5) from the public eCFR API.
+- Index U.S. CFR titles locally (SQLite + FTS5) from the public eCFR API — defaulting to Title 38, with multi-title storage, sync (`CFR_TITLES`), title-scoped search (`title=N|all`), section reads, and export across Titles 1–50.
 - Expose the data two ways: an HTTP API (`serve`) and an MCP stdio server (`mcp`).
 - Zero-infrastructure runtime: Node ≥ 22.16 built-ins only (`node:sqlite`, `node:http`).
 - Local gates green: dependency audit clean, risky patterns lint-blocked, strict TS, high test coverage, low complexity.

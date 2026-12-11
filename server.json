@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.SureForgeTech/sureforge-cfr",
-  "title": "SureForge CFR (Title 38)",
-  "description": "Self-hosted, searchable index of US Title 38 CFR (veterans' benefits rules) built from eCFR.",
+  "title": "SureForge CFR",
+  "description": "Self-hosted, searchable index of U.S. CFR titles built from eCFR (Title 38 default, CFR_TITLES).",
   "repository": {
     "url": "https://github.com/SureForgeTech/sureforge-cfr",
     "source": "github"
