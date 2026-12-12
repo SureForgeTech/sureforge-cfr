@@ -159,6 +159,34 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<FP>A&amp;amp;B</FP>', 'FP')).toEqual(['A&amp;B']);
   });
 
+  it('drops a prohibited RAW reference but keeps one the named stage materialized', () => {
+    // Stage 0 (the parser's removal) sees the source text, so a raw `&#0;`
+    // goes — but `&amp;#0;` is not a raw reference until stage 1 resolves
+    // the name, and the runtime then KEEPS it literal: its
+    // decodeNumericEntities returns `match` for a prohibited code point.
+    // Dropping that would report a provision as lost while the index holds
+    // its text.
+    expect(elementText('<FP>A&amp;#0;B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A&amp;#1;B</FP>', 'FP')).toEqual(['A&#1;B']);
+    expect(elementText('<FP>A&amp;#x0;B</FP>', 'FP')).toEqual(['A&#x0;B']);
+    expect(elementText('<FP>A&amp;#55296;B</FP>', 'FP')).toEqual(['A&#55296;B']);
+    expect(elementText('<FP>A&#0;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#1;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#55296;B</FP>', 'FP')).toEqual(['AB']);
+  });
+
+  it('drops the NCR token forms the parser accepts', () => {
+    // The parser parses a numeric reference with parseInt, so `#X` selects
+    // radix 16, `# 1` skips leading whitespace and `#0x41` stops at the
+    // `x` — each resolves to a prohibited code point and is removed. The
+    // probe's own decoder (stage 2) deliberately does NOT match these forms,
+    // so stage 0 has to, or the fragment will not exist in the index.
+    expect(elementText('<FP>A&#X0;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#XD800;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&# 1;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#0x41;B</FP>', 'FP')).toEqual(['AB']);
+  });
+
   it('produces fragments the indexed text actually contains', () => {
     // The probe calls a provision intact only when its fragment appears in
     // section.text (the flat.includes comparison in the tool). This pins
@@ -187,6 +215,12 @@ describe('corpus fidelity probe element patterns', () => {
       '&amp;#60;',
       '&#38;#xA7;',
       '&amp;amp;',
+      '&amp;#0;',
+      '&amp;#55296;',
+      '&#X0;',
+      '&#XD800;',
+      '&# 1;',
+      '&#0x41;',
     ];
     for (const ref of refs) {
       const [section] = parseTitleXml(

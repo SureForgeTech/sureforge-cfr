@@ -177,44 +177,97 @@ function decodeNamedEntities(input) {
 }
 
 /**
- * Stage 2: numeric references, once, after the names are resolved — the
- * same shape as the runtime's `decodeNumericEntities`.
+ * The parser's `parseInt` codepoint extraction, behaviour for behaviour:
+ * `#x`/`#X` select radix 16, everything else radix 10 — and `parseInt` skips
+ * leading whitespace and stops at the first non-digit, so `# 1` is 1 and
+ * `#0x41` is 0. Returns undefined for NaN / out-of-range, which the parser
+ * leaves literal.
+ */
+function parseNcrCodePoint(token) {
+  const second = token.charCodeAt(1);
+  const cp =
+    second === 0x78 /* x */ || second === 0x58 /* X */
+      ? Number.parseInt(token.slice(2), 16)
+      : Number.parseInt(token.slice(1), 10);
+  if (Number.isNaN(cp) || cp < 0 || cp > 0x10ffff) return undefined;
+  return cp;
+}
+
+/**
+ * The set the parser REMOVES while parsing (its `_classifyNCR`, minimum
+ * `remove`): U+0000, the XML 1.0 restricted C0 controls, and surrogate
+ * halves. DEL/C1 and out-of-range are NOT in it — the parser leaves those
+ * literal, and so does the index.
+ */
+function parserRemoves(cp) {
+  if (cp === 0) return true;
+  if (cp >= 0xd800 && cp <= 0xdfff) return true;
+  return cp >= 0x01 && cp <= 0x1f && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d;
+}
+
+/**
+ * Stage 0: drop the prohibited RAW references, exactly as the parser does
+ * while parsing — and only those.
+ *
+ * This has to run BEFORE the named stage, because it must see the source
+ * text: `&amp;#0;` is not a raw `&#0;` (there is no `&#` sequence until the
+ * named stage materializes one), and the runtime keeps that materialized
+ * `&#0;` literal — `decodeNumericEntities` returns `match` for it. Dropping
+ * it here instead would report a provision as lost while the index holds its
+ * text. Conversely a raw `&#X0;`, `&# 1;` or `&#0x41;` IS removed by the
+ * parser (its `parseInt` accepts those token forms), so it must go here too.
+ */
+function dropProhibitedRawNcrs(input) {
+  if (!input.includes('&#')) return input;
+  // The capture must INCLUDE the `#`: parseNcrCodePoint mirrors the parser's
+  // token format (`#38`, `#x7F`, `#X41`), which is what decides the radix at
+  // token[1]. Capturing only `38` would read it as `#8`'s digits and drop
+  // perfectly valid references.
+  return input.replace(/&([^;]*);/g, (match, token) => {
+    if (!token.startsWith('#')) return match; // named or unknown: stage 1's job
+    const cp = parseNcrCodePoint(token);
+    return cp !== undefined && parserRemoves(cp) ? '' : match;
+  });
+}
+
+/**
+ * Stage 2: numeric references, once, after the names are resolved.
+ *
+ * This mirrors `decodeNumericEntities` in src/core/xml.ts line for line:
+ * decode a valid scalar, and otherwise RETURN THE REFERENCE UNCHANGED —
+ * this stage never drops anything. The dropping is stage 0's job (the
+ * parser's); a prohibited reference still present here was materialized by
+ * stage 1 and the index holds it as literal text, so dropping it would
+ * report a lost provision that was never lost. Keeping out-of-range values
+ * literal is also what stops String.fromCodePoint throwing RangeError on a
+ * crafted `&#999999999;`.
  */
 function decodeNumericEntities(input) {
+  if (!input.includes('&#')) return input;
   return input.replace(
-    // Case matters here, and the runtime decoder (src/core/xml.ts,
-    // NUMERIC_ENTITY_RE) is the standard this probe measures against: a
-    // LOWERCASE `x` before the hex digits, hex digits in either case. A /i
-    // flag would decode `&#XA7;`, which the index keeps literal — and a
-    // fragment the index does not hold is reported as a lost provision.
+    // Case matters, and src/core/xml.ts NUMERIC_ENTITY_RE is the standard:
+    // a LOWERCASE `x` before the hex digits, hex digits in either case. A /i
+    // flag would decode `&#XA7;`, which the index keeps literal.
     /&(?:#(\d+)|#x([0-9a-fA-F]+));/g,
     (match, dec, hex) => {
       const code = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
-      // Every class below is measured against parseTitleXml, because the
-      // probe's whole job is to say whether the INDEX kept this text: a
-      // class decoded here but dropped there (or the reverse) is reported
-      // as a lost provision that was never lost.
-      //
-      // The parser drops NUL, the other C0 controls and surrogate halves
-      // before the runtime decoder runs, so drop them here too.
-      if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return '';
-      if (code >= 0xd800 && code <= 0xdfff) return '';
-      // Out-of-range values, DEL and the C1 block reach the index as
-      // literal text (the runtime decoder refuses them), so keep the
-      // reference verbatim. This is also what stops String.fromCodePoint
-      // throwing: a crafted `&#999999999;` in a fetched document used to
-      // escape as RangeError out of a tool whose contract is to REPORT a
-      // parse failure, not to crash on one.
-      if (!Number.isInteger(code) || code > 0x10ffff || (code >= 0x7f && code <= 0x9f)) {
-        return match;
-      }
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) return match;
+      if (code >= 0xd800 && code <= 0xdfff) return match;
+      if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return match;
+      if (code >= 0x7f && code <= 0x9f) return match;
       return String.fromCodePoint(code);
     },
   );
 }
 
 function decodeXmlEntities(input) {
-  return decodeNumericEntities(decodeNamedEntities(input));
+  // Three stages, mirroring the runtime pipeline:
+  //   0. the parser's removal of prohibited RAW references — before any
+  //      decoding, so it sees the source text;
+  //   1. named entities once, while parsing;
+  //   2. numeric references once, post-parse: decode valid, keep the rest
+  //      literal (src/core/xml.ts `decodeNumericEntities`).
+  return decodeNumericEntities(decodeNamedEntities(dropProhibitedRawNcrs(input)));
 }
 
 /**
