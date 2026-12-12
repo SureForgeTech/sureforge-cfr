@@ -187,6 +187,31 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<FP>A&#0x41;B</FP>', 'FP')).toEqual(['AB']);
   });
 
+  it('finds a prohibited reference behind a bare ampersand, as the decoder does', () => {
+    // The decoder advances past a bare '&' and keeps scanning, so a
+    // prohibited reference after it is still removed. A single regex from
+    // the first '&' to the first ';' would swallow that reference and keep
+    // it — reporting a provision as lost while the index dropped it.
+    expect(elementText('<FP>A & B &#0;B</FP>', 'FP')).toEqual(['A & B B']);
+    expect(elementText('<FP>A &foo&#0;B</FP>', 'FP')).toEqual(['A &fooB']);
+    expect(elementText('<FP>A &amp&#0;B</FP>', 'FP')).toEqual(['A &ampB']);
+    expect(elementText('<FP>A & B &#55296;B</FP>', 'FP')).toEqual(['A & B B']);
+  });
+
+  it('honours the decoder 32-character token window', () => {
+    // No ';' within 32 characters of the '&' means the '&' is literal and
+    // the reference is never a token — so it stays, prohibited or not,
+    // well-formed or not. A token of exactly 32 characters is inside the
+    // window and IS processed.
+    const a31 = 'a'.repeat(31);
+    const a30 = 'a'.repeat(30);
+    const zeros37 = '0'.repeat(37);
+    expect(elementText(`<FP>A&#1${a31};B</FP>`, 'FP')).toEqual([`A&#1${a31};B`]);
+    expect(elementText(`<FP>A&#${zeros37}1;B</FP>`, 'FP')).toEqual([`A&#${zeros37}1;B`]);
+    expect(elementText(`<FP>A&#1${a30};B</FP>`, 'FP')).toEqual(['AB']);
+    expect(elementText(`<FP>A&#0${a30};B</FP>`, 'FP')).toEqual(['AB']);
+  });
+
   it('produces fragments the indexed text actually contains', () => {
     // The probe calls a provision intact only when its fragment appears in
     // section.text (the flat.includes comparison in the tool). This pins
@@ -221,6 +246,10 @@ describe('corpus fidelity probe element patterns', () => {
       '&#XD800;',
       '&# 1;',
       '&#0x41;',
+      '&foo&#0;',
+      `&#1${'a'.repeat(31)};`,
+      `&#${'0'.repeat(37)}1;`,
+      `&#1${'a'.repeat(30)};`,
     ];
     for (const ref of refs) {
       const [section] = parseTitleXml(

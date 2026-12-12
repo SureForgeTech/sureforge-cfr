@@ -206,28 +206,58 @@ function parserRemoves(cp) {
 }
 
 /**
- * Stage 0: drop the prohibited RAW references, exactly as the parser does
- * while parsing — and only those.
+ * Stage 0: drop the prohibited RAW references — a faithful port of the
+ * decoder's own scan loop (`@nodable/entities` `decode()`), which is what
+ * decides removal while parsing.
  *
- * This has to run BEFORE the named stage, because it must see the source
- * text: `&amp;#0;` is not a raw `&#0;` (there is no `&#` sequence until the
- * named stage materializes one), and the runtime keeps that materialized
- * `&#0;` literal — `decodeNumericEntities` returns `match` for it. Dropping
- * it here instead would report a provision as lost while the index holds its
- * text. Conversely a raw `&#X0;`, `&# 1;` or `&#0x41;` IS removed by the
- * parser (its `parseInt` accepts those token forms), so it must go here too.
+ * Three properties of that loop matter and are all reproduced here:
+ *
+ *  1. It looks for `;` inside a **32-character window** (`(j - i) <= 32`).
+ *     A longer reference is never a token at all, so it stays literal —
+ *     including well-formed long ones like `&#000…001;`.
+ *  2. When no `;` is found in that window it treats the `&` as literal and
+ *     advances **past the `&` only**, so a later `&…;` in the same text is
+ *     still scanned. A single regex from the first `&` to the first `;`
+ *     would swallow a prohibited reference sitting behind a bare `&`
+ *     (`A & B &#0;`) and silently keep it.
+ *  3. It only ever removes a `#`-token whose code point is prohibited
+ *     (`_classifyNCR` → `remove`); everything else advances past the `&`
+ *     and is left for stage 1 (names) and stage 2 (valid numeric).
+ *
+ * This must run BEFORE the named stage so it still sees the source text:
+ * `&amp;#0;` is not a raw `&#0;` until stage 1 materializes one, and the
+ * runtime then keeps that materialized reference literal.
  */
 function dropProhibitedRawNcrs(input) {
   if (!input.includes('&#')) return input;
-  // The capture must INCLUDE the `#`: parseNcrCodePoint mirrors the parser's
-  // token format (`#38`, `#x7F`, `#X41`), which is what decides the radix at
-  // token[1]. Capturing only `38` would read it as `#8`'s digits and drop
-  // perfectly valid references.
-  return input.replace(/&([^;]*);/g, (match, token) => {
-    if (!token.startsWith('#')) return match; // named or unknown: stage 1's job
-    const cp = parseNcrCodePoint(token);
-    return cp !== undefined && parserRemoves(cp) ? '' : match;
-  });
+  let out = '';
+  let last = 0; // start of the next unprocessed literal chunk
+  let i = 0;
+  const len = input.length;
+  while (i < len) {
+    if (input.charCodeAt(i) !== 38 /* '&' */) {
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < len && input.charCodeAt(j) !== 59 /* ';' */ && j - i <= 32) j += 1;
+    if (j >= len || input.charCodeAt(j) !== 59) {
+      i += 1; // no ';' in the window: the '&' is literal, rescan after it
+      continue;
+    }
+    const token = input.slice(i + 1, j);
+    if (token.length > 0 && token.charCodeAt(0) === 35 /* '#' */) {
+      const cp = parseNcrCodePoint(token);
+      if (cp !== undefined && parserRemoves(cp)) {
+        out += input.slice(last, i);
+        last = j + 1; // drop '&token;' entirely
+        i = j + 1;
+        continue;
+      }
+    }
+    i += 1; // not a removable numeric ref: advance past the '&' only
+  }
+  return out + input.slice(last);
 }
 
 /**
