@@ -439,6 +439,46 @@ disorders?"_, _"Search Title 38 for traumatic brain injury compensation."_, or
 (when additional titles are synced via `CFR_TITLES`) _"Search Title 32 for
 records access."_
 
+### Install into an editor (`mcp install`)
+
+`cfr-free mcp install` writes the entry into the client's own config file,
+merging with whatever is already there and refusing (exit 5) a file it
+cannot parse:
+
+```bash
+cfr-free mcp install --client vscode     # just the project's .vscode/mcp.json
+cfr-free mcp install --client all        # cursor, claude, windsurf, vscode
+```
+
+The tested configuration path for VS Code is the editor-managed
+**`.vscode/mcp.json`** in the project root. It takes a top-level `servers`
+with a `type` on each entry — not the `mcpServers` shape the other clients
+read:
+
+```json
+{
+  "servers": {
+    "cfr-free": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "cfr-free@latest", "mcp"]
+    }
+  }
+}
+```
+
+Cursor (`.cursor/mcp.json`), Claude Desktop and Windsurf keep the
+`mcpServers` shape shown in _Use with Claude (MCP)_ above, with no `type`
+on the entry.
+
+What the tests cover: `test/mcp-install.test.ts` asserts the exact shape
+each of these paths is written with — a fresh file, a merge into an
+existing one (foreign entries and any other top-level keys survive), and
+the refusals. These are fixture checks against the written bytes. What they
+do not cover: loading the result in a running editor — no VS Code or other
+MCP client is launched by the suite, so the file format is asserted from
+the written JSON only, not validated live in an editor.
+
 ### MCP tools
 
 | Tool                 | Arguments                                                             | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

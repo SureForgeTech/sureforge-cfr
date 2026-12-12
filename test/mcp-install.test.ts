@@ -700,4 +700,111 @@ describe('mcp-install', () => {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
+
+  // VS Code's editor-managed `.vscode/mcp.json` does not read the
+  // `mcpServers` shape the other clients do: it takes a top-level `servers`
+  // with a `type` on each entry. These are FIXTURE checks — they assert the
+  // bytes the installer writes; no editor is launched to load them.
+
+  it('creates .vscode/mcp.json with top-level servers and type stdio', () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-vscode-'));
+    try {
+      const target = path.join(tempDir, '.vscode', 'mcp.json');
+      const result = installClientConfig('vscode', target);
+      expect(result.status).toBe('created');
+
+      const content = JSON.parse(readFileSync(target, 'utf8')) as Record<string, unknown>;
+      // Exactly one top-level key: `servers`, and no `mcpServers`.
+      expect(Object.keys(content)).toEqual(['servers']);
+      expect(content['mcpServers']).toBeUndefined();
+      const servers = content['servers'] as Record<string, unknown>;
+      const entry = servers['cfr-free'] as Record<string, unknown>;
+      expect(entry['type']).toBe('stdio');
+      expect(entry).toEqual({
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', 'cfr-free@latest', 'mcp'],
+      });
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('merges into an existing .vscode/mcp.json and keeps its other keys', () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-vscode-merge-'));
+    try {
+      const target = path.join(tempDir, '.vscode', 'mcp.json');
+      mkdirSync(path.dirname(target), { recursive: true });
+      const inputs = [{ type: 'promptString', id: 'who' }];
+      const original = {
+        inputs,
+        servers: { foreign: { type: 'http', url: 'https://example.invalid/mcp' } },
+        mcpServers: { stale: { command: 'stale-cmd' } },
+      };
+      writeFileSync(target, JSON.stringify(original, null, 2) + '\n', 'utf8');
+
+      expect(installClientConfig('vscode', target).status).toBe('updated');
+
+      const content = JSON.parse(readFileSync(target, 'utf8')) as Record<string, unknown>;
+      const servers = content['servers'] as Record<string, unknown>;
+      expect(servers['foreign']).toEqual({ type: 'http', url: 'https://example.invalid/mcp' });
+      expect(servers['cfr-free']).toEqual({
+        type: 'stdio',
+        command: 'npx',
+        args: ['-y', 'cfr-free@latest', 'mcp'],
+      });
+      // The stale block under the OTHER key is neither merged into nor
+      // dropped: only the key this client reads is written.
+      expect(content['mcpServers']).toEqual({ stale: { command: 'stale-cmd' } });
+      expect(content['inputs']).toEqual(inputs);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the type-less mcpServers shape for cursor, claude and windsurf', () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-others-'));
+    try {
+      for (const client of ['cursor', 'claude', 'windsurf'] as const) {
+        const target = path.join(tempDir, `${client}.json`);
+        expect(installClientConfig(client, target).status).toBe('created');
+
+        const content = JSON.parse(readFileSync(target, 'utf8')) as Record<string, unknown>;
+        expect(Object.keys(content)).toEqual(['mcpServers']);
+        expect(content['servers']).toBeUndefined();
+        const servers = content['mcpServers'] as Record<string, unknown>;
+        const entry = servers['cfr-free'] as Record<string, unknown>;
+        expect(entry).toEqual({ command: 'npx', args: ['-y', 'cfr-free@latest', 'mcp'] });
+        expect(entry).not.toHaveProperty('type');
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a .vscode/mcp.json whose servers is not an object', () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-vscode-bad-'));
+    try {
+      const target = path.join(tempDir, '.vscode', 'mcp.json');
+      mkdirSync(path.dirname(target), { recursive: true });
+      for (const original of ['{"servers":[]}\n', '{"servers":null}\n', '{"servers":"vscode"}\n']) {
+        writeFileSync(target, original, 'utf8');
+
+        let caught: unknown;
+        try {
+          installClientConfig('vscode', target);
+        } catch (error) {
+          caught = error;
+        }
+        expect(caught).toBeInstanceOf(CommandError);
+        expect((caught as CommandError).exitCode).toBe(EXIT.REFUSED);
+        // The message names the offending key, so the reader knows which
+        // block in which file to fix.
+        expect((caught as CommandError).message).toContain('"servers"');
+        expect(readFileSync(target, 'utf8')).toBe(original);
+      }
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
 });
