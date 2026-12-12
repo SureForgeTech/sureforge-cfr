@@ -144,6 +144,21 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<FP>A&#55296;B</FP>', 'FP')).toEqual(['AB']);
   });
 
+  it('decodes named entities before numeric ones, exactly as the runtime does', () => {
+    // The runtime resolves names while parsing and THEN runs its numeric
+    // decoder once over the result (src/core/xml.ts). Order is the whole
+    // point, and both directions are pinned here:
+    expect(elementText('<FP>A&amp;#xA7;B</FP>', 'FP')).toEqual(['A§B']);
+    expect(elementText('<FP>A&amp;#60;B</FP>', 'FP')).toEqual(['A<B']);
+    // ...while a numeric reference that is only ESCAPED must not be decoded
+    // twice: the runtime's single numeric pass turns `&#38;` into `&` and
+    // leaves `#xA7;` untouched, so the result stays `&#xA7;`. Re-running
+    // the numeric pass would produce § here and diverge from the index.
+    expect(elementText('<FP>A&#38;#xA7;B</FP>', 'FP')).toEqual(['A&#xA7;B']);
+    // One named pass only: `&amp;amp;` resolves to `&amp;`, not to `&`.
+    expect(elementText('<FP>A&amp;amp;B</FP>', 'FP')).toEqual(['A&amp;B']);
+  });
+
   it('produces fragments the indexed text actually contains', () => {
     // The probe calls a provision intact only when its fragment appears in
     // section.text (the flat.includes comparison in the tool). This pins
@@ -168,6 +183,10 @@ describe('corpus fidelity probe element patterns', () => {
       '&#XA7;',
       '&AMP;',
       '&#xFF;',
+      '&amp;#xA7;',
+      '&amp;#60;',
+      '&#38;#xA7;',
+      '&amp;amp;',
     ];
     for (const ref of refs) {
       const [section] = parseTitleXml(

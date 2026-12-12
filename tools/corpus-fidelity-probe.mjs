@@ -162,17 +162,33 @@ function stripXmlTags(input) {
   return out;
 }
 
-function decodeXmlEntities(input) {
+/**
+ * Stage 1: the five predefined names, once, case-sensitively.
+ *
+ * This mirrors the runtime's own first stage — fast-xml-parser resolves the
+ * named entities while parsing — and the order matters: `&amp;#xA7;` has to
+ * become `&#xA7;` here before stage 2 can see a numeric reference at all.
+ * A single combined pass cannot do that (it consumes `&amp;` and stops), and
+ * re-running the NUMERIC pass twice would break `&#38;#xA7;`, which the
+ * runtime leaves as `&#xA7;`.
+ */
+function decodeNamedEntities(input) {
+  return input.replace(/&(amp|lt|gt|quot|apos);/g, (_all, name) => NAMED_XML_ENTITIES[name]);
+}
+
+/**
+ * Stage 2: numeric references, once, after the names are resolved — the
+ * same shape as the runtime's `decodeNumericEntities`.
+ */
+function decodeNumericEntities(input) {
   return input.replace(
     // Case matters here, and the runtime decoder (src/core/xml.ts,
     // NUMERIC_ENTITY_RE) is the standard this probe measures against: a
-    // LOWERCASE `x` before the hex digits, hex digits in either case, and
-    // the five predefined names in lowercase only. A /i flag would decode
-    // `&#XA7;` and `&AMP;`, which the index keeps literal — and a fragment
-    // the index does not hold is reported as a lost provision.
-    /&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g,
-    (match, dec, hex, named) => {
-      if (named !== undefined) return NAMED_XML_ENTITIES[named];
+    // LOWERCASE `x` before the hex digits, hex digits in either case. A /i
+    // flag would decode `&#XA7;`, which the index keeps literal — and a
+    // fragment the index does not hold is reported as a lost provision.
+    /&(?:#(\d+)|#x([0-9a-fA-F]+));/g,
+    (match, dec, hex) => {
       const code = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
       // Every class below is measured against parseTitleXml, because the
       // probe's whole job is to say whether the INDEX kept this text: a
@@ -195,6 +211,10 @@ function decodeXmlEntities(input) {
       return String.fromCodePoint(code);
     },
   );
+}
+
+function decodeXmlEntities(input) {
+  return decodeNumericEntities(decodeNamedEntities(input));
 }
 
 /**
