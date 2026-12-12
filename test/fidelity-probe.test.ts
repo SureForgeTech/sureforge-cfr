@@ -18,7 +18,7 @@ import { parseTitleXml } from '../src/core/xml.js';
 
 interface ProbeModule {
   ELEMENT_PATTERNS: Record<string, RegExp>;
-  elementText: (block: string, tag: string) => string[];
+  elementText: (block: string, tag: string, options?: { xmlVersion?: number }) => string[];
 }
 
 // The probe is a plain .mjs tool with no type declarations, and this
@@ -212,6 +212,42 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText(`<FP>A&#0${a30};B</FP>`, 'FP')).toEqual(['AB']);
   });
 
+  it('keeps CDATA content literal, as the parser folds it into the text', () => {
+    // CDATA is literal by definition: the parser copies it verbatim and
+    // makes it its own text run, so `A<![CDATA[x]]>B` indexes as A, x, B —
+    // erasing it (the old strip treated the whole construct as a tag)
+    // reported a provision as lost while the index held every character.
+    expect(elementText('<FP>A<![CDATA[x]]>B</FP>', 'FP')).toEqual(['AxB']);
+    expect(elementText('<FP>A<![CDATA[&#0;]]>B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A<![CDATA[&amp;]]>B</FP>', 'FP')).toEqual(['A&amp;B']);
+    expect(elementText('<FP>A<![CDATA[]]>B</FP>', 'FP')).toEqual(['AB']);
+  });
+
+  it('decodes one text run at a time, never across a tag boundary', () => {
+    // The parser decodes each contiguous run separately, so a reference cut
+    // in half by markup is never a token for it: `A&#0<E/>;B` indexes as
+    // `A&#0;B`. Strip-then-decode saw a whole `&#0;`, dropped it, and
+    // reported the provision lost.
+    expect(elementText('<FP>A&#0<E/>;B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A&<E/>#0;B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A&#x0<E/>;B</FP>', 'FP')).toEqual(['A&#x0;B']);
+    // A complete reference after the tag is still resolved normally.
+    expect(elementText('<FP>A<E/>B&#0;</FP>', 'FP')).toEqual(['AB']);
+  });
+
+  it("honours the document's declared XML version", () => {
+    // XML 1.0: a C0 control written as an NCR is prohibited and removed.
+    expect(elementText('<FP>A&#1;B</FP>', 'FP')).toEqual(['AB']);
+    // XML 1.1 lifts exactly that rule, so the reference stays literal —
+    // mirroring the parser's version-gated _classifyNCR.
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['A&#1;B']);
+    // Null and surrogate halves stay prohibited in BOTH versions, and a
+    // valid reference decodes in both.
+    expect(elementText('<FP>A&#0;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['AB']);
+    expect(elementText('<FP>A&#55296;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['AB']);
+    expect(elementText('<FP>A&#xA7;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['A§B']);
+  });
+
   it('produces fragments the indexed text actually contains', () => {
     // The probe calls a provision intact only when its fragment appears in
     // section.text (the flat.includes comparison in the tool). This pins
@@ -250,6 +286,9 @@ describe('corpus fidelity probe element patterns', () => {
       `&#1${'a'.repeat(31)};`,
       `&#${'0'.repeat(37)}1;`,
       `&#1${'a'.repeat(30)};`,
+      '<![CDATA[x]]>',
+      '<![CDATA[&#0;]]>',
+      '&#0<E/>;',
     ];
     for (const ref of refs) {
       const [section] = parseTitleXml(
