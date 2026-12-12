@@ -73,6 +73,29 @@ const MCP_ENTRY = {
   args: ['-y', 'cfr-free@latest', 'mcp'],
 };
 
+/**
+ * The top-level key this client keeps its server entries under.
+ *
+ * Cursor, Claude Desktop and Windsurf read `mcpServers`. VS Code's
+ * editor-managed `.vscode/mcp.json` instead reads a top-level `servers`, and
+ * each entry there carries a `type` — so one shared `mcpServers` writer wrote
+ * a file VS Code does not read. The installer writes the key the CLIENT
+ * reads, and the refusal below names whichever key it found.
+ */
+function serverEntriesKey(client: SupportedClient): string {
+  return client === 'vscode' ? 'servers' : 'mcpServers';
+}
+
+/**
+ * The `cfr-free` entry in the shape this client expects.
+ *
+ * VS Code requires `type: "stdio"` inside the entry; the other clients take
+ * an entry without it and keep the exact shape (and key) they had before.
+ */
+function serverEntry(client: SupportedClient): Record<string, unknown> {
+  return client === 'vscode' ? { type: 'stdio', ...MCP_ENTRY } : MCP_ENTRY;
+}
+
 /** Determine target config paths for each supported client. */
 export function clientConfigPath(
   client: SupportedClient,
@@ -135,9 +158,13 @@ export function formatMcpSnippet(): string {
  * The installer only ever rewrites a config it can understand.
  *
  * @throws {CommandError} (exit 5) when a file exists but is unreadable,
- *   not valid UTF-8, invalid JSON, or not a JSON object.
+ *   not valid UTF-8, invalid JSON, not a JSON object, or has a non-object
+ *   entry key for this client.
  */
-function readExistingConfig(targetPath: string): Record<string, unknown> | null {
+function readExistingConfig(
+  targetPath: string,
+  entriesKey: string,
+): Record<string, unknown> | null {
   let bytes: Buffer;
   try {
     bytes = readFileSync(targetPath);
@@ -181,17 +208,17 @@ function readExistingConfig(targetPath: string): Record<string, unknown> | null 
     );
   }
   const config = parsed as Record<string, unknown>;
-  // The same rule one level down: entries live under `mcpServers`, so a
-  // non-object there means the entries cannot be merged — rewriting would
-  // delete them. Checking it here keeps every "cannot understand" reason in
-  // one place.
-  const servers = config['mcpServers'];
+  // The same rule one level down: entries live under THIS client's key
+  // (`servers` for VS Code, `mcpServers` for the rest), so a non-object there
+  // means the entries cannot be merged — rewriting would delete them.
+  // Checking it here keeps every "cannot understand" reason in one place.
+  const servers = config[entriesKey];
   if (
     servers !== undefined &&
     (servers === null || typeof servers !== 'object' || Array.isArray(servers))
   ) {
     throw new CommandError(
-      `${targetPath} has a non-object "mcpServers" — refusing to overwrite it; remove the file and re-run`,
+      `${targetPath} has a non-object "${entriesKey}" — refusing to overwrite it; remove the file and re-run`,
       EXIT.REFUSED,
     );
   }
@@ -200,22 +227,26 @@ function readExistingConfig(targetPath: string): Record<string, unknown> | null 
 
 /** Install or update MCP server config for the given client. */
 export function installClientConfig(
-  _client: SupportedClient,
+  client: SupportedClient,
   targetPath: string,
 ): { updated: boolean; status: 'updated' | 'created' } {
-  const existing = readExistingConfig(targetPath);
+  const entriesKey = serverEntriesKey(client);
+  const existing = readExistingConfig(targetPath, entriesKey);
   const isCreated = existing === null;
   const config: Record<string, unknown> = existing ?? {};
 
-  const mcpServers =
-    config['mcpServers'] &&
-    typeof config['mcpServers'] === 'object' &&
-    !Array.isArray(config['mcpServers'])
-      ? (config['mcpServers'] as Record<string, unknown>)
+  const servers =
+    config[entriesKey] &&
+    typeof config[entriesKey] === 'object' &&
+    !Array.isArray(config[entriesKey])
+      ? (config[entriesKey] as Record<string, unknown>)
       : {};
 
-  mcpServers['cfr-free'] = MCP_ENTRY;
-  config['mcpServers'] = mcpServers;
+  // Only THIS client's key is written: a stale or foreign key left in the
+  // file (an `mcpServers` block in a `.vscode/mcp.json`, say) is kept as it
+  // is rather than merged into or dropped.
+  servers['cfr-free'] = serverEntry(client);
+  config[entriesKey] = servers;
 
   const mode = isCreated ? undefined : writableMode(targetPath);
   const parentDir = path.dirname(targetPath);
