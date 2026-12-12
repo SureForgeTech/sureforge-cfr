@@ -11,8 +11,10 @@ info:
   version: 0.1.0 # keep in sync with package.json
   license: { identifier: Apache-2.0 }
   description: |
-    GET-only JSON surface over the local Title 38 index (plus `/api/v1/diff`
-    and `/api/v1/redline`, the two routes that fetch from eCFR on demand
+    GET-only JSON surface over the local CFR index (Title 38 by default;
+    additional synced titles via `title=N|all` on search and `title=N` (or an
+    explicit `<N> CFR …` citation) on section reads; plus `/api/v1/diff` and
+    `/api/v1/redline`, the two Title 38 routes that fetch from eCFR on demand
     instead of reading the index). Design authority:
     [docs/SPEC.md §5](docs/SPEC.md#5-titan-http-api-get-only-json-bind-127001).
     No request bodies, no auth (loopback bind by default; `CFR_ALLOW_REMOTE=1`
