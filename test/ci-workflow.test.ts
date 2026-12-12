@@ -92,6 +92,7 @@ const PINNED_ACTION = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/;
 const ALLOWED_ACTIONS = new Set([
   'actions/attest-build-provenance',
   'actions/checkout',
+  'actions/download-artifact',
   'actions/setup-node',
   'actions/upload-artifact',
   'aquasecurity/trivy-action',
@@ -986,17 +987,40 @@ describe('the workflow files — what the merge gate runs', () => {
     ).toBe('0');
   });
 
-  it('runs the release guard in EVERY job that publishes a tarball', () => {
-    // The npm job is disabled today — its trusted-publishing variable does
-    // not exist — so the tarball people actually download is made by the
-    // GitHub release job. A guard in the disabled job guards nothing.
-    for (const key of ['github-release', 'publish-npm']) {
-      const job = jobOf(release, key);
-      expect(job, `release.yml has no \`${key}\` job`).toBeDefined();
-      const runs = (job?.steps ?? []).map((step) => step.run ?? '').join('\n');
-      expect(runs, `release.yml: job \`${key}\` does not verify the packed tarball`).toContain(
-        'verify-packed.mjs',
-      );
+  it('publishes the tarball verified in the shared release gate', () => {
+    const gate = jobOf(release, 'ci');
+    const steps = gate?.steps ?? [];
+    const packGuard = steps.findIndex((step) => step.run?.includes('verify-packed.mjs'));
+    const consumerCheck = steps.findIndex((step) => step.run?.includes('npm run verify:consumer'));
+    const upload = steps.findIndex((step) => step.uses?.startsWith('actions/upload-artifact@'));
+    expect(packGuard).toBeGreaterThanOrEqual(0);
+    expect(consumerCheck).toBeGreaterThan(packGuard);
+    expect(steps[consumerCheck]?.run).toContain('npm pack --ignore-scripts');
+    expect(upload).toBeGreaterThan(consumerCheck);
+    expect(steps[upload]?.with.name).toBe('verified-npm-package-${{ github.run_attempt }}');
+    expect(steps[upload]?.with.path).toBe('release-artifacts/');
+    expect(steps[upload]?.with['if-no-files-found']).toBe('error');
+  });
+
+  it.each(['github-release', 'publish-npm'])('%s publishes from the shared artifact', (key) => {
+    const steps = jobOf(release, key)?.steps ?? [];
+    const download = steps.findIndex((step) => step.uses?.startsWith('actions/download-artifact@'));
+    expect(download).toBeGreaterThanOrEqual(0);
+    expect(steps[download]?.with).toMatchObject({
+      'artifact-ids': '${{ needs.ci.outputs.package-artifact-id }}',
+      path: 'release-artifacts/',
+    });
+    const runs = steps
+      .slice(download + 1)
+      .map((step) => step.run ?? '')
+      .join('\n');
+    if (key === 'github-release') {
+      expect(runs).toMatch(/gh release create[\s\S]*?"release-artifacts\/cfr-free-.*?\.tgz"/);
+      expect(runs).toContain('release-artifacts/sbom.cdx.json');
+    } else {
+      const publish = 'npm publish "./release-artifacts/cfr-free-${GITHUB_REF_NAME#v}.tgz"';
+      expect(runs.split('\n')).toContain(publish + ' --dry-run --provenance');
+      expect(runs.split('\n')).toContain(publish + ' --provenance');
     }
   });
 });

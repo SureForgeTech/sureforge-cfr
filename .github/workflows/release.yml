@@ -20,6 +20,8 @@ jobs:
     name: full CI gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      package-artifact-id: ${{ steps.upload-package.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,6 +58,24 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@914e7df21a07ef503a81201c76d2b11c789d3fca # v1.7.12
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - run: npm run ci
+      - name: Verify the packed executable, imports and runtime assets
+        run: node scripts/verify-packed.mjs
+      - name: Pack and verify the release tarball
+        run: |
+          PKG="$(node -p "require('./package.json').version")"
+          TAG="${GITHUB_REF_NAME#v}"
+          test "$TAG" = "$PKG" || { echo "tag v$TAG != package.json $PKG — bump package.json before tagging"; exit 1; }
+          mkdir release-artifacts
+          npm pack --ignore-scripts --pack-destination release-artifacts
+          npm run verify:consumer -- "release-artifacts/cfr-free-${PKG}.tgz" release-artifacts/sbom.cdx.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload-package
+        with:
+          # A full rerun uploads a new artifact. Publisher-only reruns can
+          # still use the artifact ID from the last successful CI attempt.
+          name: verified-npm-package-${{ github.run_attempt }}
+          path: release-artifacts/
+          if-no-files-found: error
 
   container-e2e:
     name: container e2e (live sync + serve + mcp)
@@ -143,17 +163,8 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
-  # A GitHub Release with the packed tarball attached.
-  #
-  # Why this exists: the npm publish below is gated behind an operator-only
-  # trusted-publishing registration, so a tag publishes an image to GHCR and
-  # nothing else. The repository had TWO tags and NO GitHub releases, so the
-  # releases page was empty and there was no downloadable artifact at all —
-  # the one install route that needs neither a registry nor a compiler.
-  #
-  # The tarball is the same `npm pack` output the npm job publishes, so the
-  # two cannot drift. It is attached to the tag, and the release notes are
-  # generated from the commits since the previous tag.
+  # Attach the verified tarball and consumer SBOM even when npm publishing
+  # is disabled. The release notes cover commits since the previous tag.
   github-release:
     name: GitHub release with the tarball
     needs: [ci, container-e2e]
@@ -165,29 +176,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the previous tag is needed for the release notes
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run build
-      - name: verify the tarball will carry everything the program reads
-        # This is the job that publishes the tarball people download, so
-        # this is where the check has to be. (The npm job runs the same
-        # script; a check that only guards a job that never runs guards
-        # nothing.)
-        run: node scripts/verify-packed.mjs
-      - name: pack the tarball
-        run: |
-          PKG="$(node -p "require('./package.json').version")"
-          TAG="${GITHUB_REF_NAME#v}"
-          test "$TAG" = "$PKG" || { echo "tag v$TAG != package.json $PKG — bump package.json before tagging"; exit 1; }
-          npm pack --pack-destination ./
+          artifact-ids: ${{ needs.ci.outputs.package-artifact-id }}
+          path: release-artifacts/
       - name: publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PKG="$(node -p "require('./package.json').version")"
+          PKG="${GITHUB_REF_NAME#v}"
           PREV="$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
           # The range can legitimately be EMPTY — a first release tagged on
           # the root commit has no commits after it — and an empty range
@@ -244,13 +241,14 @@ jobs:
             --verify-tag \
             --title "cfr-free ${GITHUB_REF_NAME}" \
             --notes-file release-notes.md \
-            "cfr-free-${PKG}.tgz"
+            "release-artifacts/cfr-free-${PKG}.tgz" \
+            release-artifacts/sbom.cdx.json
 
   # Preserved invariants for publish-npm (HIGH-risk release infra; do not remove):
   # - activation gate: `if: vars.NPM_TRUSTED_PUBLISHING == 'true'` (publishing stays disabled until operator sets it)
   # - dependency: `needs: [ci]`
   # - permissions block: contents: read, id-token: write
-  # - tag/package version match step
+  # - tag/package version match in the `ci` job that produces the tarball
   # - `--provenance` on both the dry-run and the real publish
   # Activation gate (operator-only): set repo variable NPM_TRUSTED_PUBLISHING=true
   # AND register the trusted publisher on npmjs.com for this package: GitHub Actions
@@ -265,32 +263,15 @@ jobs:
       contents: read
       id-token: write # npm trusted publishing (OIDC) — no token secret
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # Full history AND tags: this job runs a step of `npm run ci`
-          # (`npm run build`), and every job that runs a gate step must
-          # check out with the tags the release guard reads.
-          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org/
-          cache: npm
-      # --ignore-scripts: the package's `prepare` script builds, and this
-      # job builds explicitly on the next line — running it during install
-      # would build twice.
-      - run: npm ci --ignore-scripts
-      - run: npm run build
-      - name: tag/package version match
-        run: |
-          TAG="${GITHUB_REF_NAME#v}"
-          PKG="$(node -p "require('./package.json').version")"
-          test "$TAG" = "$PKG" || { echo "tag v$TAG != package.json $PKG — bump package.json before tagging"; exit 1; }
-      - name: verify packed executable, imports and runtime assets
-        run: node scripts/verify-packed.mjs
-      - name: executable smoke
-        run: node dist/cli.js --help
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.ci.outputs.package-artifact-id }}
+          path: release-artifacts/
       - name: publish (dry-run first)
-        run: npm publish --dry-run --provenance
+        run: npm publish "./release-artifacts/cfr-free-${GITHUB_REF_NAME#v}.tgz" --dry-run --provenance
       - name: publish
-        run: npm publish --provenance
+        run: npm publish "./release-artifacts/cfr-free-${GITHUB_REF_NAME#v}.tgz" --provenance

@@ -784,14 +784,13 @@ describe('the release workflow', () => {
   });
 
   it('attaches the tarball the npm job would publish', () => {
-    // Both jobs must pack the SAME artifact, or the release and the
-    // registry could ship different bytes.
-    //
     // The assertion is scoped to the `gh release create` invocation, not to
     // the file: the same filename also appears in the release notes, and a
     // plain `toContain` would stay green if the UPLOAD argument were
     // renamed while the documentation kept the name.
-    expect(workflow).toMatch(/\n\s+gh release create[\s\S]*?\n\s*"cfr-free-\$\{PKG\}\.tgz"/);
+    expect(workflow).toMatch(
+      /\n\s+gh release create[\s\S]*?\n\s*"release-artifacts\/cfr-free-\$\{PKG\}\.tgz"/,
+    );
   });
 
   it('will not create a tag that is missing', () => {
@@ -810,13 +809,7 @@ describe('the release workflow', () => {
   });
 
   it('refuses to release a tag that disagrees with the manifest', () => {
-    // The same guard the npm job uses: the tag and package.json must agree,
-    // or the release would carry a version the manifest does not claim.
-    //
-    // Scoped to THIS job: the npm job carries the identical message, so a
-    // whole-file `toContain` would stay green if this job's guard were
-    // deleted outright.
-    const job = workflow.match(/\n {2}github-release:[\s\S]*?(?=\n {2}[a-z-]+:|\n {2}# Preserved)/);
+    const job = workflow.match(/\n {2}ci:[\s\S]*?(?=\n {2}container-e2e:)/);
     expect(job).not.toBeNull();
     expect(job?.[0]).toContain('bump package.json before tagging');
   });
