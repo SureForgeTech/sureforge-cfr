@@ -19,6 +19,7 @@ import { parseTitleXml } from '../src/core/xml.js';
 interface ProbeModule {
   ELEMENT_PATTERNS: Record<string, RegExp>;
   elementText: (block: string, tag: string, options?: { xmlVersion?: number }) => string[];
+  declaredXmlVersion: (xml: string) => number;
 }
 
 // The probe is a plain .mjs tool with no type declarations, and this
@@ -28,7 +29,7 @@ interface ProbeModule {
 // interface above instead. Do NOT inline this back into a literal import.
 const PROBE_SPECIFIER = '../tools/corpus-fidelity-probe.mjs';
 const probe = (await import(PROBE_SPECIFIER)) as ProbeModule;
-const { ELEMENT_PATTERNS, elementText } = probe;
+const { ELEMENT_PATTERNS, elementText, declaredXmlVersion } = probe;
 
 describe('corpus fidelity probe element patterns', () => {
   it('matches the exact tag, with and without attributes', () => {
@@ -246,6 +247,64 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<FP>A&#0;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['AB']);
     expect(elementText('<FP>A&#55296;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['AB']);
     expect(elementText('<FP>A&#xA7;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['A§B']);
+  });
+
+  it('decodes at the granularity the class renders at', () => {
+    // renderBlock joins CITA/P/SECAUTH/HD2/table cells into one string and
+    // runs the numeric pass once over it; FP and EXTRACT render per text
+    // node. A reference that spans a run boundary therefore resolves for
+    // the joined class and stays literal for the per-node one — decoding at
+    // the wrong granularity reports a provision lost on either side.
+    expect(elementText('<CITA>A&<E/>#65;B</CITA>', 'CITA')).toEqual(['AAB']);
+    expect(elementText('<NOTE>A<![CDATA[x&]]>#65;B</NOTE>', 'NOTE')).toEqual(['AxAB']);
+    expect(elementText('<FP>A&<E/>#65;B</FP>', 'FP')).toEqual(['A&#65;B']);
+    expect(elementText('<FP>A<![CDATA[x&]]>#65;B</FP>', 'FP')).toEqual(['Ax&#65;B']);
+    // A block child forces renderBlock's per-node fallthrough even for NOTE.
+    expect(elementText('<NOTE><P>p</P>A&#65;B</NOTE>', 'NOTE')).toEqual(['pAAB']);
+  });
+
+  it('reads the declared XML version the way the parser normalises it', () => {
+    // Only 1.1 lifts the C0 rule; 1.01, 2.0 and garbage normalise to 1.0.
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: 1.01 })).toEqual(['AB']);
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: 2.0 })).toEqual(['AB']);
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['A&#1;B']);
+    // Any processing instruction carrying the attribute sets it, with spaces
+    // allowed around '=', and a non-numeric value falls back to 1.0.
+    expect(declaredXmlVersion('<?foo version = "1.1"?><x/>')).toBe(1.1);
+    expect(declaredXmlVersion('<?xml version="1.01"?><x/>')).toBe(1.0);
+    expect(declaredXmlVersion('<?xml version="garbage"?><x/>')).toBe(1.0);
+    expect(declaredXmlVersion('<x/>')).toBe(1.0);
+    // ...and through the document path, not just the option.
+    const doc =
+      '<?foo version = "1.1"?><DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD><FP>A&#1;B</FP></DIV8>';
+    const [section] = parseTitleXml(doc);
+    expect(section?.text).toContain('A&#1;B');
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: declaredXmlVersion(doc) })).toEqual([
+      'A&#1;B',
+    ]);
+  });
+
+  it('consumes comments, PIs and quoted attributes the way the parser does', () => {
+    // A '>' inside a comment or a quoted attribute value is not the end of
+    // the construct; the parser reads to '-->' / the closing quote.
+    expect(elementText('<NOTE>A<!-- a > b -->B</NOTE>', 'NOTE')).toEqual(['AB']);
+    expect(elementText('<NOTE>A<?pi x?>B</NOTE>', 'NOTE')).toEqual(['AB']);
+    expect(elementText('<FP>A<E title="a>b">C</E>D</FP>', 'FP')).toEqual(['ACD']);
+    // CDATA is matched case-insensitively, as the parser's `![` test is.
+    expect(elementText('<FP>A<![cdata[x]]>B</FP>', 'FP')).toEqual(['AxB']);
+    // A malformed marked section reproduces the parser's swapped-substring
+    // window — including the character it reaches past the content for.
+    expect(elementText('<FP>A<![x]]>B</FP>', 'FP')).toEqual(['A]]>B<B']);
+  });
+
+  it('runs stage 2 over CDATA content, as the post-parse pass does', () => {
+    // CDATA is never decoded AT parse time, but the numeric pass still runs
+    // over the folded node afterwards: &#65; decodes, a prohibited reference
+    // stays literal, and a named one never decodes at all.
+    expect(elementText('<FP>A<![CDATA[&#65;]]>B</FP>', 'FP')).toEqual(['AAB']);
+    expect(elementText('<FP>A<![CDATA[&#0;]]>B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A<![CDATA[&amp;]]>B</FP>', 'FP')).toEqual(['A&amp;B']);
+    expect(elementText('<FP>A<![CDATA[x]]>B</FP>', 'FP')).toEqual(['AxB']);
   });
 
   it('produces fragments the indexed text actually contains', () => {
