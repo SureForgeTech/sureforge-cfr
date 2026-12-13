@@ -18,7 +18,7 @@ import { parseTitleXml } from '../src/core/xml.js';
 
 interface ProbeModule {
   ELEMENT_PATTERNS: Record<string, RegExp>;
-  elementText: (block: string, tag: string) => string[];
+  elementText: (block: string, tag: string, options?: { xmlVersion?: number }) => string[];
 }
 
 // The probe is a plain .mjs tool with no type declarations, and this
@@ -144,6 +144,110 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<FP>A&#55296;B</FP>', 'FP')).toEqual(['AB']);
   });
 
+  it('decodes named entities before numeric ones, exactly as the runtime does', () => {
+    // The runtime resolves names while parsing and THEN runs its numeric
+    // decoder once over the result (src/core/xml.ts). Order is the whole
+    // point, and both directions are pinned here:
+    expect(elementText('<FP>A&amp;#xA7;B</FP>', 'FP')).toEqual(['A§B']);
+    expect(elementText('<FP>A&amp;#60;B</FP>', 'FP')).toEqual(['A<B']);
+    // ...while a numeric reference that is only ESCAPED must not be decoded
+    // twice: the runtime's single numeric pass turns `&#38;` into `&` and
+    // leaves `#xA7;` untouched, so the result stays `&#xA7;`. Re-running
+    // the numeric pass would produce § here and diverge from the index.
+    expect(elementText('<FP>A&#38;#xA7;B</FP>', 'FP')).toEqual(['A&#xA7;B']);
+    // One named pass only: `&amp;amp;` resolves to `&amp;`, not to `&`.
+    expect(elementText('<FP>A&amp;amp;B</FP>', 'FP')).toEqual(['A&amp;B']);
+  });
+
+  it('drops a prohibited RAW reference but keeps one the named stage materialized', () => {
+    // Stage 0 (the parser's removal) sees the source text, so a raw `&#0;`
+    // goes — but `&amp;#0;` is not a raw reference until stage 1 resolves
+    // the name, and the runtime then KEEPS it literal: its
+    // decodeNumericEntities returns `match` for a prohibited code point.
+    // Dropping that would report a provision as lost while the index holds
+    // its text.
+    expect(elementText('<FP>A&amp;#0;B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A&amp;#1;B</FP>', 'FP')).toEqual(['A&#1;B']);
+    expect(elementText('<FP>A&amp;#x0;B</FP>', 'FP')).toEqual(['A&#x0;B']);
+    expect(elementText('<FP>A&amp;#55296;B</FP>', 'FP')).toEqual(['A&#55296;B']);
+    expect(elementText('<FP>A&#0;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#1;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#55296;B</FP>', 'FP')).toEqual(['AB']);
+  });
+
+  it('drops the NCR token forms the parser accepts', () => {
+    // The parser parses a numeric reference with parseInt, so `#X` selects
+    // radix 16, `# 1` skips leading whitespace and `#0x41` stops at the
+    // `x` — each resolves to a prohibited code point and is removed. The
+    // probe's own decoder (stage 2) deliberately does NOT match these forms,
+    // so stage 0 has to, or the fragment will not exist in the index.
+    expect(elementText('<FP>A&#X0;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#XD800;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&# 1;B</FP>', 'FP')).toEqual(['AB']);
+    expect(elementText('<FP>A&#0x41;B</FP>', 'FP')).toEqual(['AB']);
+  });
+
+  it('finds a prohibited reference behind a bare ampersand, as the decoder does', () => {
+    // The decoder advances past a bare '&' and keeps scanning, so a
+    // prohibited reference after it is still removed. A single regex from
+    // the first '&' to the first ';' would swallow that reference and keep
+    // it — reporting a provision as lost while the index dropped it.
+    expect(elementText('<FP>A & B &#0;B</FP>', 'FP')).toEqual(['A & B B']);
+    expect(elementText('<FP>A &foo&#0;B</FP>', 'FP')).toEqual(['A &fooB']);
+    expect(elementText('<FP>A &amp&#0;B</FP>', 'FP')).toEqual(['A &ampB']);
+    expect(elementText('<FP>A & B &#55296;B</FP>', 'FP')).toEqual(['A & B B']);
+  });
+
+  it('honours the decoder 32-character token window', () => {
+    // No ';' within 32 characters of the '&' means the '&' is literal and
+    // the reference is never a token — so it stays, prohibited or not,
+    // well-formed or not. A token of exactly 32 characters is inside the
+    // window and IS processed.
+    const a31 = 'a'.repeat(31);
+    const a30 = 'a'.repeat(30);
+    const zeros37 = '0'.repeat(37);
+    expect(elementText(`<FP>A&#1${a31};B</FP>`, 'FP')).toEqual([`A&#1${a31};B`]);
+    expect(elementText(`<FP>A&#${zeros37}1;B</FP>`, 'FP')).toEqual([`A&#${zeros37}1;B`]);
+    expect(elementText(`<FP>A&#1${a30};B</FP>`, 'FP')).toEqual(['AB']);
+    expect(elementText(`<FP>A&#0${a30};B</FP>`, 'FP')).toEqual(['AB']);
+  });
+
+  it('keeps CDATA content literal, as the parser folds it into the text', () => {
+    // CDATA is literal by definition: the parser copies it verbatim and
+    // makes it its own text run, so `A<![CDATA[x]]>B` indexes as A, x, B —
+    // erasing it (the old strip treated the whole construct as a tag)
+    // reported a provision as lost while the index held every character.
+    expect(elementText('<FP>A<![CDATA[x]]>B</FP>', 'FP')).toEqual(['AxB']);
+    expect(elementText('<FP>A<![CDATA[&#0;]]>B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A<![CDATA[&amp;]]>B</FP>', 'FP')).toEqual(['A&amp;B']);
+    expect(elementText('<FP>A<![CDATA[]]>B</FP>', 'FP')).toEqual(['AB']);
+  });
+
+  it('decodes one text run at a time, never across a tag boundary', () => {
+    // The parser decodes each contiguous run separately, so a reference cut
+    // in half by markup is never a token for it: `A&#0<E/>;B` indexes as
+    // `A&#0;B`. Strip-then-decode saw a whole `&#0;`, dropped it, and
+    // reported the provision lost.
+    expect(elementText('<FP>A&#0<E/>;B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A&<E/>#0;B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A&#x0<E/>;B</FP>', 'FP')).toEqual(['A&#x0;B']);
+    // A complete reference after the tag is still resolved normally.
+    expect(elementText('<FP>A<E/>B&#0;</FP>', 'FP')).toEqual(['AB']);
+  });
+
+  it("honours the document's declared XML version", () => {
+    // XML 1.0: a C0 control written as an NCR is prohibited and removed.
+    expect(elementText('<FP>A&#1;B</FP>', 'FP')).toEqual(['AB']);
+    // XML 1.1 lifts exactly that rule, so the reference stays literal —
+    // mirroring the parser's version-gated _classifyNCR.
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['A&#1;B']);
+    // Null and surrogate halves stay prohibited in BOTH versions, and a
+    // valid reference decodes in both.
+    expect(elementText('<FP>A&#0;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['AB']);
+    expect(elementText('<FP>A&#55296;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['AB']);
+    expect(elementText('<FP>A&#xA7;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['A§B']);
+  });
+
   it('produces fragments the indexed text actually contains', () => {
     // The probe calls a provision intact only when its fragment appears in
     // section.text (the flat.includes comparison in the tool). This pins
@@ -168,6 +272,23 @@ describe('corpus fidelity probe element patterns', () => {
       '&#XA7;',
       '&AMP;',
       '&#xFF;',
+      '&amp;#xA7;',
+      '&amp;#60;',
+      '&#38;#xA7;',
+      '&amp;amp;',
+      '&amp;#0;',
+      '&amp;#55296;',
+      '&#X0;',
+      '&#XD800;',
+      '&# 1;',
+      '&#0x41;',
+      '&foo&#0;',
+      `&#1${'a'.repeat(31)};`,
+      `&#${'0'.repeat(37)}1;`,
+      `&#1${'a'.repeat(30)};`,
+      '<![CDATA[x]]>',
+      '<![CDATA[&#0;]]>',
+      '&#0<E/>;',
     ];
     for (const ref of refs) {
       const [section] = parseTitleXml(
