@@ -33,3 +33,19 @@ export const DEFAULT_TITLE = 38;
  * title, so `all` is refused there).
  */
 export type TitleScope = number | 'all';
+
+/**
+ * Whether a search in `scope` is read with Title 38's curated reading aids:
+ * the claims shorthand ("ptsd", "dic", "A&A") and the clinical mapping.
+ *
+ * Those tables say what a word means in VETERANS-BENEFITS language. In any
+ * other title the same letters are a different word — "cue" in Title 12 is
+ * not "clear and unmistakable error" — so the aids apply only when the
+ * search runs in Title 38 itself. `all` blends every stored title into one
+ * list, so it reads the query as written too: a VA reading applied there
+ * would return another title's provisions for a meaning the reader never
+ * asked about. An absent scope is Title 38, the wire-compatible default.
+ */
+export function readsClaimsShorthand(scope: TitleScope | undefined): boolean {
+  return scope === undefined || scope === DEFAULT_TITLE;
+}

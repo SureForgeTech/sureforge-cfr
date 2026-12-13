@@ -1429,7 +1429,7 @@ export class Store {
     // differently, so a query with no usable terms has no candidate set.
     // The builder is the SAME one `toFtsQuery` uses, so the hits and the
     // `inResults` membership check can never disagree (CR-15).
-    const terms = queryTerms(query.query);
+    const terms = queryTerms(query.query, title);
     const queries = buildFtsQueries(terms);
     if (queries === null) {
       return { hits: [], total: 0, page: query.page, perPage, matchMode: 'or' };
@@ -1480,14 +1480,19 @@ export class Store {
    * runs the OR tier, so a caller asking "is this citation among the
    * results?" has to ask about the OR tier, or the pin's `total` adjustment
    * counts a citation the results already contain.
+   *
+   * `scope` is the scope the SEARCH ran in, for the same reason: the query
+   * is read per scope (`queryTerms`), and a `title=all` search reads it
+   * differently from a search in the row's own title.
    */
   hasSearchMatch(
     mode: MatchMode,
     rawQuery: string,
     citation: string,
     title: number = DEFAULT_TITLE,
+    scope: TitleScope = title,
   ): boolean {
-    const ftsQuery = toFtsQuery(rawQuery, mode);
+    const ftsQuery = toFtsQuery(rawQuery, mode, scope);
     if (ftsQuery === null) return false;
     const row = this.stmt(DIRECT_MATCH_SQL).get(ftsQuery, citation, title);
     return row !== undefined;

@@ -325,7 +325,7 @@ paths:
         - name: semantic
           in: query
           required: false
-          description: 'Enable clinical symptom-to-code semantic query expansion.'
+          description: "Enable clinical symptom-to-code semantic query expansion. The mapping is Title 38's: it applies when `title` is absent or 38, and is ignored for any other title and for `all`."
           schema: { type: string, enum: ['0', '1', 'true', 'false'] }
     head:
       summary: Headers-only search probe
@@ -376,7 +376,7 @@ paths:
         - name: semantic
           in: query
           required: false
-          description: 'Enable clinical symptom-to-code semantic query expansion.'
+          description: "Enable clinical symptom-to-code semantic query expansion. The mapping is Title 38's: it applies when `title` is absent or 38, and is ignored for any other title and for `all`."
           schema: { type: string, enum: ['0', '1', 'true', 'false'] }
   /api/v1/sections/{citation}:
     # source: src/titan/http-server.ts#dispatch (router), handleSection (revalidatable send)

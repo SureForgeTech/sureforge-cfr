@@ -17,6 +17,8 @@
  * Nothing here imports SQLite, and nothing here imports `store.ts`.
  */
 
+import { DEFAULT_TITLE, readsClaimsShorthand, type TitleScope } from './titles.js';
+
 /** FTS5 caps the number of terms we emit per query (bounded wildcards). */
 export const MAX_TERMS = 12;
 
@@ -28,7 +30,9 @@ export type MatchMode = 'and' | 'or';
  * acronym → phrase). Queries written in rating-office shorthand ("ptsd",
  * "TDIU", "SMC") match text that only spells the concept out, while the
  * primary prefix term still catches text that uses the acronym itself.
- * Kept deliberately small: every entry is unambiguous in Title 38 context.
+ * Kept deliberately small: every entry is unambiguous in Title 38 context —
+ * and ONLY there, so the table is read only for a Title 38 search
+ * (`readsClaimsShorthand`).
  */
 const SYNONYM_PHRASES: Readonly<Record<string, string | readonly string[]>> = {
   // The corpus spells some concepts two ways; each expansion lists every
@@ -100,7 +104,10 @@ export function phraseWords(phrase: string): string[] {
   return phrase.split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 0);
 }
 
-/** Replace punctuated abbreviations inside a quoted span with their phrases. */
+/**
+ * Replace punctuated abbreviations inside a quoted span with their phrases.
+ * A Title 38 reading: `queryTerms` calls it only for a Title 38 search.
+ */
 export function expandAbbreviationsIn(text: string): string {
   let out = text;
   for (const [abbreviation, phrase] of Object.entries(RAW_PHRASE_EXPANSIONS)) {
@@ -121,9 +128,17 @@ export function expandAbbreviationsIn(text: string): string {
  *
  * Spans (quoted or substituted) come first, then the bare tokens — the
  * order the FTS builder has always emitted them in.
+ *
+ * `scope` is the title the search runs in. The abbreviation and synonym
+ * tables are Title 38's, so outside a Title 38 search every word is read as
+ * written (see `readsClaimsShorthand`). Every consumer of one search — the
+ * FTS builder, the per-hit matches, the grounding split — must pass the
+ * SAME scope, or they read the query differently.
  */
-export function queryTerms(raw: string): readonly QueryTerm[] {
+export function queryTerms(raw: string, scope: TitleScope = DEFAULT_TITLE): readonly QueryTerm[] {
   const text = raw.toLowerCase();
+  const shorthand = readsClaimsShorthand(scope);
+  const abbreviations = shorthand ? Object.entries(RAW_PHRASE_EXPANSIONS) : [];
   const spanTerms: QueryTerm[] = [];
   let residual = '';
   let last = 0;
@@ -131,7 +146,7 @@ export function queryTerms(raw: string): readonly QueryTerm[] {
   /** Pull the standalone abbreviations out of a plain chunk. */
   const takePlain = (chunk: string): void => {
     const found: Array<{ at: number; length: number; term: QueryTerm }> = [];
-    for (const [abbreviation, phrase] of Object.entries(RAW_PHRASE_EXPANSIONS)) {
+    for (const [abbreviation, phrase] of abbreviations) {
       let at = chunk.indexOf(abbreviation);
       while (at !== -1) {
         const before = at === 0 ? undefined : chunk[at - 1];
@@ -167,7 +182,7 @@ export function queryTerms(raw: string): readonly QueryTerm[] {
   while (match !== null) {
     takePlain(text.slice(last, match.index));
     const span = match[1] ?? '';
-    const words = phraseWords(expandAbbreviationsIn(span));
+    const words = phraseWords(shorthand ? expandAbbreviationsIn(span) : span);
     if (words.length > 0) {
       spanTerms.push({ term: span, words, expansions: [], kind: 'phrase' });
     }
@@ -179,7 +194,10 @@ export function queryTerms(raw: string): readonly QueryTerm[] {
 
   const tokenTerms: QueryTerm[] = [];
   for (const token of residual.split(/[^\p{L}\p{N}]+/u).filter((token) => token.length > 0)) {
-    const entry = SYNONYM_PHRASES[token];
+    // An OWN entry only: a plain property read finds `Object.prototype`
+    // members too, and the query word "constructor" then crashed the search.
+    const entry =
+      shorthand && Object.hasOwn(SYNONYM_PHRASES, token) ? SYNONYM_PHRASES[token] : undefined;
     const expansions = entry === undefined ? [] : typeof entry === 'string' ? [entry] : [...entry];
     tokenTerms.push({ term: token, words: [token], expansions, kind: 'token' });
   }
@@ -264,8 +282,12 @@ export function buildFtsQueries(terms: readonly QueryTerm[]): FtsQueries | null 
  * tokens wrapped in quotes, and the result is always passed to SQLite as a
  * bound parameter, never concatenated into SQL.
  */
-export function toFtsQuery(raw: string, mode: MatchMode): string | null {
-  const queries = buildFtsQueries(queryTerms(raw));
+export function toFtsQuery(
+  raw: string,
+  mode: MatchMode,
+  scope: TitleScope = DEFAULT_TITLE,
+): string | null {
+  const queries = buildFtsQueries(queryTerms(raw, scope));
   if (queries === null) return null;
   return mode === 'and' ? queries.and : queries.or;
 }

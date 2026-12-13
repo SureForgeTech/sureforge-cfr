@@ -11,6 +11,7 @@ import { UI_CSP, UI_CSS, UI_HTML, UI_HTML_DEMO, UI_JS } from './ui.js';
 import { PLAYGROUND_CSP, PLAYGROUND_HTML } from './playground.js';
 import { calculateCombinedRating } from '../core/va-math.js';
 import { expandSemanticQuery } from '../core/semantic-expansion.js';
+import { DEFAULT_TITLE } from '../core/titles.js';
 import { VERSION } from '../version.js';
 
 /**
@@ -347,7 +348,12 @@ function handleSearch(
         readonly citation: string;
       }[]
     | undefined;
-  if (semantic && rawQ.trim().length >= 3) {
+  // The clinical map is Title 38's (`readsClaimsShorthand`): it applies when
+  // the search names no title or names 38. Any other value is another title,
+  // `all`, or a value the service refuses below.
+  const titleParam = url.searchParams.get('title');
+  const inTitle38 = titleParam === null || titleParam === String(DEFAULT_TITLE);
+  if (semantic && inTitle38 && rawQ.trim().length >= 3) {
     const expansion = expandSemanticQuery(rawQ);
     if (expansion.matches.length > 0) {
       query = expansion.expandedQuery;

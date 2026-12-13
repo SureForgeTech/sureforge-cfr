@@ -1872,4 +1872,19 @@ describe('Titan HTTP conditional requests (ETag / 304)', () => {
     expect(body.semanticMatches?.[0]?.canonicalName).toBe('Tinnitus');
     expect(body.semanticMatches?.[0]?.diagnosticCode).toBe('6260');
   });
+
+  it('applies the clinical mapping to a Title 38 search only', async () => {
+    const read = async (title: string): Promise<{ query: string; semanticMatches?: unknown }> => {
+      const res = await request(`/api/v1/search?q=ringing%20in%20ears&semantic=1&title=${title}`);
+      expect(res.status).toBe(200);
+      return JSON.parse(res.text) as { query: string; semanticMatches?: unknown };
+    };
+    expect((await read('38')).semanticMatches).toBeDefined();
+    // Another title, and every title at once: the query runs as written.
+    for (const title of ['12', 'all']) {
+      const body = await read(title);
+      expect(body.semanticMatches).toBeUndefined();
+      expect(body.query).toBe('ringing in ears');
+    }
+  });
 });
