@@ -320,12 +320,12 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to Title 38.'
+          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to Title 38. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
           schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
         - name: semantic
           in: query
           required: false
-          description: 'Enable clinical symptom-to-code semantic query expansion.'
+          description: "Enable clinical symptom-to-code semantic query expansion. The mapping is Title 38's: it applies when `title` is absent or 38, and is ignored for any other title and for `all`."
           schema: { type: string, enum: ['0', '1', 'true', 'false'] }
     head:
       summary: Headers-only search probe
@@ -371,12 +371,12 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to Title 38.'
+          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to Title 38. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
           schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
         - name: semantic
           in: query
           required: false
-          description: 'Enable clinical symptom-to-code semantic query expansion.'
+          description: "Enable clinical symptom-to-code semantic query expansion. The mapping is Title 38's: it applies when `title` is absent or 38, and is ignored for any other title and for `all`."
           schema: { type: string, enum: ['0', '1', 'true', 'false'] }
   /api/v1/sections/{citation}:
     # source: src/titan/http-server.ts#dispatch (router), handleSection (revalidatable send)
@@ -940,7 +940,7 @@ components:
         matches:
           type: array
           items: { type: string }
-          description: 'Query terms this hit answered — the term itself, or the corpus phrase a synonym stands for (a hit that matched "special monthly compensation" answers the term "smc").'
+          description: 'Query terms this hit answered — the term itself, or, in a Title 38 search, the corpus phrase a claims-shorthand synonym stands for (there a hit that matched "special monthly compensation" answers the term "smc"). The shorthand is Title 38 language: a search in any other title, or in `all`, reads every term as written, so the same hit does not answer "smc" there.'
         citationDisplay: { type: string, description: 'Paste-ready form, e.g. 38 C.F.R. § 4.130.' }
         sourceUrl:
           type: [string, 'null']

@@ -3,6 +3,7 @@ import { openDemoStore } from '../core/demo-data.js';
 import { expandSemanticQuery } from '../core/semantic-expansion.js';
 import { CFRService, type PresentedHit, type SearchResponse } from '../core/service.js';
 import { Store } from '../core/store.js';
+import { readsClaimsShorthand } from '../core/titles.js';
 import type { Logger } from '../logger.js';
 import { ensureIndex, createEcfrApi } from './ensure-index.js';
 
@@ -49,7 +50,12 @@ export async function runSearchCommand(
     }
     let effectiveQuery = query;
     let semanticNotice: string | undefined;
-    if (options.semantic) {
+    if (options.semantic && !readsClaimsShorthand(options.title)) {
+      // The clinical map names Title 38 diagnostic codes: in another title
+      // (or across all of them) its terms would rewrite the query into
+      // veterans-benefits language the reader did not ask for.
+      semanticNotice = 'clinical semantic mapping covers Title 38 only; this search ran without it';
+    } else if (options.semantic) {
       const expansion = expandSemanticQuery(query);
       if (expansion.matches.length > 0) {
         effectiveQuery = expansion.expandedQuery;

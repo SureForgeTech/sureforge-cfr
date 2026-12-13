@@ -698,7 +698,7 @@ export class CFRService {
     }
 
     const freshness = this.searchFreshness(scope, hits, now);
-    const groundingTerms = grounding(queryTerms(query), hits);
+    const groundingTerms = grounding(queryTerms(query, scope), hits);
     return {
       query,
       page,
@@ -754,7 +754,7 @@ export class CFRService {
       // the OR tier, the only candidate tier. Asking about the AND tier would
       // report a pinned citation as "not in the results" when the candidate
       // set holds it, and the pin would then be counted twice in `total`.
-      const inResults = this.store.hasSearchMatch('or', query, row.citation, row.title);
+      const inResults = this.store.hasSearchMatch('or', query, row.citation, row.title, scope);
       const snippet = excerpt(row.text);
       const hit = this.presentHit(
         {
@@ -769,7 +769,7 @@ export class CFRService {
           // Fabricated bm25, strictly better than any real score, so array order
           // and score order agree; `direct: true` is the reliable client signal.
           score: -1_000_000,
-          matches: visibleMatches(queryTerms(query), {
+          matches: visibleMatches(queryTerms(query, scope), {
             citation: row.citation,
             heading: row.heading,
             snippet,

@@ -244,3 +244,32 @@ describe('tidySnippet', () => {
     expect(tidySnippet('subordinate clause without end')).toBe('subordinate clause without end');
   });
 });
+
+describe('the title scope decides how a query is read', () => {
+  it('reads the claims shorthand only in a Title 38 search', () => {
+    const expanded = '("dic"* OR "dependency and indemnity compensation"*)';
+    expect(toFtsQuery('dic', 'and')).toBe(expanded); // no scope: Title 38
+    expect(toFtsQuery('dic', 'and', 38)).toBe(expanded);
+    // "dic" in Title 12 is whatever Title 12 means by it: searched as written.
+    expect(toFtsQuery('dic', 'and', 12)).toBe('"dic"*');
+    expect(toFtsQuery('dic', 'or', 'all')).toBe('"dic"*');
+    expect(queryTerms('hearing loss', 26).map((term) => term.expansions)).toEqual([[], []]);
+  });
+
+  it('reads a punctuated abbreviation as written outside Title 38', () => {
+    expect(toFtsQuery('A&A', 'and', 48)).toBe('"a"* AND "a"*');
+    expect(queryTerms('A&A', 'all').map((term) => term.kind)).toEqual(['token', 'token']);
+    // Inside a quoted span too: the span is searched verbatim.
+    expect(toFtsQuery('"a&a allowance"', 'and', 48)).toBe('"a a allowance"*');
+    expect(toFtsQuery('"a&a allowance"', 'and', 38)).toBe('"aid and attendance allowance"*');
+  });
+
+  it('reads an Object.prototype member name as an ordinary word', () => {
+    // "constructor" is a property of every object: the synonym lookup found
+    // `Object` there and the search threw "entry is not iterable".
+    expect(toFtsQuery('constructor', 'and')).toBe('"constructor"*');
+    expect(toFtsQuery('the constructor rule', 'and', 48)).toBe(
+      '"the"* AND "constructor"* AND "rule"*',
+    );
+  });
+});

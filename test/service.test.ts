@@ -1433,3 +1433,101 @@ describe('CFRService.search part titles', () => {
     }
   });
 });
+
+describe('CFRService claims shorthand and the title scope', () => {
+  /** Title 38 and Title 12 both spell the phrase out; only Title 12 says "DIC". */
+  function openTwoTitles(): ReturnType<typeof openTempStore> {
+    const temp = openTempStore({
+      sections: [
+        makeSection({
+          citation: '3.5',
+          heading: 'Dependency and indemnity compensation.',
+          text: 'Dependency and indemnity compensation is a monthly payment to a survivor.',
+        }),
+      ],
+    });
+    temp.store.replaceTitleWithBaseline(
+      12,
+      [
+        makeSection({
+          citation: '330.1',
+          part: '330',
+          path: '/title:12/chapter:III/part:330',
+          heading: 'Survivor accounts.',
+          text: 'A dependency and indemnity compensation or special monthly compensation deposit is insured.',
+        }),
+        makeSection({
+          citation: '330.2',
+          part: '330',
+          path: '/title:12/chapter:III/part:330',
+          heading: 'Deposit insurance coverage.',
+          text: 'The DIC limit applies per depositor.',
+        }),
+      ],
+      '2026-10-09',
+      {},
+      () => undefined,
+    );
+    return temp;
+  }
+
+  it('expands the shorthand in Title 38 and searches it as written elsewhere', () => {
+    const temp = openTwoTitles();
+    try {
+      const service = new CFRService(temp.store, 7);
+      const in38 = service.search({ query: 'dic' });
+      expect(in38.hits.map((hit) => hit.citation)).toEqual(['3.5']);
+      expect(in38.matchedTerms).toEqual(['dic']);
+
+      // Title 12: the section that SAYS "DIC" answers; the one that only
+      // carries the veterans-benefits phrase must not be pulled in.
+      const in12 = service.search({ query: 'dic', title: 12 });
+      expect(in12.hits.map((hit) => hit.citation)).toEqual(['330.2']);
+      expect(in12.hits[0]?.matches).toEqual(['dic']);
+
+      // Every title at once reads the query as written too.
+      const everywhere = service.search({ query: 'dic', title: 'all' });
+      expect(everywhere.hits.map((hit) => `${hit.title}:${hit.citation}`)).toEqual(['12:330.2']);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('reports a term the scoped search did not expand as unmatched, not answered', () => {
+    const temp = openTwoTitles();
+    try {
+      const service = new CFRService(temp.store, 7);
+      // "survivor" finds § 330.1, whose text carries the PHRASE. Read with
+      // the Title 38 table, "smc" would be reported as answered by it.
+      const result = service.search({ query: 'smc survivor', title: 12 });
+      expect(result.hits.map((hit) => hit.citation)).toEqual(['330.1']);
+      expect(result.hits[0]?.matches).toEqual(['survivor']);
+      expect(result.matchedTerms).toEqual(['survivor']);
+      expect(result.unmatchedTerms).toEqual(['smc']);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('asks the membership question in the scope the search ran in', () => {
+    const temp = openTwoTitles();
+    try {
+      expect(temp.store.hasSearchMatch('or', 'dic', '3.5', 38)).toBe(true);
+      expect(temp.store.hasSearchMatch('or', 'dic', '3.5', 38, 'all')).toBe(false);
+      expect(temp.store.hasSearchMatch('or', 'dic', '330.2', 12)).toBe(true);
+      expect(temp.store.hasSearchMatch('or', 'dic', '330.1', 12)).toBe(false);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('answers a query containing "constructor" instead of throwing', () => {
+    const temp = openTwoTitles();
+    try {
+      const service = new CFRService(temp.store, 7);
+      expect(service.search({ query: 'constructor' }).total).toBe(0);
+    } finally {
+      temp.cleanup();
+    }
+  });
+});
