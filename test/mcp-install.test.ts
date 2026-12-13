@@ -685,6 +685,36 @@ describe('mcp-install', () => {
     }
   });
 
+  it('prints the shape each selected client reads', () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-print-'));
+    /** The JSON blocks of a printed output, parsed, in order. */
+    const blocks = (client: string): unknown[] =>
+      [
+        ...runMcpInstallCommand({
+          print: true,
+          client,
+          cwd: tempDir,
+          homedir: tempDir,
+        }).output.matchAll(/```json\n([\s\S]*?)\n```/g),
+      ].map((match) => JSON.parse(match[1] ?? ''));
+    const entry = { command: 'npx', args: ['-y', 'cfr-free@latest', 'mcp'] };
+    const shared = { mcpServers: { 'cfr-free': entry } };
+    const vscode = { servers: { 'cfr-free': { type: 'stdio', ...entry } } };
+    try {
+      // VS Code alone: its own shape, and not the one it does not read.
+      expect(blocks('vscode')).toEqual([vscode]);
+      // The other clients keep exactly the block they always printed.
+      expect(blocks('cursor')).toEqual([shared]);
+      expect(blocks('claude,windsurf')).toEqual([shared]);
+      expect(blocks('all')).toEqual([shared, vscode]);
+      const labelled = runMcpInstallCommand({ print: true, cwd: tempDir, homedir: tempDir }).output;
+      expect(labelled).toContain('For VS Code (.vscode/mcp.json):');
+      expect(existsSync(path.join(tempDir, '.vscode'))).toBe(false);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it('installs across clients in specified cwd and homedir', () => {
     const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-mcp-run-'));
     try {
