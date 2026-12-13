@@ -1982,14 +1982,17 @@ describe('vibe coder pack cli commands', () => {
   });
 
   it('runs a --semantic search outside Title 38 without the mapping, and says so', async () => {
-    const { out, io } = makeIo();
-    const code = await main(
-      ['search', '--demo', '--semantic', '--title', 'all', '--json', 'ringing in ears'],
-      io,
-    );
-    expect(code).toBe(0);
-    const body = JSON.parse(out.join('')) as { query: string; notice: string };
-    expect(body.query).toBe('ringing in ears');
-    expect(body.notice).toContain('clinical semantic mapping covers Title 38 only');
+    // Another title AND every title at once: both are outside Title 38.
+    for (const title of ['12', 'all']) {
+      const { out, io } = makeIo();
+      const code = await main(
+        ['search', '--demo', '--semantic', '--title', title, '--json', 'ringing in ears'],
+        io,
+      );
+      expect(code).toBe(0);
+      const body = JSON.parse(out.join('')) as { query: string; notice: string };
+      expect(body.query).toBe('ringing in ears');
+      expect(body.notice).toContain('clinical semantic mapping covers Title 38 only');
+    }
   });
 });

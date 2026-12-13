@@ -468,7 +468,7 @@ every read names the authority it answers with:
   clinical mapping (`--semantic` / `semantic=1`) are Title 38 language, so
   they apply only to a Title 38 search (no `title`, or `title=38`). In any
   other title, and in `title=all`, every word is searched as written —
-  `cue` in Title 12 is not "clear and unmistakable error" — and a
+  `dic` in Title 12 is not "dependency and indemnity compensation" — and a
   `semantic` request there runs without the mapping (the CLI says so in
   `notice`). The FTS query, each hit's `matches` and the
   `matchedTerms`/`unmatchedTerms` split all read the query under the same
