@@ -143,9 +143,17 @@ export function clientConfigPath(
   }
 }
 
-/** Generate a snippet object for display. */
-export function formatMcpSnippet(): string {
-  return JSON.stringify({ mcpServers: { 'cfr-free': MCP_ENTRY } }, null, 2);
+/**
+ * The snippet a reader pastes into `client`'s config file — the same key and
+ * entry shape the installer writes there. Without a client it is the
+ * `mcpServers` shape Cursor, Claude Desktop and Windsurf share.
+ */
+export function formatMcpSnippet(client: SupportedClient = 'cursor'): string {
+  return JSON.stringify(
+    { [serverEntriesKey(client)]: { 'cfr-free': serverEntry(client) } },
+    null,
+    2,
+  );
 }
 
 /**
@@ -473,13 +481,22 @@ export function runMcpInstallCommand(options: McpInstallOptions = {}): {
   const clients = resolveClients((options.client ?? 'all').toLowerCase());
 
   if (options.print === true) {
-    const lines = [
-      '# Add cfr-free to your MCP client configuration:\n',
-      'For Cursor (.cursor/mcp.json), Claude Desktop (claude_desktop_config.json), or Windsurf (mcp_config.json):\n',
-      '```json',
-      formatMcpSnippet(),
-      '```',
-    ];
+    // One block per SHAPE the selected clients read: printing only the
+    // shared `mcpServers` snippet handed a `--client vscode` reader a file
+    // VS Code does not read (the shape `.vscode/mcp.json` takes is `servers`).
+    const lines = ['# Add cfr-free to your MCP client configuration:\n'];
+    if (clients.some((client) => client !== 'vscode')) {
+      lines.push(
+        'For Cursor (.cursor/mcp.json), Claude Desktop (claude_desktop_config.json), or Windsurf (mcp_config.json):\n',
+        '```json',
+        formatMcpSnippet(),
+        '```',
+      );
+    }
+    if (clients.includes('vscode')) {
+      if (lines.length > 1) lines.push('');
+      lines.push('For VS Code (.vscode/mcp.json):\n', '```json', formatMcpSnippet('vscode'), '```');
+    }
     return {
       results: clients.map((client) => ({
         client,

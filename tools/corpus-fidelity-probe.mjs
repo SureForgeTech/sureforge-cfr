@@ -146,55 +146,200 @@ const NAMED_XML_ENTITIES = {
   apos: "'",
 };
 
-function stripXmlTags(input) {
+/**
+ * Turn an element's raw inner XML into the text the index will hold,
+ * handling content the way fast-xml-parser does:
+ *
+ *  - **tags become NOTHING** (not a space): the parser concatenates inline
+ *    elements without a separator, so inserting one here would make a
+ *    perfectly preserved construct look lost.
+ *  - **CDATA is literal by definition**: its content is copied verbatim and
+ *    never decoded, and the parser folds it into the text as its own run —
+ *    `A<![CDATA[x]]>B` indexes as `A`, `x`, `B`, not as `AB`, and
+ *    `A<![CDATA[&#0;]]>B` keeps the reference written out.
+ *  - **text runs are decoded one run at a time**, because that is what the
+ *    parser does (`parseTextData` → `replaceEntitiesValue` per contiguous
+ *    run). Decoding across a tag boundary would resolve a reference the
+ *    parser never saw whole: `A&#0<E/>;B` indexes as `A&#0;B`, while
+ *    strip-then-decode produces `AB` and reports a provision lost.
+ *
+ * `xmlVersion` is the document's declared version (1.0 by default); it only
+ * matters to stage 0, whose C0 rule is version-gated exactly as the
+ * parser's `_classifyNCR` is.
+ *
+ * An unterminated CDATA cannot reach here: `parseTitleXml` rejects the
+ * document first ("CDATA is not closed").
+ */
+function extractText(input, xmlVersion = 1.0) {
   let out = '';
-  let inTag = false;
-  for (let i = 0; i < input.length; i += 1) {
-    const ch = input[i];
-    if (ch === '<') {
-      inTag = true;
-    } else if (ch === '>' && inTag) {
-      inTag = false;
-    } else if (!inTag) {
-      out += ch;
+  let runStart = 0;
+  let i = 0;
+  const flush = (end) => {
+    if (end > runStart) out += decodeXmlEntities(input.slice(runStart, end), xmlVersion);
+    runStart = end;
+  };
+  while (i < input.length) {
+    if (input.charCodeAt(i) !== 60 /* '<' */) {
+      i += 1;
+      continue;
     }
+    if (input.startsWith('<![CDATA[', i)) {
+      flush(i);
+      const close = input.indexOf(']]>', i + 9);
+      const contentEnd = close === -1 ? input.length : close;
+      out += input.slice(i + 9, contentEnd); // literal: never decoded
+      i = close === -1 ? input.length : close + 3;
+      runStart = i;
+      continue;
+    }
+    flush(i);
+    const close = input.indexOf('>', i);
+    i = close === -1 ? input.length : close + 1;
+    runStart = i;
   }
+  flush(input.length);
   return out;
 }
 
-function decodeXmlEntities(input) {
-  return input.replace(
-    // Case matters here, and the runtime decoder (src/core/xml.ts,
-    // NUMERIC_ENTITY_RE) is the standard this probe measures against: a
-    // LOWERCASE `x` before the hex digits, hex digits in either case, and
-    // the five predefined names in lowercase only. A /i flag would decode
-    // `&#XA7;` and `&AMP;`, which the index keeps literal — and a fragment
-    // the index does not hold is reported as a lost provision.
-    /&(?:#(\d+)|#x([0-9a-fA-F]+)|(amp|lt|gt|quot|apos));/g,
-    (match, dec, hex, named) => {
-      if (named !== undefined) return NAMED_XML_ENTITIES[named];
-      const code = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
-      // Every class below is measured against parseTitleXml, because the
-      // probe's whole job is to say whether the INDEX kept this text: a
-      // class decoded here but dropped there (or the reverse) is reported
-      // as a lost provision that was never lost.
-      //
-      // The parser drops NUL, the other C0 controls and surrogate halves
-      // before the runtime decoder runs, so drop them here too.
-      if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return '';
-      if (code >= 0xd800 && code <= 0xdfff) return '';
-      // Out-of-range values, DEL and the C1 block reach the index as
-      // literal text (the runtime decoder refuses them), so keep the
-      // reference verbatim. This is also what stops String.fromCodePoint
-      // throwing: a crafted `&#999999999;` in a fetched document used to
-      // escape as RangeError out of a tool whose contract is to REPORT a
-      // parse failure, not to crash on one.
-      if (!Number.isInteger(code) || code > 0x10ffff || (code >= 0x7f && code <= 0x9f)) {
-        return match;
+/**
+ * Stage 1: the five predefined names, once, case-sensitively.
+ *
+ * This mirrors the runtime's own first stage — fast-xml-parser resolves the
+ * named entities while parsing — and the order matters: `&amp;#xA7;` has to
+ * become `&#xA7;` here before stage 2 can see a numeric reference at all.
+ * A single combined pass cannot do that (it consumes `&amp;` and stops), and
+ * re-running the NUMERIC pass twice would break `&#38;#xA7;`, which the
+ * runtime leaves as `&#xA7;`.
+ */
+function decodeNamedEntities(input) {
+  return input.replace(/&(amp|lt|gt|quot|apos);/g, (_all, name) => NAMED_XML_ENTITIES[name]);
+}
+
+/**
+ * The parser's `parseInt` codepoint extraction, behaviour for behaviour:
+ * `#x`/`#X` select radix 16, everything else radix 10 — and `parseInt` skips
+ * leading whitespace and stops at the first non-digit, so `# 1` is 1 and
+ * `#0x41` is 0. Returns undefined for NaN / out-of-range, which the parser
+ * leaves literal.
+ */
+function parseNcrCodePoint(token) {
+  const second = token.charCodeAt(1);
+  const cp =
+    second === 0x78 /* x */ || second === 0x58 /* X */
+      ? Number.parseInt(token.slice(2), 16)
+      : Number.parseInt(token.slice(1), 10);
+  if (Number.isNaN(cp) || cp < 0 || cp > 0x10ffff) return undefined;
+  return cp;
+}
+
+/**
+ * The set the parser REMOVES while parsing (its `_classifyNCR`, minimum
+ * `remove`): U+0000, the XML 1.0 restricted C0 controls, and surrogate
+ * halves — with the C0 rule **gated on the declared XML version** exactly
+ * as `_classifyNCR` gates it: under XML 1.1 a C0 control written as an NCR
+ * is allowed and stays literal. DEL/C1 and out-of-range are never in this
+ * set — the parser leaves those literal, and so does the index.
+ */
+function parserRemoves(cp, xmlVersion = 1.0) {
+  if (cp === 0) return true;
+  if (cp >= 0xd800 && cp <= 0xdfff) return true;
+  if (xmlVersion !== 1.0) return false;
+  return cp >= 0x01 && cp <= 0x1f && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d;
+}
+
+/**
+ * Stage 0: drop the prohibited RAW references — a faithful port of the
+ * decoder's own scan loop (`@nodable/entities` `decode()`), which is what
+ * decides removal while parsing.
+ *
+ * Three properties of that loop matter and are all reproduced here:
+ *
+ *  1. It looks for `;` inside a **32-character window** (`(j - i) <= 32`).
+ *     A longer reference is never a token at all, so it stays literal —
+ *     including well-formed long ones like `&#000…001;`.
+ *  2. When no `;` is found in that window it treats the `&` as literal and
+ *     advances **past the `&` only**, so a later `&…;` in the same text is
+ *     still scanned. A single regex from the first `&` to the first `;`
+ *     would swallow a prohibited reference sitting behind a bare `&`
+ *     (`A & B &#0;`) and silently keep it.
+ *  3. It only ever removes a `#`-token whose code point is prohibited
+ *     (`_classifyNCR` → `remove`); everything else advances past the `&`
+ *     and is left for stage 1 (names) and stage 2 (valid numeric).
+ *
+ * This must run BEFORE the named stage so it still sees the source text:
+ * `&amp;#0;` is not a raw `&#0;` until stage 1 materializes one, and the
+ * runtime then keeps that materialized reference literal.
+ */
+function dropProhibitedRawNcrs(input, xmlVersion = 1.0) {
+  if (!input.includes('&#')) return input;
+  let out = '';
+  let last = 0; // start of the next unprocessed literal chunk
+  let i = 0;
+  const len = input.length;
+  while (i < len) {
+    if (input.charCodeAt(i) !== 38 /* '&' */) {
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < len && input.charCodeAt(j) !== 59 /* ';' */ && j - i <= 32) j += 1;
+    if (j >= len || input.charCodeAt(j) !== 59) {
+      i += 1; // no ';' in the window: the '&' is literal, rescan after it
+      continue;
+    }
+    const token = input.slice(i + 1, j);
+    if (token.length > 0 && token.charCodeAt(0) === 35 /* '#' */) {
+      const cp = parseNcrCodePoint(token);
+      if (cp !== undefined && parserRemoves(cp, xmlVersion)) {
+        out += input.slice(last, i);
+        last = j + 1; // drop '&token;' entirely
+        i = j + 1;
+        continue;
       }
+    }
+    i += 1; // not a removable numeric ref: advance past the '&' only
+  }
+  return out + input.slice(last);
+}
+
+/**
+ * Stage 2: numeric references, once, after the names are resolved.
+ *
+ * This mirrors `decodeNumericEntities` in src/core/xml.ts line for line:
+ * decode a valid scalar, and otherwise RETURN THE REFERENCE UNCHANGED —
+ * this stage never drops anything. The dropping is stage 0's job (the
+ * parser's); a prohibited reference still present here was materialized by
+ * stage 1 and the index holds it as literal text, so dropping it would
+ * report a lost provision that was never lost. Keeping out-of-range values
+ * literal is also what stops String.fromCodePoint throwing RangeError on a
+ * crafted `&#999999999;`.
+ */
+function decodeNumericEntities(input) {
+  if (!input.includes('&#')) return input;
+  return input.replace(
+    // Case matters, and src/core/xml.ts NUMERIC_ENTITY_RE is the standard:
+    // a LOWERCASE `x` before the hex digits, hex digits in either case. A /i
+    // flag would decode `&#XA7;`, which the index keeps literal.
+    /&(?:#(\d+)|#x([0-9a-fA-F]+));/g,
+    (match, dec, hex) => {
+      const code = dec !== undefined ? Number.parseInt(dec, 10) : Number.parseInt(hex, 16);
+      if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff) return match;
+      if (code >= 0xd800 && code <= 0xdfff) return match;
+      if (code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d) return match;
+      if (code >= 0x7f && code <= 0x9f) return match;
       return String.fromCodePoint(code);
     },
   );
+}
+
+function decodeXmlEntities(input, xmlVersion = 1.0) {
+  // Three stages, mirroring the runtime pipeline:
+  //   0. the parser's removal of prohibited RAW references — before any
+  //      decoding, so it sees the source text;
+  //   1. named entities once, while parsing;
+  //   2. numeric references once, post-parse: decode valid, keep the rest
+  //      literal (src/core/xml.ts `decodeNumericEntities`).
+  return decodeNumericEntities(decodeNamedEntities(dropProhibitedRawNcrs(input, xmlVersion)));
 }
 
 /**
@@ -206,17 +351,16 @@ function decodeXmlEntities(input) {
  * comparison — the "provisions" figure is therefore a floor for such classes
  * (the "occurrences" figure still counts every element in the document).
  */
-export function elementText(block, tag) {
+export function elementText(block, tag, options = {}) {
   const out = [];
   const pattern = ELEMENT_PATTERNS[tag];
   if (pattern === undefined) return out;
   pattern.lastIndex = 0;
   let match;
   while ((match = pattern.exec(block)) !== null) {
-    // Tags become NOTHING (not a space): the parser concatenates inline
-    // elements without a separator, so inserting one here would make a
-    // perfectly preserved construct look lost.
-    const text = decodeXmlEntities(stripXmlTags(match[1])).replace(/\s+/g, ' ').trim();
+    const text = extractText(match[1], options.xmlVersion ?? 1.0)
+      .replace(/\s+/g, ' ')
+      .trim();
     if (text.length > 0) out.push(text);
   }
   return out;
@@ -247,6 +391,12 @@ async function main() {
 
   const sections = parseTitleXml(xml);
   const byCitation = new Map(sections.map((section) => [section.citation, section]));
+
+  // The document's declared XML version: stage 0's C0 rule is gated on it
+  // exactly as the parser's _classifyNCR is (XML 1.1 allows a C0 control
+  // written as an NCR, XML 1.0 does not).
+  const versionMatch = xml.match(/<\?xml[^>]*\bversion=["']([0-9.]+)["']/);
+  const xmlVersion = versionMatch === null ? 1.0 : Number(versionMatch[1]);
 
   // Per-class accounting, all at PROVISION level so the columns compare:
   // a provision is intact when EVERY fragment of that class survives the
@@ -281,7 +431,7 @@ async function main() {
           ? /<img(?=\s|>)[^>]*>/.test(block)
             ? ['[image content not included:']
             : []
-          : entry.tags.flatMap((tag) => elementText(block, tag));
+          : entry.tags.flatMap((tag) => elementText(block, tag, { xmlVersion }));
       if (fragments.length === 0) continue;
       provisions += 1;
 
