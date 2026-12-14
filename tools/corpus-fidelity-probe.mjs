@@ -252,7 +252,7 @@ function scanTopLevel(input, after = '') {
   let i = 0;
   const flushText = (end) => {
     if (end > textStart && stack.length === 0) {
-      segments.push({ kind: 'text', value: input.slice(textStart, end) });
+      segments.push({ kind: 'text', value: input.slice(textStart, end), start: textStart, end });
     }
     textStart = end;
   };
@@ -265,14 +265,40 @@ function scanTopLevel(input, after = '') {
     if (input.charCodeAt(i + 1) === 33 /* ! */ && input.charCodeAt(i + 2) === 91 /* [ */) {
       // CDATA: content is emitted verbatim (it is never decoded at parse),
       // and the substring arguments are deliberately in the parser's order
-      // so a malformed `<![x]]>` reproduces its garbled output too.
+      // so a malformed `<![x]]>` reproduces its garbled output too. Only at
+      // THIS level: nested CDATA belongs to its parent's content slice and
+      // is re-scanned when that slice is walked.
       flushText(i);
       const close = input.indexOf(']]>', i);
-      segments.push({
-        kind: 'cdata',
-        value: close === -1 ? '' : cdataWindow(input, after, i + 9, close),
-      });
+      if (stack.length === 0) {
+        segments.push({
+          kind: 'cdata',
+          value: close === -1 ? '' : cdataWindow(input, after, i + 9, close),
+          start: i,
+          end: close === -1 ? input.length : close + 3,
+        });
+      }
       i = close === -1 ? input.length : close + 3;
+      textStart = i;
+      continue;
+    }
+    if (input.charCodeAt(i + 1) === 63 /* ? */) {
+      // A PI emits no text, but it can set the document version, so it is
+      // emitted for extractItems to apply — in document order, which is what
+      // makes the version positional exactly as the parser's is. Only at THIS
+      // level: a nested PI is applied when its parent's slice is walked.
+      const end = input.indexOf('?>', i + 2);
+      const stop = end === -1 ? input.length : end + 2;
+      flushText(i);
+      if (stack.length === 0) {
+        segments.push({
+          kind: 'pi',
+          value: input.slice(i + 2, end === -1 ? input.length : end),
+          start: i,
+          end: stop,
+        });
+      }
+      i = stop;
       textStart = i;
       continue;
     }
@@ -292,10 +318,17 @@ function scanTopLevel(input, after = '') {
     const isClose = input.charCodeAt(i + 1) === 47; /* / */
     if (isClose) {
       const open = stack.pop();
-      if (open !== undefined && open.name === name[1]) {
+      // Only a DIRECT child of this scan is emitted here. A deeper element
+      // belongs to its parent's content slice and is re-scanned when that
+      // slice is walked; emitting it here as well would yield it twice, and
+      // the probe's fragment would contain characters the index never
+      // repeats (`<NOTE><P>a<E>x</E>b</P></NOTE>` -> `xx` vs `x`).
+      if (open !== undefined && open.name === name[1] && stack.length === 0) {
         segments.push({
           kind: 'element',
           name: name[1],
+          start: open.start,
+          end: findTagEnd(input, i) + 1,
           contentStart: open.contentStart,
           contentEnd: i,
         });
@@ -307,9 +340,18 @@ function scanTopLevel(input, after = '') {
     const end = findTagEnd(input, i);
     const selfClosing = input.charCodeAt(end - 1) === 47; /* / */
     if (selfClosing) {
-      segments.push({ kind: 'element', name: name[1], contentStart: end, contentEnd: end });
+      if (stack.length === 0) {
+        segments.push({
+          kind: 'element',
+          name: name[1],
+          start: i,
+          end: end + 1,
+          contentStart: end,
+          contentEnd: end,
+        });
+      }
     } else {
-      stack.push({ name: name[1], contentStart: end + 1 });
+      stack.push({ name: name[1], start: i, contentStart: end + 1 });
     }
     i = end + 1;
     textStart = i;
@@ -318,9 +360,12 @@ function scanTopLevel(input, after = '') {
   // Anything still open at end-of-input: emit it so nothing is silently lost.
   while (stack.length > 0) {
     const open = stack.pop();
+    if (stack.length > 0) continue; // belongs to an unclosed parent's slice
     segments.push({
       kind: 'element',
       name: open.name,
+      start: open.start,
+      end: input.length,
       contentStart: open.contentStart,
       contentEnd: input.length,
     });
@@ -350,23 +395,119 @@ function hasElementChild(content) {
   return false;
 }
 
+const SPACE_RE = /\s/;
+
 /**
- * The document's declared XML version, normalised the way the parser
- * normalises it: ANY processing instruction carrying a `version` attribute
- * sets it (not only `<?xml …?>` — the parser's PI branch calls
- * `setXmlVersion` for every target), `Number(v) || 1.0` does the
- * conversion, and only the value 1.1 counts as 1.1 — `1.0`, `1.01`, `2.0`
- * and garbage all become 1.0.
+ * The version a processing instruction declares, or null when it declares
+ * none. Attributes are read the way the parser's `attrsRegx` reads them —
+ * `/([^\s=]+)\s*(=\s*(?:"([^"]*)"|'([^']*)'))?/gm` — so `x-version` is not
+ * `version`, a value that merely CONTAINS `version=` is not it either, and
+ * the last occurrence wins, because the attributes map is assigned in
+ * order. `Number(v) || 1` then converts and only 1.1 stays 1.1.
  */
-export function declaredXmlVersion(xml) {
+function piVersion(content) {
+  // A scanner rather than the `attrsRegx` regex itself: the repo's ReDoS
+  // linter rejects that pattern (nested quantifiers) and a bounded rewrite
+  // of it was rejected too, so the same reading is done by hand — name up
+  // to whitespace or '=', then optional whitespace, '=', whitespace, and a
+  // QUOTED value (attrsRegx has no unquoted branch). The last `version`
+  // wins, because the parser's attributes map is assigned in order.
+  let declared = null;
+  let i = 0;
+  while (i < content.length) {
+    while (i < content.length && SPACE_RE.test(content[i])) i += 1;
+    if (i >= content.length) break;
+    const nameStart = i;
+    while (i < content.length && !SPACE_RE.test(content[i]) && content[i] !== '=') i += 1;
+    const name = content.slice(nameStart, i);
+    while (i < content.length && SPACE_RE.test(content[i])) i += 1;
+    let value = null;
+    if (content[i] === '=') {
+      i += 1;
+      while (i < content.length && SPACE_RE.test(content[i])) i += 1;
+      const quote = content[i];
+      if (quote === '"' || quote === "'") {
+        i += 1;
+        const valueStart = i;
+        while (i < content.length && content[i] !== quote) i += 1;
+        value = content.slice(valueStart, i);
+        i += 1;
+      }
+    }
+    if (name === 'version' && value !== null) declared = value;
+    // An empty name can only happen at a '=', which is consumed above, so
+    // every iteration advances — no progress guard is needed.
+  }
+  if (declared === null) return null;
+  return (Number(declared) || 1.0) === 1.1 ? 1.1 : 1.0;
+}
+
+function applyPiVersion(state, content) {
+  const version = piVersion(content);
+  if (version !== null) state.version = version;
+}
+
+function isNameStart(code) {
+  return (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95 || code === 58;
+}
+
+/**
+ * The XML version in effect at `offset`.
+ *
+ * The parser applies a PI's version AS IT ENCOUNTERS IT, flushing the text
+ * before it first — so a PI after a provision cannot change how that
+ * provision was decoded, and one document-wide "final" version is wrong.
+ * Comments, CDATA and tags are consumed wholesale (a `<?` inside them is
+ * not a PI), attributes are read positionally, and a PI that straddles
+ * `offset` has not been read yet at that point.
+ */
+export function versionAt(xml, offset) {
   let version = 1.0;
-  for (const pi of xml.matchAll(/<\?([\s\S]*?)\?>/g)) {
-    const found = /\bversion\s*=\s*["']([^"']+)["']/.exec(pi[1]);
-    if (found === null) continue;
-    const parsed = Number(found[1]);
-    version = (parsed || 1.0) === 1.1 ? 1.1 : 1.0;
+  const limit = Math.min(offset, xml.length);
+  let i = 0;
+  while (i < limit) {
+    const code = xml.charCodeAt(i);
+    if (code !== 60 /* < */) {
+      i += 1;
+      continue;
+    }
+    if (xml.startsWith('<!--', i)) {
+      const end = xml.indexOf('-->', i + 4);
+      i = end === -1 ? xml.length : end + 3;
+      continue;
+    }
+    if (xml.charCodeAt(i + 1) === 33 && xml.charCodeAt(i + 2) === 91) {
+      const end = xml.indexOf(']]>', i);
+      i = end === -1 ? xml.length : end + 3;
+      continue;
+    }
+    if (xml.charCodeAt(i + 1) === 63 /* ? */) {
+      const end = xml.indexOf('?>', i + 2);
+      if (end === -1 || end + 2 > limit) break; // not read yet at `offset`
+      const declared = piVersion(xml.slice(i + 2, end));
+      if (declared !== null) version = declared;
+      i = end + 2;
+      continue;
+    }
+    const next = xml.charCodeAt(i + 1);
+    if (next === 47 /* / */ || isNameStart(next)) {
+      i = findTagEnd(xml, i) + 1;
+      continue;
+    }
+    i += 1; // a stray '<' is text, not markup
   }
   return version;
+}
+
+/**
+ * The document's declared XML version — the version in effect at its end.
+ * Normalised exactly as the parser normalises it: any PI carrying a
+ * `version` attribute sets it (not only `<?xml …?>`), `Number(v) || 1`
+ * converts, and only 1.1 counts as 1.1 — `1.0`, `1.01`, `2.0` and garbage
+ * all become 1.0. Use `versionAt` when the position matters.
+ */
+export function declaredXmlVersion(xml) {
+  return versionAt(xml, xml.length);
 }
 
 /**
@@ -387,8 +528,11 @@ function blockScope(tag, inner) {
   const segments = scanTopLevel(inner);
   const elements = segments.filter((segment) => segment.kind === 'element');
   if (elements.length === 0) return 'joined';
+  // CDATA counts: the parser folds it into the node's own text, so
+  // `hasOwnText` (src/core/xml.ts) sees it too.
   const hasOwnText = segments.some(
-    (segment) => segment.kind === 'text' && segment.value.trim().length > 0,
+    (segment) =>
+      (segment.kind === 'text' || segment.kind === 'cdata') && segment.value.trim().length > 0,
   );
   if (
     hasOwnText &&
@@ -416,36 +560,167 @@ function blockScope(tag, inner) {
  * matters only to stage 0, whose C0 rule is version-gated the way the
  * parser's `_classifyNCR` gates it.
  */
-function extractText(input, xmlVersion = 1.0, scope = 'node', after = '') {
+/**
+ * Elements that get their OWN block from `renderSpecialBlock`
+ * (src/core/xml.ts): a "Footnote:"/"Extract:" label is emitted between the
+ * surrounding text, so a fragment spanning one can never appear in the
+ * indexed text — at any depth, because the label is emitted at any depth.
+ */
+const LABELLED_ELEMENTS = new Set(['FP', 'EXTRACT']);
+
+/**
+ * How one render scope decodes and splits:
+ *
+ * - `stage2: 'per-text'` — renderBlocks runs `collapseWhitespace` (and so
+ *   `decodeNumericEntities`) over EACH text node; `'per-run'` — renderBlock
+ *   assembles the whole string first and runs it ONCE. Decoding per child
+ *   would rescan a reference the single pass never rescanned
+ *   (`&#38;#65;` -> `&` + `#65;`, never `AB`).
+ * - `perNode` — the per-node path emits a label for every `<FP>`/`<EXTRACT>`
+ *   and a ` | ` between table cells; a joined path (`inlineText`) descends
+ *   into them and emits neither.
+ */
+const NODE_RENDER = { perNode: true, stage2: 'per-text' };
+const JOINED_RENDER = { perNode: false, stage2: 'per-run' };
+
+/**
+ * The text an element contributes, as the SEQUENCE the renderer produces:
+ * decoded text plus the insertions the renderer puts between runs — a
+ * footnote/extract label, an image marker, a table cell's ` | `. A fragment
+ * may not span an insertion: the characters the renderer emits there are
+ * not in the fragment, so the joined string reads as lost content.
+ */
+function extractItems(input, state, after, mode) {
   const segments = scanTopLevel(input, after);
-  if (scope === 'joined') {
-    let joined = '';
-    for (const segment of segments) {
-      if (segment.kind === 'text') joined += decodeParseStage(segment.value, xmlVersion);
-      else if (segment.kind === 'cdata') joined += segment.value;
-      else
-        joined += extractText(
-          input.slice(segment.contentStart, segment.contentEnd),
-          xmlVersion,
-          'joined',
-          input.slice(segment.contentEnd),
-        );
-    }
-    return decodeNumericEntities(joined);
-  }
-  let out = '';
+  const items = [];
   for (const segment of segments) {
-    if (segment.kind === 'text') out += decodeXmlEntities(segment.value, xmlVersion);
-    else if (segment.kind === 'cdata') out += decodeNumericEntities(segment.value);
-    else
-      out += extractText(
-        input.slice(segment.contentStart, segment.contentEnd),
-        xmlVersion,
-        'node',
-        input.slice(segment.contentEnd),
-      );
+    if (segment.kind === 'pi') {
+      applyPiVersion(state, segment.value);
+      continue;
+    }
+    if (segment.kind === 'text') {
+      items.push({
+        text:
+          mode.stage2 === 'per-text'
+            ? decodeXmlEntities(segment.value, state.version)
+            : decodeParseStage(segment.value, state.version),
+      });
+      continue;
+    }
+    if (segment.kind === 'cdata') {
+      // Never decoded AT parse; the numeric pass still runs over the folded
+      // node afterwards (per text node, or once per assembled run).
+      items.push({
+        text: mode.stage2 === 'per-text' ? decodeNumericEntities(segment.value) : segment.value,
+      });
+      continue;
+    }
+    const child = input.slice(segment.contentStart, segment.contentEnd);
+    const childAfter = input.slice(segment.contentEnd);
+    if (segment.name === 'img' || (mode.perNode && LABELLED_ELEMENTS.has(segment.name))) {
+      items.push({ insert: true });
+      continue;
+    }
+    if (mode.perNode && segment.name === 'TR') {
+      // Table cells are joined with ' | ' in the rendered text.
+      const cells = scanTopLevel(child, childAfter).filter((cell) => cell.kind === 'element');
+      cells.forEach((cell, index) => {
+        if (index > 0) items.push({ insert: true });
+        items.push(
+          ...extractItems(
+            child.slice(cell.contentStart, cell.contentEnd),
+            state,
+            child.slice(cell.contentEnd),
+            mode,
+          ),
+        );
+      });
+      continue;
+    }
+    items.push(...extractItems(child, state, childAfter, mode));
   }
-  return out;
+  return items;
+}
+
+/** Fold items into the runs the renderer emits, breaking at each insertion. */
+function foldRuns(items) {
+  const runs = [];
+  let buffer = '';
+  for (const item of items) {
+    if (item.insert === true) {
+      if (buffer.length > 0) {
+        runs.push(buffer);
+        buffer = '';
+      }
+      continue;
+    }
+    buffer += item.text;
+  }
+  if (buffer.length > 0) runs.push(buffer);
+  return runs;
+}
+
+/**
+ * The runs an element's content renders to, one fragment each.
+ *
+ * `extractItems` does stages 0 and 1 per text run (what the parser does
+ * while scanning) and stage 2 either per text node or, for a joined render,
+ * once over each assembled run — which is the same single pass the runtime
+ * makes, since an image marker (the only thing that splits a joined run)
+ * contains no `&` for a reference to span.
+ */
+function extractRuns(input, state, after, scope) {
+  const mode = scope === 'node' ? NODE_RENDER : JOINED_RENDER;
+  const runs = foldRuns(extractItems(input, state, after, mode));
+  return mode.stage2 === 'per-run' ? runs.map((run) => decodeNumericEntities(run)) : runs;
+}
+
+/**
+ * The `</tag>` that closes the element opened at `from`, counting nesting.
+ * The FIRST close tag is the wrong one for `<FP>a<FP>b</FP>c</FP>`, where it
+ * truncates the outer element to `a<FP>b` and yields a fragment the index
+ * (which labels the inner footnote separately) does not contain.
+ */
+function findMatchingClose(block, tag, from) {
+  const lower = block.toLowerCase();
+  const name = tag.toLowerCase();
+  const closeTag = `</${name}>`;
+  let depth = 0;
+  let i = from;
+  while (i < block.length) {
+    const lt = block.indexOf('<', i);
+    if (lt === -1) return -1;
+    if (lower.startsWith(closeTag, lt)) {
+      if (depth === 0) return lt;
+      depth -= 1;
+      i = findTagEnd(block, lt) + 1;
+      continue;
+    }
+    const skip = skipConstruct(block, lt);
+    if (skip !== -1) {
+      i = skip;
+      continue;
+    }
+    const next = block.charCodeAt(lt + 1);
+    if (next !== 47 /* / */ && !isNameStart(next)) {
+      i = lt + 1; // a '<' in text, not markup
+      continue;
+    }
+    const end = findTagEnd(block, lt);
+    const boundary = block[lt + 1 + name.length];
+    const sameName =
+      next !== 47 &&
+      lower.startsWith(name, lt + 1) &&
+      (boundary === undefined ||
+        boundary === ' ' ||
+        boundary === '>' ||
+        boundary === '\n' ||
+        boundary === '\r' ||
+        boundary === '\t');
+    if (sameName && block[end - 1] !== '/') depth += 1;
+    i = end + 1;
+  }
+  return -1;
 }
 
 /**
@@ -610,28 +885,29 @@ export function elementText(block, tag, options = {}) {
   const pattern = ELEMENT_PATTERNS[tag];
   if (pattern === undefined) return out;
   pattern.lastIndex = 0;
-  // The close tag is found case-insensitively (the pattern was /i) and the
-  // open tag's end is found quote-aware, so `>` inside an attribute value
-  // does not truncate the capture.
-  const lower = block.toLowerCase();
+  // The close tag is found case-insensitively and NESTING-AWARE (the pattern
+  // only finds the open tag), and the open tag's end is found quote-aware, so
+  // `>` inside an attribute value does not truncate the capture.
   const closeTag = `</${tag.toLowerCase()}>`;
+  const versionFor = (offset) =>
+    typeof options.versionAt === 'function'
+      ? options.versionAt(offset)
+      : (options.xmlVersion ?? 1.0);
   let match;
   while ((match = pattern.exec(block)) !== null) {
     const openEnd = findTagEnd(block, match.index);
     if (block[openEnd] !== '>') continue; // unterminated open tag
     const innerStart = openEnd + 1;
-    const closeStart = lower.indexOf(closeTag, innerStart);
-    if (closeStart === -1) continue; // no close tag: the regex did not match either
+    const closeStart = findMatchingClose(block, tag, innerStart);
+    if (closeStart === -1) continue; // no matching close tag
     const inner = block.slice(innerStart, closeStart);
-    const text = extractText(
-      inner,
-      options.xmlVersion ?? 1.0,
-      blockScope(tag, inner),
-      block.slice(closeStart),
-    )
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (text.length > 0) out.push(text);
+    // The version in effect where THIS element starts: a PI between two
+    // provisions applies to the later one only.
+    const state = { version: versionFor(innerStart) };
+    for (const run of extractRuns(inner, state, block.slice(closeStart), blockScope(tag, inner))) {
+      const text = run.replace(/\s+/g, ' ').trim();
+      if (text.length > 0) out.push(text);
+    }
     // Consume through the close tag, as the old lazy pattern did, so a
     // nested element of the same name is not matched a second time.
     pattern.lastIndex = closeStart + closeTag.length;
@@ -668,8 +944,6 @@ async function main() {
   // The document's declared XML version: stage 0's C0 rule is gated on it
   // exactly as the parser's _classifyNCR is (XML 1.1 allows a C0 control
   // written as an NCR, XML 1.0 does not).
-  const xmlVersion = declaredXmlVersion(xml);
-
   // Per-class accounting, all at PROVISION level so the columns compare:
   // a provision is intact when EVERY fragment of that class survives the
   // parser, partial when some survive, and lost when none do.
@@ -703,7 +977,9 @@ async function main() {
           ? /<img(?=\s|>)[^>]*>/.test(block)
             ? ['[image content not included:']
             : []
-          : entry.tags.flatMap((tag) => elementText(block, tag, { xmlVersion }));
+          : entry.tags.flatMap((tag) =>
+              elementText(block, tag, { versionAt: (offset) => versionAt(xml, start + offset) }),
+            );
       if (fragments.length === 0) continue;
       provisions += 1;
 
@@ -773,7 +1049,7 @@ async function main() {
   });
 
   console.log('');
-  console.log(`numeric entities  ${countTag(xml, '&#')}`);
+  console.log(`numeric entities  ${[...xml.matchAll(/&#(?:x[0-9a-fA-F]+|[0-9]+);/g)].length}`);
   console.log(`named entities    ${[...xml.matchAll(/&[a-z]+;/gi)].length}`);
   console.log(
     `mid-token splits  ${splitProvisions.length} provision(s) flagged (proxy — includes legitimate block boundaries)`,
