@@ -25,7 +25,7 @@ jobs:
         # validated: squash merges keep the tree byte-identical (checked
         # on PRs #128, #130, #131, #132 — identical tree hashes), so the
         # second leg has nothing left to prove there. Node 22 is the floor
-        # `engines` claims (>=22.5), so it is the leg the branch itself
+        # `engines` claims (>=22.16), so it is the leg the branch itself
         # needs. The condition lives in the matrix because a *job-level*
         # `if` cannot see the `matrix` context — attempting it invalidates
         # the whole workflow, which GitHub reports as a failed run with
