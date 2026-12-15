@@ -87,9 +87,18 @@ const CLASSES = [
   { key: 'IMG', label: 'images (<img>)', tags: ['img'], labelled: true, anchored: true },
 ];
 
-async function fetchWithEncoding(url, accept) {
+/**
+ * Bound on one upstream fetch. The probe downloads whole titles (up to
+ * ~157 MB), so this is generous — it exists so a stalled connection fails
+ * in minutes with the URL named, instead of hanging the run indefinitely
+ * on undici's defaults alone.
+ */
+const FETCH_TIMEOUT_MS = 600_000;
+
+export async function fetchWithEncoding(url, accept, timeoutMs = FETCH_TIMEOUT_MS) {
   const response = await fetch(url, {
     headers: { accept: accept, 'accept-encoding': 'gzip', 'user-agent': 'cfr-free/fidelity-probe' },
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!response.ok) {
     throw new Error(`upstream HTTP ${response.status} for ${url}`);
@@ -150,6 +159,8 @@ export const ELEMENT_PATTERNS = {
   CITA: /<CITA(?=\s|>)/gi,
   SECAUTH: /<SECAUTH(?=\s|>)/gi,
   TFOOT: /<TFOOT(?=\s|>)/gi,
+  GPH: /<GPH(?=\s|>)/gi,
+  FORMULA: /<FORMULA(?=\s|>)/gi,
 };
 
 const NAMED_XML_ENTITIES = {
