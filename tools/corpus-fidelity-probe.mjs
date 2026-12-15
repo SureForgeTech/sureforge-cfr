@@ -779,7 +779,18 @@ function extractItems(input, state, after, mode) {
  * skipped wholesale and tags consumed quote-aware, as elsewhere.
  */
 function ancestorTags(block, offset) {
+  return ancestorInfo(block, offset).stack;
+}
+
+/**
+ * The ancestor walk plus whether a DIV8/DIV9 section frame was ever pushed
+ * before `offset`. Tracking the pushed frame — rather than searching the
+ * raw text for `<DIV8` — keeps DIV8 *mentions* inside comments, CDATA or
+ * attribute values from looking like sections.
+ */
+function ancestorInfo(block, offset) {
   const stack = [];
+  let sawSection = false;
   let i = 0;
   while (i < offset && i < block.length) {
     const lt = block.indexOf('<', i);
@@ -805,10 +816,11 @@ function ancestorTags(block, offset) {
       stack.pop();
     } else if (block[end - 2] !== '/') {
       stack.push(tagName);
+      if (tagName === 'DIV8' || tagName === 'DIV9') sawSection = true;
     }
     i = end;
   }
-  return stack;
+  return { stack, sawSection };
 }
 
 /** Classes whose render assembles descendants into one inlineText string. */
@@ -1150,15 +1162,13 @@ export function elementText(block, tag, options = {}) {
     // The version in effect where THIS element starts: a PI between two
     // provisions applies to the later one only.
     const state = { version: versionFor(innerStart) };
-    const ancestors = ancestorTags(block, match.index);
+    const info = ancestorInfo(block, match.index);
+    const ancestors = info.stack;
     // Stray close tags pop the parser's frames one by one; once the DIV8/DIV9
     // section frame itself is popped, later elements sit outside every
     // section and the index never receives them. (Fragment-only blocks in
     // tests never open a DIV, so this only fires on real section blocks.)
-    const sawSection =
-      ancestors.some((t) => t === 'DIV8' || t === 'DIV9') ||
-      /<DIV[89](?=[\s>])/i.test(block.slice(0, match.index));
-    if (sawSection && !ancestors.some((t) => t === 'DIV8' || t === 'DIV9')) {
+    if (info.sawSection && !ancestors.some((t) => t === 'DIV8' || t === 'DIV9')) {
       continue;
     }
     const scope = ALWAYS_TABLE.has(tag)

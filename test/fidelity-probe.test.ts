@@ -637,4 +637,12 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText(blk, 'TFOOT')).toEqual([]);
     expect(elementText('<DIV8 N="1"><NOTE>hello</NOTE>', 'NOTE')).toEqual(['hello']);
   });
+  it('does not mistake DIV8 text inside a construct for a section', () => {
+    // The popped-section guard tracks actually-pushed DIV8/DIV9 frames:
+    // a `<DIV8` mentioned in a comment, CDATA or attribute value before the
+    // element is not a section the stray closes could have popped.
+    expect(elementText('<!-- <DIV8> --><FP>real</FP>', 'FP')).toEqual(['real']);
+    expect(elementText('<![CDATA[<DIV8>]]><FP>real</FP>', 'FP')).toEqual(['real']);
+    expect(elementText('<NOTE title="<DIV8>">n</NOTE><FP>real</FP>', 'FP')).toEqual(['real']);
+  });
 });
