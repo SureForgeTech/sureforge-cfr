@@ -311,7 +311,13 @@ function scanTopLevel(input, after = '') {
     }
     const name = /^<\/?([A-Za-z][\w-]*)/.exec(input.slice(i, i + 80));
     if (name === null) {
-      i += 1; // a stray '<' — not markup
+      // Not a named tag, but the parser still consumes it as one: readTagExp
+      // eats everything to the next '>' (`a < b`, `a<1>b`, `a<!!x>b` all lose
+      // the bracketed text in the index). Leaving it in the run would put
+      // characters in the probe's fragment that the index never holds.
+      flushText(i);
+      i = findTagEnd(input, i) + 1;
+      textStart = i;
       continue;
     }
     flushText(i);
@@ -398,8 +404,10 @@ function hasElementChild(content) {
 const SPACE_RE = /\s/;
 
 /**
- * The version a processing instruction declares, or null when it declares
- * none. Attributes are read the way the parser's `attrsRegx` reads them —
+ * The version a processing instruction SETS, or null when it sets none
+ * (no valued attributes). A PI carrying any valued attribute resets the
+ * version to 1.0 unless it also carries `version`. Attributes are read the
+ * way the parser's `attrsRegx` reads them —
  * `/([^\s=]+)\s*(=\s*(?:"([^"]*)"|'([^']*)'))?/gm` — so `x-version` is not
  * `version`, a value that merely CONTAINS `version=` is not it either, and
  * the last occurrence wins, because the attributes map is assigned in
@@ -412,34 +420,51 @@ function piVersion(content) {
   // to whitespace or '=', then optional whitespace, '=', whitespace, and a
   // QUOTED value (attrsRegx has no unquoted branch). The last `version`
   // wins, because the parser's attributes map is assigned in order.
+  //
+  // The target matters: readTagExp splits at the first whitespace, and with
+  // none it keeps the leading '?' in the tag expression, so
+  // `<?version="1.1"?>` yields an attribute named `?version`, not `version`.
+  const sep = content.search(/\s/);
+  const attrs = sep === -1 ? `?${content}` : content.slice(sep + 1);
   let declared = null;
+  let hasValued = false;
   let i = 0;
-  while (i < content.length) {
-    while (i < content.length && SPACE_RE.test(content[i])) i += 1;
-    if (i >= content.length) break;
+  while (i < attrs.length) {
+    while (i < attrs.length && SPACE_RE.test(attrs[i])) i += 1;
+    if (i >= attrs.length) break;
     const nameStart = i;
-    while (i < content.length && !SPACE_RE.test(content[i]) && content[i] !== '=') i += 1;
-    const name = content.slice(nameStart, i);
-    while (i < content.length && SPACE_RE.test(content[i])) i += 1;
+    while (i < attrs.length && !SPACE_RE.test(attrs[i]) && attrs[i] !== '=') i += 1;
+    const rawName = attrs.slice(nameStart, i);
+    // resolveNameSpace strips a prefix: `x:version` reads as `version`.
+    const name = rawName.slice(rawName.lastIndexOf(':') + 1);
+    while (i < attrs.length && SPACE_RE.test(attrs[i])) i += 1;
     let value = null;
-    if (content[i] === '=') {
+    if (attrs[i] === '=') {
       i += 1;
-      while (i < content.length && SPACE_RE.test(content[i])) i += 1;
-      const quote = content[i];
+      while (i < attrs.length && SPACE_RE.test(attrs[i])) i += 1;
+      const quote = attrs[i];
       if (quote === '"' || quote === "'") {
         i += 1;
         const valueStart = i;
-        while (i < content.length && content[i] !== quote) i += 1;
-        value = content.slice(valueStart, i);
+        while (i < attrs.length && attrs[i] !== quote) i += 1;
+        value = attrs.slice(valueStart, i);
         i += 1;
       }
     }
-    if (name === 'version' && value !== null) declared = value;
+    if (value !== null) {
+      hasValued = true;
+      if (name === 'version') declared = value;
+    }
     // An empty name can only happen at a '=', which is consumed above, so
     // every iteration advances — no progress guard is needed.
   }
-  if (declared === null) return null;
-  return (Number(declared) || 1.0) === 1.1 ? 1.1 : 1.0;
+  // No valued attribute: buildAttributesMap yields nothing and the parser
+  // never calls setXmlVersion — the current version stands.
+  if (!hasValued) return null;
+  // Any valued attribute makes the parser call
+  // setXmlVersion(Number(version) || 1): `version` absent (or empty) resets
+  // to 1.0. Values are trimmed first (trimValues), and only 1.1 stays 1.1.
+  return (Number((declared ?? '').trim()) || 1.0) === 1.1 ? 1.1 : 1.0;
 }
 
 function applyPiVersion(state, content) {
@@ -494,7 +519,7 @@ export function versionAt(xml, offset) {
       i = findTagEnd(xml, i) + 1;
       continue;
     }
-    i += 1; // a stray '<' is text, not markup
+    i = findTagEnd(xml, i) + 1; // any other '<…>' is consumed as a tag too
   }
   return version;
 }
@@ -590,6 +615,25 @@ const JOINED_RENDER = { perNode: false, stage2: 'per-run' };
  * may not span an insertion: the characters the renderer emits there are
  * not in the fragment, so the joined string reads as lost content.
  */
+/**
+ * Apply, in document order, every PI inside content the renderer skips —
+ * the parser tokenises skipped subtrees too, so their PIs set the version
+ * even though their text never reaches the output.
+ */
+function applySkippedPIs(content, state, after) {
+  for (const segment of scanTopLevel(content, after)) {
+    if (segment.kind === 'pi') {
+      applyPiVersion(state, segment.value);
+    } else if (segment.kind === 'element') {
+      applySkippedPIs(
+        content.slice(segment.contentStart, segment.contentEnd),
+        state,
+        content.slice(segment.contentEnd),
+      );
+    }
+  }
+}
+
 function extractItems(input, state, after, mode) {
   const segments = scanTopLevel(input, after);
   const items = [];
@@ -618,22 +662,34 @@ function extractItems(input, state, after, mode) {
     const child = input.slice(segment.contentStart, segment.contentEnd);
     const childAfter = input.slice(segment.contentEnd);
     if (segment.name === 'img' || (mode.perNode && LABELLED_ELEMENTS.has(segment.name))) {
+      // The content is skipped for TEXT (a label/marker is inserted instead),
+      // but the parser still tokenises it, so a PI inside it still sets the
+      // version for whatever follows.
+      applySkippedPIs(child, state, childAfter);
       items.push({ insert: true });
       continue;
     }
-    if (mode.perNode && segment.name === 'TR') {
-      // Table cells are joined with ' | ' in the rendered text.
+    if (segment.name === 'TR') {
+      // renderTable joins cells with ' | ' and decodes each cell ONCE over
+      // its assembled text (collapseWhitespace(inlineText(cell))). That
+      // applies in a per-node render (NOTE holding a table, a TFOOT inside
+      // one) — the branch must not be gated on perNode, or a TFOOT's cells
+      // join with nothing between them. In a joined render (inlineText over
+      // the whole run) the cells are merely assembled here and the single
+      // top-level pass decodes across them, exactly as the runtime's does.
       const cells = scanTopLevel(child, childAfter).filter((cell) => cell.kind === 'element');
       cells.forEach((cell, index) => {
         if (index > 0) items.push({ insert: true });
-        items.push(
-          ...extractItems(
-            child.slice(cell.contentStart, cell.contentEnd),
-            state,
-            child.slice(cell.contentEnd),
-            mode,
-          ),
-        );
+        const cellContent = child.slice(cell.contentStart, cell.contentEnd);
+        const cellAfter = child.slice(cell.contentEnd);
+        if (mode.perNode) {
+          extractRuns(cellContent, state, cellAfter, 'joined').forEach((run, runIndex) => {
+            if (runIndex > 0) items.push({ insert: true });
+            items.push({ text: run });
+          });
+        } else {
+          items.push(...extractItems(cellContent, state, cellAfter, mode));
+        }
       });
       continue;
     }
@@ -880,6 +936,51 @@ function decodeXmlEntities(input, xmlVersion = 1.0) {
  * comparison — the "provisions" figure is therefore a floor for such classes
  * (the "occurrences" figure still counts every element in the document).
  */
+/**
+ * Spans the open-tag pattern must not match inside: comments, CDATA and PIs
+ * (their content is not tokenised as elements), and whole tags (an `<FP`
+ * inside another tag's quoted attribute is attribute text, not an element).
+ * A match at a tag span's own start is that element itself and is allowed.
+ */
+function constructSpans(block) {
+  const spans = [];
+  let i = 0;
+  while (i < block.length) {
+    const lt = block.indexOf('<', i);
+    if (lt === -1) break;
+    if (block.startsWith('<!--', lt)) {
+      const end = block.indexOf('-->', lt + 4);
+      const stop = end === -1 ? block.length : end + 3;
+      spans.push({ start: lt, end: stop });
+      i = stop;
+      continue;
+    }
+    if (block.charCodeAt(lt + 1) === 33 && block.charCodeAt(lt + 2) === 91) {
+      const end = block.indexOf(']]>', lt);
+      const stop = end === -1 ? block.length : end + 3;
+      spans.push({ start: lt, end: stop });
+      i = stop;
+      continue;
+    }
+    if (block.charCodeAt(lt + 1) === 63 /* ? */) {
+      const end = block.indexOf('?>', lt + 2);
+      const stop = end === -1 ? block.length : end + 2;
+      spans.push({ start: lt, end: stop });
+      i = stop;
+      continue;
+    }
+    const next = block.charCodeAt(lt + 1);
+    if (next === 47 /* / */ || isNameStart(next)) {
+      const stop = findTagEnd(block, lt) + 1;
+      spans.push({ start: lt, end: Math.max(stop, lt + 1) });
+      i = stop;
+      continue;
+    }
+    i = lt + 1;
+  }
+  return spans;
+}
+
 export function elementText(block, tag, options = {}) {
   const out = [];
   const pattern = ELEMENT_PATTERNS[tag];
@@ -893,8 +994,13 @@ export function elementText(block, tag, options = {}) {
     typeof options.versionAt === 'function'
       ? options.versionAt(offset)
       : (options.xmlVersion ?? 1.0);
+  const spans = constructSpans(block);
   let match;
   while ((match = pattern.exec(block)) !== null) {
+    // Inside a comment, CDATA, PI or another tag this `<FP` is not an
+    // element the parser produces — tokenising the raw block would invent
+    // a fragment from content the index never holds as that element.
+    if (spans.some((span) => match.index > span.start && match.index < span.end)) continue;
     const openEnd = findTagEnd(block, match.index);
     if (block[openEnd] !== '>') continue; // unterminated open tag
     const innerStart = openEnd + 1;
@@ -941,9 +1047,11 @@ async function main() {
   const sections = parseTitleXml(xml);
   const byCitation = new Map(sections.map((section) => [section.citation, section]));
 
-  // The document's declared XML version: stage 0's C0 rule is gated on it
-  // exactly as the parser's _classifyNCR is (XML 1.1 allows a C0 control
-  // written as an NCR, XML 1.0 does not).
+  // The XML version is resolved per element below (versionAt): stage 0's
+  // C0 rule is gated on the version in effect where each element was decoded,
+  // exactly as the parser applies it (XML 1.1 allows a C0 control written as
+  // an NCR, XML 1.0 does not) — one document-wide value would be wrong for
+  // any provision a version PI separates from the prolog.
   // Per-class accounting, all at PROVISION level so the columns compare:
   // a provision is intact when EVERY fragment of that class survives the
   // parser, partial when some survive, and lost when none do.

@@ -482,4 +482,70 @@ describe('corpus fidelity probe element patterns', () => {
       }
     }
   });
+  it('consumes a "<" that starts no name the way the parser does', () => {
+    // readTagExp eats everything to the next '>' whatever follows the '<',
+    // so the bracketed text never reaches the index.
+    expect(elementText('<FP>a < b</FP>', 'FP')).toEqual(['a']);
+    expect(elementText('<FP>a<1>b</FP>', 'FP')).toEqual(['ab']);
+    expect(elementText('<FP>a<!!x>b</FP>', 'FP')).toEqual(['ab']);
+    expect(elementText('<NOTE><E><1/></E>x&#65;B</NOTE>', 'NOTE')).toEqual(['xAB']);
+  });
+
+  it('resets the version on a PI with valued attributes but no version', () => {
+    // The parser calls setXmlVersion(Number(version) || 1) for any PI whose
+    // tag expression yields valued attributes: `bar="x"` resets 1.1 to 1.0,
+    // while a PI with no valued attributes never calls it and 1.1 stands.
+    expect(versionAt('<?xml version="1.1"?><?foo bar="x"?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.1"?><?foo?><x/>', 999)).toBe(1.1);
+    expect(versionAt('<?xml version="1.1"?><?foo bar?><x/>', 999)).toBe(1.1);
+    expect(versionAt('<?xml version="1.1"?><? x="1" ?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.1"?><?foo version=""?><x/>', 999)).toBe(1.0);
+    // No whitespace means no target split: `?version` is the attribute name
+    // the parser reads, so the version is never set.
+    expect(versionAt('<?version="1.1"?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.1"?><?foo version="1.1"?><x/>', 999)).toBe(1.1);
+  });
+
+  it('matches table cells in a TFOOT and decodes each cell assembled', () => {
+    // renderTable joins cells with ' | ' however the TFOOT is reached, and
+    // decodes a cell once over its assembled text — a reference straddling
+    // an inline element inside the cell resolves, `&#38;#65;` does not.
+    expect(
+      elementText(
+        '<NOTE><TABLE><TFOOT><TR><TD>a</TD><TD>b</TD></TR></TFOOT></TABLE></NOTE>',
+        'TFOOT',
+      ),
+    ).toEqual(['a', 'b']);
+    expect(
+      elementText('<NOTE><TABLE><TR><TD>A&<E/>#65;B</TD></TR></TABLE></NOTE>', 'NOTE'),
+    ).toEqual(['AAB']);
+    expect(elementText('<NOTE><TABLE><TR><TD>&#38;#65;B</TD></TR></TABLE></NOTE>', 'NOTE')).toEqual(
+      ['&#65;B'],
+    );
+  });
+
+  it('does not match an element name inside a construct or a tag', () => {
+    // `<FP` inside a comment, a PI, CDATA or another tag's quoted attribute
+    // is not an element the parser produces.
+    expect(elementText('<!-- <FP>x</FP> --><FP>real</FP>', 'FP')).toEqual(['real']);
+    expect(elementText('<?pi <FP>z</FP> ?><FP>real</FP>', 'FP')).toEqual(['real']);
+    expect(elementText('<NOTE title="<FP>x</FP>">n</NOTE><FP>real</FP>', 'FP')).toEqual(['real']);
+  });
+
+  it('applies a PI inside skipped content to what follows', () => {
+    // A footnote's content is skipped for text (its label is inserted), but
+    // the parser still tokenises it — a version PI in there governs the
+    // text after it.
+    const doc =
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD>' +
+      '<NOTE>a<FP><?foo version="1.1"?></FP>b&#1;c</NOTE></DIV8>';
+    const [section] = parseTitleXml(doc);
+    expect(section?.text).toContain('b&#1;c');
+    const at = doc.indexOf('<NOTE>');
+    expect(
+      elementText('<NOTE>a<FP><?foo version="1.1"?></FP>b&#1;c</NOTE>', 'NOTE', {
+        versionAt: (offset) => versionAt(doc, at + offset),
+      }),
+    ).toEqual(['a', 'b&#1;c']);
+  });
 });
