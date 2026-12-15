@@ -93,6 +93,8 @@ describe('corpus fidelity probe element patterns', () => {
       'CITA',
       'SECAUTH',
       'TFOOT',
+      'GPH',
+      'FORMULA',
     ]);
   });
 
@@ -656,5 +658,40 @@ describe('corpus fidelity probe element patterns', () => {
     expect(
       elementText('<div8 N="1.1" TYPE="SECTION"><HEAD>x</HEAD><FP>a</FP></div8>', 'FP'),
     ).toEqual(['a']);
+  });
+  it('extracts graphic placeholders and formulas like the runtime renders them', () => {
+    // GPH/FORMULA had CLASSES entries but no patterns, so elementText always
+    // returned [] and main() skipped every such provision before counting —
+    // occurrences rose while provisions stayed 0. They render through
+    // renderBlock's generic fallthrough: assembled when inline, per node
+    // when a block child intervenes.
+    expect(elementText('<GPH>fig</GPH>', 'GPH')).toEqual(['fig']);
+    expect(elementText('<GPH>a<E>b</E>c</GPH>', 'GPH')).toEqual(['abc']);
+    expect(elementText('<GPH>A&<E/>#65;B</GPH>', 'GPH')).toEqual(['AAB']);
+    expect(elementText('<GPH>A<![CDATA[&#65;]]>B</GPH>', 'GPH')).toEqual(['AAB']);
+    expect(elementText('<FORMULA>x=1</FORMULA>', 'FORMULA')).toEqual(['x=1']);
+    expect(elementText('<FORMULA>A&<E/>#65;B</FORMULA>', 'FORMULA')).toEqual(['AAB']);
+    expect(elementText('<FORMULA><P>p</P>tail</FORMULA>', 'FORMULA')).toEqual(['ptail']);
+    // Exact-tag rule applies to the new patterns too.
+    expect(elementText('<GPH-1>sibling</GPH-1>', 'GPH')).toEqual([]);
+    expect(elementText('<FORMULA-1>sibling</FORMULA-1>', 'FORMULA')).toEqual([]);
+    // And every fragment is contained in the indexed text.
+    const shapes: Array<[string, string]> = [
+      ['GPH', 'a<E>b</E>c'],
+      ['GPH', 'A&<E/>#65;B'],
+      ['FORMULA', 'A&<E/>#65;B'],
+      ['FORMULA', '<P>p</P>tail'],
+    ];
+    for (const [tag, inner] of shapes) {
+      const [section] = parseTitleXml(
+        `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD><${tag}>${inner}</${tag}></DIV8>`,
+      );
+      const indexed = (section?.text ?? '').replace(/\s+/g, '');
+      for (const fragment of elementText(`<${tag}>${inner}</${tag}>`, tag)) {
+        expect(indexed, `${tag} ${inner}: fragment must appear in the indexed text`).toContain(
+          fragment.replace(/\s+/g, ''),
+        );
+      }
+    }
   });
 });

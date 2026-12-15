@@ -150,6 +150,8 @@ export const ELEMENT_PATTERNS = {
   CITA: /<CITA(?=\s|>)/gi,
   SECAUTH: /<SECAUTH(?=\s|>)/gi,
   TFOOT: /<TFOOT(?=\s|>)/gi,
+  GPH: /<GPH(?=\s|>)/gi,
+  FORMULA: /<FORMULA(?=\s|>)/gi,
 };
 
 const NAMED_XML_ENTITIES = {
