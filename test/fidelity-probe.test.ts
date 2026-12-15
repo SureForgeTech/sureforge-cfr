@@ -18,7 +18,13 @@ import { parseTitleXml } from '../src/core/xml.js';
 
 interface ProbeModule {
   ELEMENT_PATTERNS: Record<string, RegExp>;
-  elementText: (block: string, tag: string, options?: { xmlVersion?: number }) => string[];
+  elementText: (
+    block: string,
+    tag: string,
+    options?: { xmlVersion?: number; versionAt?: (offset: number) => number },
+  ) => string[];
+  declaredXmlVersion: (xml: string) => number;
+  versionAt: (xml: string, offset: number) => number;
 }
 
 // The probe is a plain .mjs tool with no type declarations, and this
@@ -28,7 +34,7 @@ interface ProbeModule {
 // interface above instead. Do NOT inline this back into a literal import.
 const PROBE_SPECIFIER = '../tools/corpus-fidelity-probe.mjs';
 const probe = (await import(PROBE_SPECIFIER)) as ProbeModule;
-const { ELEMENT_PATTERNS, elementText } = probe;
+const { ELEMENT_PATTERNS, elementText, declaredXmlVersion, versionAt } = probe;
 
 describe('corpus fidelity probe element patterns', () => {
   it('matches the exact tag, with and without attributes', () => {
@@ -248,6 +254,64 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<FP>A&#xA7;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['A§B']);
   });
 
+  it('decodes at the granularity the class renders at', () => {
+    // renderBlock joins CITA/P/SECAUTH/HD2/table cells into one string and
+    // runs the numeric pass once over it; FP and EXTRACT render per text
+    // node. A reference that spans a run boundary therefore resolves for
+    // the joined class and stays literal for the per-node one — decoding at
+    // the wrong granularity reports a provision lost on either side.
+    expect(elementText('<CITA>A&<E/>#65;B</CITA>', 'CITA')).toEqual(['AAB']);
+    expect(elementText('<NOTE>A<![CDATA[x&]]>#65;B</NOTE>', 'NOTE')).toEqual(['AxAB']);
+    expect(elementText('<FP>A&<E/>#65;B</FP>', 'FP')).toEqual(['A&#65;B']);
+    expect(elementText('<FP>A<![CDATA[x&]]>#65;B</FP>', 'FP')).toEqual(['Ax&#65;B']);
+    // A block child forces renderBlock's per-node fallthrough even for NOTE.
+    expect(elementText('<NOTE><P>p</P>A&#65;B</NOTE>', 'NOTE')).toEqual(['pAAB']);
+  });
+
+  it('reads the declared XML version the way the parser normalises it', () => {
+    // Only 1.1 lifts the C0 rule; 1.01, 2.0 and garbage normalise to 1.0.
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: 1.01 })).toEqual(['AB']);
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: 2.0 })).toEqual(['AB']);
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: 1.1 })).toEqual(['A&#1;B']);
+    // Any processing instruction carrying the attribute sets it, with spaces
+    // allowed around '=', and a non-numeric value falls back to 1.0.
+    expect(declaredXmlVersion('<?foo version = "1.1"?><x/>')).toBe(1.1);
+    expect(declaredXmlVersion('<?xml version="1.01"?><x/>')).toBe(1.0);
+    expect(declaredXmlVersion('<?xml version="garbage"?><x/>')).toBe(1.0);
+    expect(declaredXmlVersion('<x/>')).toBe(1.0);
+    // ...and through the document path, not just the option.
+    const doc =
+      '<?foo version = "1.1"?><DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD><FP>A&#1;B</FP></DIV8>';
+    const [section] = parseTitleXml(doc);
+    expect(section?.text).toContain('A&#1;B');
+    expect(elementText('<FP>A&#1;B</FP>', 'FP', { xmlVersion: declaredXmlVersion(doc) })).toEqual([
+      'A&#1;B',
+    ]);
+  });
+
+  it('consumes comments, PIs and quoted attributes the way the parser does', () => {
+    // A '>' inside a comment or a quoted attribute value is not the end of
+    // the construct; the parser reads to '-->' / the closing quote.
+    expect(elementText('<NOTE>A<!-- a > b -->B</NOTE>', 'NOTE')).toEqual(['AB']);
+    expect(elementText('<NOTE>A<?pi x?>B</NOTE>', 'NOTE')).toEqual(['AB']);
+    expect(elementText('<FP>A<E title="a>b">C</E>D</FP>', 'FP')).toEqual(['ACD']);
+    // CDATA is matched case-insensitively, as the parser's `![` test is.
+    expect(elementText('<FP>A<![cdata[x]]>B</FP>', 'FP')).toEqual(['AxB']);
+    // A malformed marked section reproduces the parser's swapped-substring
+    // window — including the character it reaches past the content for.
+    expect(elementText('<FP>A<![x]]>B</FP>', 'FP')).toEqual(['A]]>B<B']);
+  });
+
+  it('runs stage 2 over CDATA content, as the post-parse pass does', () => {
+    // CDATA is never decoded AT parse time, but the numeric pass still runs
+    // over the folded node afterwards: &#65; decodes, a prohibited reference
+    // stays literal, and a named one never decodes at all.
+    expect(elementText('<FP>A<![CDATA[&#65;]]>B</FP>', 'FP')).toEqual(['AAB']);
+    expect(elementText('<FP>A<![CDATA[&#0;]]>B</FP>', 'FP')).toEqual(['A&#0;B']);
+    expect(elementText('<FP>A<![CDATA[&amp;]]>B</FP>', 'FP')).toEqual(['A&amp;B']);
+    expect(elementText('<FP>A<![CDATA[x]]>B</FP>', 'FP')).toEqual(['AxB']);
+  });
+
   it('produces fragments the indexed text actually contains', () => {
     // The probe calls a provision intact only when its fragment appears in
     // section.text (the flat.includes comparison in the tool). This pins
@@ -303,5 +367,294 @@ describe('corpus fidelity probe element patterns', () => {
         );
       }
     }
+  });
+
+  it('emits a closed element once, not once per ancestor', () => {
+    // scanTopLevel must emit only DIRECT children: a deeper element belongs
+    // to its parent's content slice and is re-scanned when that slice is
+    // walked. Emitting it here as well duplicates it, and the probe's
+    // fragment then contains characters the index never repeats.
+    expect(elementText('<NOTE><P>text <E T="01">x</E> more</P></NOTE>', 'NOTE')).toEqual([
+      'text x more',
+    ]);
+    expect(elementText('<CITA><E><F><G>x</G></F></E></CITA>', 'CITA')).toEqual(['x']);
+    expect(elementText('<TFOOT><TR><TD>x</TD></TR></TFOOT>', 'TFOOT')).toEqual(['x']);
+    expect(elementText('<FP>A<E><F>B</F></E>C</FP>', 'FP')).toEqual(['ABC']);
+    // CDATA nested in a cell belongs to that cell's slice; emitting it here
+    // as well yields it twice and the fragment no longer fits the index.
+    expect(elementText('<TFOOT><TR><TD>A<![CDATA[&#65;]]>B</TD></TR></TFOOT>', 'TFOOT')).toEqual([
+      'AAB',
+    ]);
+  });
+
+  it('runs stage 2 once over a joined render, never per child', () => {
+    // renderBlock assembles the string and runs decodeNumericEntities ONCE.
+    // That pass turns &#38; into & and does NOT rescan the reference the
+    // replacement forms, so `&#38;#65;` stays `&#65;` — decoding each child
+    // first would manufacture `&#65;` and resolve it to `AB`.
+    expect(elementText('<CITA><E>&#38;</E>#65;B</CITA>', 'CITA')).toEqual(['&#65;B']);
+    expect(elementText('<NOTE>A<E>&#38;</E>#65;B</NOTE>', 'NOTE')).toEqual(['A&#65;B']);
+    expect(elementText('<HD2><E>&#38;</E>#xA7;B</HD2>', 'HD2')).toEqual(['&#xA7;B']);
+  });
+
+  it('reads the XML version where the parser reads it', () => {
+    // The parser applies a PI as it encounters it, flushing the text before
+    // it first — so a PI after a provision cannot change how that provision
+    // was decoded, and comments/CDATA hide a PI it never tokenises.
+    expect(versionAt('<!-- <?foo version="1.1"?> --><x/>', 99)).toBe(1.0);
+    expect(versionAt('<![CDATA[<?foo version="1.1"?>]]><x/>', 99)).toBe(1.0);
+    // `x-version` is not `version`, and a value that merely contains
+    // `version=` is not it either — attrsRegx reads attribute positions.
+    expect(versionAt('<?foo x-version="1.1"?><x/>', 99)).toBe(1.0);
+    expect(versionAt('<?foo note="version=\'1.1\'"?><x/>', 99)).toBe(1.0);
+    // Last occurrence wins: the attributes map is assigned in order.
+    expect(versionAt('<?foo version="1.0" version="1.1"?><x/>', 99)).toBe(1.1);
+    expect(versionAt('<?foo version="1.1" version="1.0"?><x/>', 99)).toBe(1.0);
+    // A PI straddling the position has not been read yet at that point.
+    expect(versionAt('<x/><?foo version="1.1"?>', 3)).toBe(1.0);
+    expect(versionAt('<x/><?foo version="1.1"?>', 99)).toBe(1.1);
+    // ...and per provision through the document path, not document-wide.
+    const doc =
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD>' +
+      '<FP>A&#1;B</FP><?foo version="1.1"?><FP>C&#1;D</FP></DIV8>';
+    const [section] = parseTitleXml(doc);
+    expect(section?.text).toContain('AB'); // decoded under 1.0: &#1; dropped
+    expect(section?.text).toContain('C&#1;D'); // kept under 1.1
+    const first = doc.indexOf('<FP>');
+    const second = doc.lastIndexOf('<FP>');
+    expect(
+      elementText('<FP>A&#1;B</FP>', 'FP', {
+        versionAt: (offset) => versionAt(doc, first + offset),
+      }),
+    ).toEqual(['AB']);
+    expect(
+      elementText('<FP>C&#1;D</FP>', 'FP', {
+        versionAt: (offset) => versionAt(doc, second + offset),
+      }),
+    ).toEqual(['C&#1;D']);
+  });
+
+  it('splits runs where the renderer inserts characters', () => {
+    // A footnote/extract label, a table cell's ` | ` and an image marker are
+    // emitted BETWEEN text runs, so no fragment may span one — at any depth,
+    // because the insertion happens at any depth. A joined render descends
+    // into a footnote and emits no label, so it must NOT split there.
+    expect(elementText('<FP>a<FP>b</FP>c</FP>', 'FP')).toEqual(['a', 'c']);
+    expect(elementText('<FP>a<E><FP>b</FP></E>c</FP>', 'FP')).toEqual(['a', 'c']);
+    expect(elementText('<NOTE>a<FP>b</FP>c</NOTE>', 'NOTE')).toEqual(['a', 'c']);
+    expect(elementText('<NOTE>a<EXTRACT>b</EXTRACT>c</NOTE>', 'NOTE')).toEqual(['a', 'c']);
+    expect(
+      elementText('<NOTE><TABLE><TR><TD>a</TD><TD>b</TD></TR></TABLE></NOTE>', 'NOTE'),
+    ).toEqual(['a', 'b']);
+    expect(elementText('<FP>a<img src="x"/>c</FP>', 'FP')).toEqual(['a', 'c']);
+    // Controls: joined and plain-inline renders keep one contiguous run.
+    expect(elementText('<CITA>a<FP>b</FP>c</CITA>', 'CITA')).toEqual(['abc']);
+    expect(elementText('<FP>a<E>b</E>c</FP>', 'FP')).toEqual(['abc']);
+    expect(elementText('<NOTE>a<E>b</E>c</NOTE>', 'NOTE')).toEqual(['abc']);
+  });
+
+  it('keeps every structure fragment contained in the indexed text', () => {
+    const cases: Array<[string, string]> = [
+      ['NOTE', '<P>text <E T="01">x</E> more</P>'],
+      ['CITA', '<E>&#38;</E>#65;B'],
+      ['NOTE', '<![CDATA[x&]]><E>#65;B</E>'],
+      ['FP', 'a<FP>b</FP>c'],
+      ['FP', 'a<E><FP>b</FP></E>c'],
+      ['NOTE', 'a<FP>b</FP>c'],
+      ['NOTE', '<TABLE><TR><TD>a</TD><TD>b</TD></TR></TABLE>'],
+      ['NOTE', 't<TABLE><TR><TD>a</TD><TD>b</TD></TR></TABLE>u'],
+      ['FP', 'a<img src="x"/>c'],
+      ['CITA', 'a<img src="x"/>c'],
+      ['CITA', 'a<FP>b</FP>c'],
+      ['FP', 'a<E>b</E>c'],
+    ];
+    for (const [tag, inner] of cases) {
+      const [section] = parseTitleXml(
+        `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD><${tag}>${inner}</${tag}></DIV8>`,
+      );
+      const indexed = (section?.text ?? '').replace(/\s+/g, '');
+      const fragments = elementText(`<${tag}>${inner}</${tag}>`, tag);
+      expect(fragments.length, `${tag} ${inner} must yield probe text`).toBeGreaterThan(0);
+      for (const fragment of fragments) {
+        expect(indexed, `${tag} ${inner}: fragment must appear in the indexed text`).toContain(
+          fragment.replace(/\s+/g, ''),
+        );
+      }
+    }
+  });
+  it('consumes a "<" that starts no name the way the parser does', () => {
+    // readTagExp eats everything to the next '>' whatever follows the '<',
+    // so the bracketed text never reaches the index.
+    expect(elementText('<FP>a < b</FP>', 'FP')).toEqual(['a']);
+    expect(elementText('<FP>a<1>b</FP>', 'FP')).toEqual(['ab']);
+    expect(elementText('<FP>a<!!x>b</FP>', 'FP')).toEqual(['ab']);
+    expect(elementText('<NOTE><E><1/></E>x&#65;B</NOTE>', 'NOTE')).toEqual(['xAB']);
+  });
+
+  it('resets the version on a PI with valued attributes but no version', () => {
+    // The parser calls setXmlVersion(Number(version) || 1) for any PI whose
+    // tag expression yields valued attributes: `bar="x"` resets 1.1 to 1.0,
+    // while a PI with no valued attributes never calls it and 1.1 stands.
+    expect(versionAt('<?xml version="1.1"?><?foo bar="x"?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.1"?><?foo?><x/>', 999)).toBe(1.1);
+    expect(versionAt('<?xml version="1.1"?><?foo bar?><x/>', 999)).toBe(1.1);
+    expect(versionAt('<?xml version="1.1"?><? x="1" ?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.1"?><?foo version=""?><x/>', 999)).toBe(1.0);
+    // No whitespace means no target split: `?version` is the attribute name
+    // the parser reads, so the version is never set.
+    expect(versionAt('<?version="1.1"?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.1"?><?foo version="1.1"?><x/>', 999)).toBe(1.1);
+  });
+
+  it('matches table cells in a TFOOT and decodes each cell assembled', () => {
+    // renderTable joins cells with ' | ' however the TFOOT is reached, and
+    // decodes a cell once over its assembled text — a reference straddling
+    // an inline element inside the cell resolves, `&#38;#65;` does not.
+    expect(
+      elementText(
+        '<NOTE><TABLE><TFOOT><TR><TD>a</TD><TD>b</TD></TR></TFOOT></TABLE></NOTE>',
+        'TFOOT',
+      ),
+    ).toEqual(['a', 'b']);
+    expect(
+      elementText('<NOTE><TABLE><TR><TD>A&<E/>#65;B</TD></TR></TABLE></NOTE>', 'NOTE'),
+    ).toEqual(['AAB']);
+    expect(elementText('<NOTE><TABLE><TR><TD>&#38;#65;B</TD></TR></TABLE></NOTE>', 'NOTE')).toEqual(
+      ['&#65;B'],
+    );
+  });
+
+  it('does not match an element name inside a construct or a tag', () => {
+    // `<FP` inside a comment, a PI, CDATA or another tag's quoted attribute
+    // is not an element the parser produces.
+    expect(elementText('<!-- <FP>x</FP> --><FP>real</FP>', 'FP')).toEqual(['real']);
+    expect(elementText('<?pi <FP>z</FP> ?><FP>real</FP>', 'FP')).toEqual(['real']);
+    expect(elementText('<NOTE title="<FP>x</FP>">n</NOTE><FP>real</FP>', 'FP')).toEqual(['real']);
+  });
+
+  it('applies a PI inside skipped content to what follows', () => {
+    // A footnote's content is skipped for text (its label is inserted), but
+    // the parser still tokenises it — a version PI in there governs the
+    // text after it.
+    const doc =
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD>' +
+      '<NOTE>a<FP><?foo version="1.1"?></FP>b&#1;c</NOTE></DIV8>';
+    const [section] = parseTitleXml(doc);
+    expect(section?.text).toContain('b&#1;c');
+    const at = doc.indexOf('<NOTE>');
+    expect(
+      elementText('<NOTE>a<FP><?foo version="1.1"?></FP>b&#1;c</NOTE>', 'NOTE', {
+        versionAt: (offset) => versionAt(doc, at + offset),
+      }),
+    ).toEqual(['a', 'b&#1;c']);
+  });
+  it('does not strip namespace prefixes from a PI version attribute', () => {
+    // resolveNameSpace only strips a prefix when removeNSPrefix is set; it
+    // defaults false and the runtime never sets it, so `x:version` is not
+    // the `version` the parser looks up — the PI resets to 1.0 instead.
+    expect(versionAt('<?xml version="1.0"?><?foo x:version="1.1"?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.0"?><?foo xmlns:version="1.1"?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.1"?><x/>', 999)).toBe(1.1);
+  });
+
+  it('assembles joined cells as one run, splitting only where a table renders', () => {
+    // CITA/HD2 render via inlineText: one string, one decode pass — a
+    // reference straddling two cells resolves. A top-level TFOOT and a
+    // per-node table render cells with ' | ' between them instead.
+    expect(elementText('<CITA><TR><TD>A&</TD><TD>#65;B</TD></TR></CITA>', 'CITA')).toEqual(['AAB']);
+    expect(elementText('<HD2><TR><TD>A&</TD><TD>#65;B</TD></TR></HD2>', 'HD2')).toEqual(['AAB']);
+    expect(elementText('<TFOOT><TR><TD>a</TD><TD>b</TD></TR></TFOOT>', 'TFOOT')).toEqual([
+      'a',
+      'b',
+    ]);
+  });
+  it('scopes a TFOOT by the render its ancestors actually went through', () => {
+    // Inside a joined class the runtime assembles one inlineText run, so a
+    // reference straddling TFOOT cells resolves there; inside a TABLE it
+    // renders as table rows; standalone it falls to renderBlocks (labels
+    // inserted, cells per node). Direct text/children of an in-table TFOOT
+    // outside any TR never reach the index at all.
+    const straddle = '<TR><TD>A&</TD><TD>#65;B</TD></TR>';
+    expect(elementText(`<CITA><TFOOT>${straddle}</TFOOT></CITA>`, 'TFOOT')).toEqual(['AAB']);
+    expect(elementText(`<HD2><TFOOT>${straddle}</TFOOT></HD2>`, 'TFOOT')).toEqual(['AAB']);
+    expect(elementText(`<CITA><TABLE><TFOOT>${straddle}</TFOOT></TABLE></CITA>`, 'TFOOT')).toEqual([
+      'AAB',
+    ]);
+    expect(
+      elementText(
+        '<NOTE><TABLE><TFOOT><TR><TD>a</TD><TD>b</TD></TR></TFOOT></TABLE></NOTE>',
+        'TFOOT',
+      ),
+    ).toEqual(['a', 'b']);
+    expect(elementText('<TFOOT>b<FP>x</FP>c</TFOOT>', 'TFOOT')).toEqual(['b', 'c']);
+    expect(elementText('<NOTE><TABLE><TFOOT>b</TFOOT></TABLE></NOTE>', 'TFOOT')).toEqual([]);
+    expect(elementText('<NOTE><TABLE><TFOOT>b<FP>x</FP>c</TFOOT></TABLE></NOTE>', 'TFOOT')).toEqual(
+      [],
+    );
+    expect(
+      elementText('<NOTE><TABLE><TFOOT><E><TR><TD>a</TD></TR></E></TFOOT></TABLE></NOTE>', 'TFOOT'),
+    ).toEqual([]);
+  });
+  it('keeps ancestor tag names verbatim and pops one frame per close', () => {
+    // The runtime dispatch is case-sensitive, so a lowercase <cita> ancestor
+    // does not take the joined branch; and the parser pops exactly one frame
+    // per close tag, so a mismatched </CITA> leaves CITA open.
+    const straddle = '<TR><TD>A&</TD><TD>#65;B</TD></TR>';
+    expect(
+      elementText('<cita><tfoot><tr><td>A&</td><td>#65;B</td></tr></tfoot></cita>', 'TFOOT'),
+    ).toEqual(['A&#65;B']);
+    expect(elementText(`<CITA><TABLE></CITA><TFOOT>${straddle}</TFOOT>`, 'TFOOT')).toEqual(['AAB']);
+    // P and HEAD also return one assembled string from renderBlock.
+    expect(elementText(`<P><TFOOT>${straddle}</TFOOT></P>`, 'TFOOT')).toEqual(['AAB']);
+    expect(elementText(`<HEAD><TFOOT>${straddle}</TFOOT></HEAD>`, 'TFOOT')).toEqual(['AAB']);
+  });
+
+  it('collects nothing through a table when a non-row child intervenes', () => {
+    // collectTableRows recurses only THEAD/TBODY/TFOOT, so a CITA between
+    // TABLE and TFOOT means the TFOOT is never collected; and through the
+    // NOTE tag the same table drops its direct text.
+    const straddle = '<TR><TD>A&</TD><TD>#65;B</TD></TR>';
+    expect(
+      elementText(`<NOTE><TABLE><CITA><TFOOT>${straddle}</TFOOT></CITA></TABLE></NOTE>`, 'TFOOT'),
+    ).toEqual([]);
+    expect(elementText('<NOTE><TABLE><TFOOT>b</TFOOT></TABLE></NOTE>', 'NOTE')).toEqual([]);
+    expect(elementText(`<NOTE><P><TFOOT>${straddle}</TFOOT></P></NOTE>`, 'NOTE')).toEqual(['AAB']);
+  });
+  it('assembles lowercase one-string segments by the fallthrough decision', () => {
+    // renderBlock's own-text+inline fallthrough is case-agnostic: a
+    // lowercase <p>/<cita>/<note> inside a per-node render still returns one
+    // assembled string, so a straddling reference resolves there.
+    expect(elementText('<NOTE><p>A&<E/>#65;B</p></NOTE>', 'NOTE')).toEqual(['AAB']);
+    expect(elementText('<NOTE><cita>A&<E/>#65;B</cita></NOTE>', 'NOTE')).toEqual(['AAB']);
+    expect(elementText('<NOTE><note>A&<E/>#65;B</note></NOTE>', 'NOTE')).toEqual(['AAB']);
+    expect(elementText('<NOTE><p>ab</p></NOTE>', 'NOTE')).toEqual(['ab']);
+  });
+
+  it('yields nothing for elements after stray closes pop the section', () => {
+    // Two unmatched closes pop the parser out of the DIV8 frame; what
+    // follows is outside every section and never reaches the index.
+    const blk = '<DIV8 N="1"><CITA></X></X><TFOOT><TR><TD>a</TD></TR></TFOOT>';
+    expect(elementText(blk, 'TFOOT')).toEqual([]);
+    expect(elementText('<DIV8 N="1"><NOTE>hello</NOTE>', 'NOTE')).toEqual(['hello']);
+  });
+  it('does not mistake DIV8 text inside a construct for a section', () => {
+    // The popped-section guard tracks actually-pushed DIV8/DIV9 frames:
+    // a `<DIV8` mentioned in a comment, CDATA or attribute value before the
+    // element is not a section the stray closes could have popped.
+    expect(elementText('<!-- <DIV8> --><FP>real</FP>', 'FP')).toEqual(['real']);
+    expect(elementText('<![CDATA[<DIV8>]]><FP>real</FP>', 'FP')).toEqual(['real']);
+    expect(elementText('<NOTE title="<DIV8>">n</NOTE><FP>real</FP>', 'FP')).toEqual(['real']);
+  });
+  it('counts self-closing and lowercase section frames as sections', () => {
+    // A self-closing DIV8 still creates an (empty) section, so a sibling
+    // after it is in no section; a lowercase div8 frames its content until
+    // a stray close pops it, exactly as the uppercase form does.
+    expect(elementText('<DIV8 N="1.1" TYPE="SECTION"/><FP>real</FP>', 'FP')).toEqual([]);
+    expect(
+      elementText('<div8 N="1.1" TYPE="SECTION"><HEAD>x</HEAD></X><FP>a</FP></div8>', 'FP'),
+    ).toEqual([]);
+    expect(
+      elementText('<div8 N="1.1" TYPE="SECTION"><HEAD>x</HEAD><FP>a</FP></div8>', 'FP'),
+    ).toEqual(['a']);
   });
 });
