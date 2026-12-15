@@ -595,4 +595,29 @@ describe('corpus fidelity probe element patterns', () => {
       elementText('<NOTE><TABLE><TFOOT><E><TR><TD>a</TD></TR></E></TFOOT></TABLE></NOTE>', 'TFOOT'),
     ).toEqual([]);
   });
+  it('keeps ancestor tag names verbatim and pops one frame per close', () => {
+    // The runtime dispatch is case-sensitive, so a lowercase <cita> ancestor
+    // does not take the joined branch; and the parser pops exactly one frame
+    // per close tag, so a mismatched </CITA> leaves CITA open.
+    const straddle = '<TR><TD>A&</TD><TD>#65;B</TD></TR>';
+    expect(
+      elementText('<cita><tfoot><tr><td>A&</td><td>#65;B</td></tr></tfoot></cita>', 'TFOOT'),
+    ).toEqual(['A&#65;B']);
+    expect(elementText(`<CITA><TABLE></CITA><TFOOT>${straddle}</TFOOT>`, 'TFOOT')).toEqual(['AAB']);
+    // P and HEAD also return one assembled string from renderBlock.
+    expect(elementText(`<P><TFOOT>${straddle}</TFOOT></P>`, 'TFOOT')).toEqual(['AAB']);
+    expect(elementText(`<HEAD><TFOOT>${straddle}</TFOOT></HEAD>`, 'TFOOT')).toEqual(['AAB']);
+  });
+
+  it('collects nothing through a table when a non-row child intervenes', () => {
+    // collectTableRows recurses only THEAD/TBODY/TFOOT, so a CITA between
+    // TABLE and TFOOT means the TFOOT is never collected; and through the
+    // NOTE tag the same table drops its direct text.
+    const straddle = '<TR><TD>A&</TD><TD>#65;B</TD></TR>';
+    expect(
+      elementText(`<NOTE><TABLE><CITA><TFOOT>${straddle}</TFOOT></CITA></TABLE></NOTE>`, 'TFOOT'),
+    ).toEqual([]);
+    expect(elementText('<NOTE><TABLE><TFOOT>b</TFOOT></TABLE></NOTE>', 'NOTE')).toEqual([]);
+    expect(elementText(`<NOTE><P><TFOOT>${straddle}</TFOOT></P></NOTE>`, 'NOTE')).toEqual(['AAB']);
+  });
 });

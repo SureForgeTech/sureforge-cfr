@@ -686,6 +686,28 @@ function extractItems(input, state, after, mode) {
       items.push({ insert: true });
       continue;
     }
+    if (mode.perNode && segment.name === 'TABLE') {
+      // renderBlock('TABLE') -> renderTable: only rows are collected, in
+      // table scope, however deeply the table sits.
+      items.push(...extractItems(child, state, childAfter, TABLE_RENDER));
+      continue;
+    }
+    if (
+      mode.perNode &&
+      (ALWAYS_JOINED.has(segment.name) ||
+        segment.name === 'P' ||
+        segment.name === 'HEAD' ||
+        ((segment.name === 'NOTE' || segment.name === 'EDNOTE') &&
+          blockScope(segment.name, child) === 'joined'))
+    ) {
+      // One assembled string, decoded once (renderBlock's direct return) —
+      // recursing per text node would split references the runtime resolves.
+      extractRuns(child, state, childAfter, 'joined').forEach((run, runIndex) => {
+        if (runIndex > 0) items.push({ insert: true });
+        items.push({ text: run });
+      });
+      continue;
+    }
     if (segment.name === 'TR') {
       // renderTable joins cells with ' | ' and decodes each cell ONCE over
       // its assembled text (collapseWhitespace(inlineText(cell))). That
@@ -754,10 +776,14 @@ function ancestorTags(block, offset) {
       i = end;
       continue;
     }
-    const tagName = name[1].toUpperCase();
+    // Names are kept verbatim: the runtime's render dispatch compares tag
+    // names case-sensitively (`tag === 'CITA'`), so a lowercase `<cita>`
+    // ancestor does NOT take the joined branch.
+    const tagName = name[1];
     if (block.charCodeAt(lt + 1) === 47 /* / */) {
-      const at = stack.lastIndexOf(tagName);
-      if (at !== -1) stack.length = at;
+      // The parser pops exactly one frame per close tag, whatever it names:
+      // a mismatched </CITA> pops the TABLE frame and leaves CITA open.
+      stack.pop();
     } else if (block[end - 2] !== '/') {
       stack.push(tagName);
     }
@@ -767,7 +793,7 @@ function ancestorTags(block, offset) {
 }
 
 /** Classes whose render assembles descendants into one inlineText string. */
-const JOINED_ANCESTORS = new Set(['CITA', 'HD2', 'SECAUTH']);
+const JOINED_ANCESTORS = new Set(['CITA', 'HD2', 'SECAUTH', 'P', 'HEAD']);
 
 /**
  * Which render a TFOOT at `offset` went through, by its ancestors — the
@@ -781,7 +807,16 @@ function tfootScope(block, offset) {
   const joinedAt = ancestors.findIndex((tag) => JOINED_ANCESTORS.has(tag));
   const tableAt = ancestors.indexOf('TABLE');
   if (joinedAt !== -1 && (tableAt === -1 || joinedAt < tableAt)) return 'joined';
-  if (tableAt !== -1) return 'table';
+  if (tableAt !== -1) {
+    // collectTableRows recurses only THEAD/TBODY/TFOOT: anything else
+    // between the TABLE and this TFOOT means the TFOOT is never collected
+    // and contributes nothing to the index.
+    const between = ancestors.slice(tableAt + 1);
+    if (between.some((tag) => tag !== 'THEAD' && tag !== 'TBODY' && tag !== 'TFOOT')) {
+      return 'dropped';
+    }
+    return 'table';
+  }
   return 'node';
 }
 
@@ -1098,6 +1133,7 @@ export function elementText(block, tag, options = {}) {
     // provisions applies to the later one only.
     const state = { version: versionFor(innerStart) };
     const scope = ALWAYS_TABLE.has(tag) ? tfootScope(block, match.index) : blockScope(tag, inner);
+    if (scope === 'dropped') continue; // never collected: no fragment exists
     for (const run of extractRuns(inner, state, block.slice(closeStart), scope)) {
       const text = run.replace(/\s+/g, ' ').trim();
       if (text.length > 0) out.push(text);
