@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { gzipSync } from 'node:zlib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseTitleXml } from '../src/core/xml.js';
 
 /**
@@ -25,6 +26,7 @@ interface ProbeModule {
   ) => string[];
   declaredXmlVersion: (xml: string) => number;
   versionAt: (xml: string, offset: number) => number;
+  fetchWithEncoding: (url: string, accept: string, timeoutMs?: number) => Promise<Uint8Array>;
 }
 
 // The probe is a plain .mjs tool with no type declarations, and this
@@ -34,7 +36,7 @@ interface ProbeModule {
 // interface above instead. Do NOT inline this back into a literal import.
 const PROBE_SPECIFIER = '../tools/corpus-fidelity-probe.mjs';
 const probe = (await import(PROBE_SPECIFIER)) as ProbeModule;
-const { ELEMENT_PATTERNS, elementText, declaredXmlVersion, versionAt } = probe;
+const { ELEMENT_PATTERNS, elementText, declaredXmlVersion, versionAt, fetchWithEncoding } = probe;
 
 describe('corpus fidelity probe element patterns', () => {
   it('matches the exact tag, with and without attributes', () => {
@@ -656,5 +658,58 @@ describe('corpus fidelity probe element patterns', () => {
     expect(
       elementText('<div8 N="1.1" TYPE="SECTION"><HEAD>x</HEAD><FP>a</FP></div8>', 'FP'),
     ).toEqual(['a']);
+  });
+});
+describe('corpus fidelity probe fetch', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const bodyOf = (bytes: Uint8Array) => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+  });
+
+  it('bounds the upstream fetch with an abort signal', async () => {
+    let seenSignal: unknown;
+    vi.stubGlobal('fetch', async (_url: string, init: { signal?: AbortSignal }) => {
+      seenSignal = init.signal;
+      return bodyOf(Buffer.from('hello'));
+    });
+    const out = await fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 1000);
+    expect(Buffer.from(out).toString('utf8')).toBe('hello');
+    expect(seenSignal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('decompresses a still-gzipped body and passes plain bodies through', async () => {
+    vi.stubGlobal('fetch', async () => bodyOf(gzipSync(Buffer.from('hello'))));
+    const out = await fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 1000);
+    expect(Buffer.from(out).toString('utf8')).toBe('hello');
+  });
+
+  it('rejects when the timeout fires instead of hanging', async () => {
+    vi.stubGlobal(
+      'fetch',
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(init.signal.reason));
+        }),
+    );
+    await expect(
+      fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 20),
+    ).rejects.toBeDefined();
+  });
+
+  it('reports a non-ok upstream status', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      ok: false,
+      status: 503,
+      arrayBuffer: async () => new ArrayBuffer(0),
+    }));
+    await expect(
+      fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 1000),
+    ).rejects.toThrow(/upstream HTTP 503/);
   });
 });
