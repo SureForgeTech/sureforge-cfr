@@ -568,4 +568,31 @@ describe('corpus fidelity probe element patterns', () => {
       'b',
     ]);
   });
+  it('scopes a TFOOT by the render its ancestors actually went through', () => {
+    // Inside a joined class the runtime assembles one inlineText run, so a
+    // reference straddling TFOOT cells resolves there; inside a TABLE it
+    // renders as table rows; standalone it falls to renderBlocks (labels
+    // inserted, cells per node). Direct text/children of an in-table TFOOT
+    // outside any TR never reach the index at all.
+    const straddle = '<TR><TD>A&</TD><TD>#65;B</TD></TR>';
+    expect(elementText(`<CITA><TFOOT>${straddle}</TFOOT></CITA>`, 'TFOOT')).toEqual(['AAB']);
+    expect(elementText(`<HD2><TFOOT>${straddle}</TFOOT></HD2>`, 'TFOOT')).toEqual(['AAB']);
+    expect(elementText(`<CITA><TABLE><TFOOT>${straddle}</TFOOT></TABLE></CITA>`, 'TFOOT')).toEqual([
+      'AAB',
+    ]);
+    expect(
+      elementText(
+        '<NOTE><TABLE><TFOOT><TR><TD>a</TD><TD>b</TD></TR></TFOOT></TABLE></NOTE>',
+        'TFOOT',
+      ),
+    ).toEqual(['a', 'b']);
+    expect(elementText('<TFOOT>b<FP>x</FP>c</TFOOT>', 'TFOOT')).toEqual(['b', 'c']);
+    expect(elementText('<NOTE><TABLE><TFOOT>b</TFOOT></TABLE></NOTE>', 'TFOOT')).toEqual([]);
+    expect(elementText('<NOTE><TABLE><TFOOT>b<FP>x</FP>c</TFOOT></TABLE></NOTE>', 'TFOOT')).toEqual(
+      [],
+    );
+    expect(
+      elementText('<NOTE><TABLE><TFOOT><E><TR><TD>a</TD></TR></E></TFOOT></TABLE></NOTE>', 'TFOOT'),
+    ).toEqual([]);
+  });
 });

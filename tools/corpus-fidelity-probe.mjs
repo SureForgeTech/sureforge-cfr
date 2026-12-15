@@ -618,7 +618,7 @@ const NODE_RENDER = { perNode: true, stage2: 'per-text' };
  * TFOOT renders concatenated in the index, where split cell fragments are
  * still contained; a TFOOT inside a TABLE gets the separators there.)
  */
-const TABLE_RENDER = { perNode: false, stage2: 'per-run', splitCells: true };
+const TABLE_RENDER = { perNode: false, stage2: 'per-run', splitCells: true, tableTop: true };
 const JOINED_RENDER = { perNode: false, stage2: 'per-run' };
 
 /**
@@ -656,6 +656,9 @@ function extractItems(input, state, after, mode) {
       continue;
     }
     if (segment.kind === 'text') {
+      // A TFOOT rendered by renderTable contributes only its rows: direct
+      // text (and CDATA) outside a TR never reaches the index.
+      if (mode.tableTop === true) continue;
       items.push({
         text:
           mode.stage2 === 'per-text'
@@ -665,6 +668,7 @@ function extractItems(input, state, after, mode) {
       continue;
     }
     if (segment.kind === 'cdata') {
+      if (mode.tableTop === true) continue; // as for direct text above
       // Never decoded AT parse; the numeric pass still runs over the folded
       // node afterwards (per text node, or once per assembled run).
       items.push({
@@ -712,9 +716,73 @@ function extractItems(input, state, after, mode) {
       });
       continue;
     }
+    if (
+      mode.tableTop === true &&
+      segment.name !== 'THEAD' &&
+      segment.name !== 'TBODY' &&
+      segment.name !== 'TFOOT'
+    ) {
+      // collectTableRows recurses only row groups; any other direct child
+      // of a rendered TFOOT is dropped from the index (its PIs still apply).
+      applySkippedPIs(child, state, childAfter);
+      continue;
+    }
     items.push(...extractItems(child, state, childAfter, mode));
   }
   return items;
+}
+
+/**
+ * Tag names of the elements open at `offset`, outermost first — the
+ * ancestors the renderer passed through to reach that point. Constructs are
+ * skipped wholesale and tags consumed quote-aware, as elsewhere.
+ */
+function ancestorTags(block, offset) {
+  const stack = [];
+  let i = 0;
+  while (i < offset && i < block.length) {
+    const lt = block.indexOf('<', i);
+    if (lt === -1 || lt >= offset) break;
+    const skip = skipConstruct(block, lt);
+    if (skip !== -1) {
+      i = skip;
+      continue;
+    }
+    const name = /^<\/?([A-Za-z][\w-]*)/.exec(block.slice(lt, lt + 80));
+    const end = findTagEnd(block, lt) + 1;
+    if (name === null) {
+      i = end;
+      continue;
+    }
+    const tagName = name[1].toUpperCase();
+    if (block.charCodeAt(lt + 1) === 47 /* / */) {
+      const at = stack.lastIndexOf(tagName);
+      if (at !== -1) stack.length = at;
+    } else if (block[end - 2] !== '/') {
+      stack.push(tagName);
+    }
+    i = end;
+  }
+  return stack;
+}
+
+/** Classes whose render assembles descendants into one inlineText string. */
+const JOINED_ANCESTORS = new Set(['CITA', 'HD2', 'SECAUTH']);
+
+/**
+ * Which render a TFOOT at `offset` went through, by its ancestors — the
+ * outermost deciding ancestor wins, as in renderBlock's top-down walk:
+ * a joined class (CITA/HD2/SECAUTH) before any TABLE assembles one run; a
+ * TABLE renders it via renderTable; anything else (standalone, under
+ * NOTE/FP/EXTRACT) falls to renderBlocks and renders per node.
+ */
+function tfootScope(block, offset) {
+  const ancestors = ancestorTags(block, offset);
+  const joinedAt = ancestors.findIndex((tag) => JOINED_ANCESTORS.has(tag));
+  const tableAt = ancestors.indexOf('TABLE');
+  if (joinedAt !== -1 && (tableAt === -1 || joinedAt < tableAt)) return 'joined';
+  if (tableAt !== -1) return 'table';
+  return 'node';
 }
 
 /** Fold items into the runs the renderer emits, breaking at each insertion. */
@@ -1029,7 +1097,8 @@ export function elementText(block, tag, options = {}) {
     // The version in effect where THIS element starts: a PI between two
     // provisions applies to the later one only.
     const state = { version: versionFor(innerStart) };
-    for (const run of extractRuns(inner, state, block.slice(closeStart), blockScope(tag, inner))) {
+    const scope = ALWAYS_TABLE.has(tag) ? tfootScope(block, match.index) : blockScope(tag, inner);
+    for (const run of extractRuns(inner, state, block.slice(closeStart), scope)) {
       const text = run.replace(/\s+/g, ' ').trim();
       if (text.length > 0) out.push(text);
     }
