@@ -176,7 +176,9 @@ const BLOCK_TAGS = new Set([
 /** Always rendered per text node (renderLabelled → renderBlocks). */
 const ALWAYS_NODE = new Set(['FP', 'EXTRACT']);
 /** Always rendered as one string (renderBlock / renderTable). */
-const ALWAYS_JOINED = new Set(['HD2', 'CITA', 'SECAUTH', 'TFOOT']);
+const ALWAYS_JOINED = new Set(['HD2', 'CITA', 'SECAUTH']);
+/** Rendered with table-cell semantics at the top level (renderTable). */
+const ALWAYS_TABLE = new Set(['TFOOT']);
 
 /**
  * Index just past the comment / processing-instruction / CDATA construct
@@ -434,9 +436,12 @@ function piVersion(content) {
     if (i >= attrs.length) break;
     const nameStart = i;
     while (i < attrs.length && !SPACE_RE.test(attrs[i]) && attrs[i] !== '=') i += 1;
-    const rawName = attrs.slice(nameStart, i);
-    // resolveNameSpace strips a prefix: `x:version` reads as `version`.
-    const name = rawName.slice(rawName.lastIndexOf(':') + 1);
+    // No namespace stripping: resolveNameSpace only strips a prefix when
+    // removeNSPrefix is set, the parser defaults it to false, and
+    // src/core/xml.ts never sets it — so `x:version` is stored as-is, the
+    // `version` lookup misses, and the PI resets to 1.0 like any other
+    // valued attribute without a version.
+    const name = attrs.slice(nameStart, i);
     while (i < attrs.length && SPACE_RE.test(attrs[i])) i += 1;
     let value = null;
     if (attrs[i] === '=') {
@@ -549,6 +554,7 @@ export function declaredXmlVersion(xml) {
  */
 function blockScope(tag, inner) {
   if (ALWAYS_NODE.has(tag)) return 'node';
+  if (ALWAYS_TABLE.has(tag)) return 'table';
   if (ALWAYS_JOINED.has(tag)) return 'joined';
   const segments = scanTopLevel(inner);
   const elements = segments.filter((segment) => segment.kind === 'element');
@@ -606,6 +612,13 @@ const LABELLED_ELEMENTS = new Set(['FP', 'EXTRACT']);
  *   into them and emits neither.
  */
 const NODE_RENDER = { perNode: true, stage2: 'per-text' };
+/**
+ * A top-level TFOOT: renderTable semantics — cells split at ' | ' and each
+ * decoded once — without the per-node label splitting. (An independent
+ * TFOOT renders concatenated in the index, where split cell fragments are
+ * still contained; a TFOOT inside a TABLE gets the separators there.)
+ */
+const TABLE_RENDER = { perNode: false, stage2: 'per-run', splitCells: true };
 const JOINED_RENDER = { perNode: false, stage2: 'per-run' };
 
 /**
@@ -678,11 +691,17 @@ function extractItems(input, state, after, mode) {
       // the whole run) the cells are merely assembled here and the single
       // top-level pass decodes across them, exactly as the runtime's does.
       const cells = scanTopLevel(child, childAfter).filter((cell) => cell.kind === 'element');
+      // Split/decode per cell only where renderTable does: a per-node render
+      // or a top-level TFOOT. A joined render (CITA/HD2/SECAUTH holding rows)
+      // is ONE inlineText pass in the runtime — a reference straddling two
+      // cells resolves there, so inserting between cells would invent a seam
+      // the index does not have (`A&` + `#65;B` vs `AAB`).
+      const perCell = mode.perNode || mode.splitCells === true;
       cells.forEach((cell, index) => {
-        if (index > 0) items.push({ insert: true });
+        if (perCell && index > 0) items.push({ insert: true });
         const cellContent = child.slice(cell.contentStart, cell.contentEnd);
         const cellAfter = child.slice(cell.contentEnd);
-        if (mode.perNode) {
+        if (perCell) {
           extractRuns(cellContent, state, cellAfter, 'joined').forEach((run, runIndex) => {
             if (runIndex > 0) items.push({ insert: true });
             items.push({ text: run });
@@ -726,7 +745,7 @@ function foldRuns(items) {
  * contains no `&` for a reference to span.
  */
 function extractRuns(input, state, after, scope) {
-  const mode = scope === 'node' ? NODE_RENDER : JOINED_RENDER;
+  const mode = scope === 'node' ? NODE_RENDER : scope === 'table' ? TABLE_RENDER : JOINED_RENDER;
   const runs = foldRuns(extractItems(input, state, after, mode));
   return mode.stage2 === 'per-run' ? runs.map((run) => decodeNumericEntities(run)) : runs;
 }

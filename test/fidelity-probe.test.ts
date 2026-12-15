@@ -548,4 +548,24 @@ describe('corpus fidelity probe element patterns', () => {
       }),
     ).toEqual(['a', 'b&#1;c']);
   });
+  it('does not strip namespace prefixes from a PI version attribute', () => {
+    // resolveNameSpace only strips a prefix when removeNSPrefix is set; it
+    // defaults false and the runtime never sets it, so `x:version` is not
+    // the `version` the parser looks up — the PI resets to 1.0 instead.
+    expect(versionAt('<?xml version="1.0"?><?foo x:version="1.1"?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.0"?><?foo xmlns:version="1.1"?><x/>', 999)).toBe(1.0);
+    expect(versionAt('<?xml version="1.1"?><x/>', 999)).toBe(1.1);
+  });
+
+  it('assembles joined cells as one run, splitting only where a table renders', () => {
+    // CITA/HD2 render via inlineText: one string, one decode pass — a
+    // reference straddling two cells resolves. A top-level TFOOT and a
+    // per-node table render cells with ' | ' between them instead.
+    expect(elementText('<CITA><TR><TD>A&</TD><TD>#65;B</TD></TR></CITA>', 'CITA')).toEqual(['AAB']);
+    expect(elementText('<HD2><TR><TD>A&</TD><TD>#65;B</TD></TR></HD2>', 'HD2')).toEqual(['AAB']);
+    expect(elementText('<TFOOT><TR><TD>a</TD><TD>b</TD></TR></TFOOT>', 'TFOOT')).toEqual([
+      'a',
+      'b',
+    ]);
+  });
 });
