@@ -814,9 +814,13 @@ function ancestorInfo(block, offset) {
       // The parser pops exactly one frame per close tag, whatever it names:
       // a mismatched </CITA> pops the TABLE frame and leaves CITA open.
       stack.pop();
-    } else if (block[end - 2] !== '/') {
-      stack.push(tagName);
-      if (tagName === 'DIV8' || tagName === 'DIV9') sawSection = true;
+    } else {
+      // A section frame is seen on ANY DIV8/DIV9 open tag: a self-closing
+      // one still creates an (empty) section in the runtime, and a lowercase
+      // one still frames its content — walk keys sections off TYPE, not case.
+      const upper = tagName.toUpperCase();
+      if (upper === 'DIV8' || upper === 'DIV9') sawSection = true;
+      if (block[end - 2] !== '/') stack.push(tagName);
     }
     i = end;
   }
@@ -1168,7 +1172,13 @@ export function elementText(block, tag, options = {}) {
     // section frame itself is popped, later elements sit outside every
     // section and the index never receives them. (Fragment-only blocks in
     // tests never open a DIV, so this only fires on real section blocks.)
-    if (info.sawSection && !ancestors.some((t) => t === 'DIV8' || t === 'DIV9')) {
+    if (
+      info.sawSection &&
+      !ancestors.some((t) => {
+        const upper = t.toUpperCase();
+        return upper === 'DIV8' || upper === 'DIV9';
+      })
+    ) {
       continue;
     }
     const scope = ALWAYS_TABLE.has(tag)

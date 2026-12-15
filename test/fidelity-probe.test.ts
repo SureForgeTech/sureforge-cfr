@@ -645,4 +645,16 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<![CDATA[<DIV8>]]><FP>real</FP>', 'FP')).toEqual(['real']);
     expect(elementText('<NOTE title="<DIV8>">n</NOTE><FP>real</FP>', 'FP')).toEqual(['real']);
   });
+  it('counts self-closing and lowercase section frames as sections', () => {
+    // A self-closing DIV8 still creates an (empty) section, so a sibling
+    // after it is in no section; a lowercase div8 frames its content until
+    // a stray close pops it, exactly as the uppercase form does.
+    expect(elementText('<DIV8 N="1.1" TYPE="SECTION"/><FP>real</FP>', 'FP')).toEqual([]);
+    expect(
+      elementText('<div8 N="1.1" TYPE="SECTION"><HEAD>x</HEAD></X><FP>a</FP></div8>', 'FP'),
+    ).toEqual([]);
+    expect(
+      elementText('<div8 N="1.1" TYPE="SECTION"><HEAD>x</HEAD><FP>a</FP></div8>', 'FP'),
+    ).toEqual(['a']);
+  });
 });
