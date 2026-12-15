@@ -620,4 +620,21 @@ describe('corpus fidelity probe element patterns', () => {
     expect(elementText('<NOTE><TABLE><TFOOT>b</TFOOT></TABLE></NOTE>', 'NOTE')).toEqual([]);
     expect(elementText(`<NOTE><P><TFOOT>${straddle}</TFOOT></P></NOTE>`, 'NOTE')).toEqual(['AAB']);
   });
+  it('assembles lowercase one-string segments by the fallthrough decision', () => {
+    // renderBlock's own-text+inline fallthrough is case-agnostic: a
+    // lowercase <p>/<cita>/<note> inside a per-node render still returns one
+    // assembled string, so a straddling reference resolves there.
+    expect(elementText('<NOTE><p>A&<E/>#65;B</p></NOTE>', 'NOTE')).toEqual(['AAB']);
+    expect(elementText('<NOTE><cita>A&<E/>#65;B</cita></NOTE>', 'NOTE')).toEqual(['AAB']);
+    expect(elementText('<NOTE><note>A&<E/>#65;B</note></NOTE>', 'NOTE')).toEqual(['AAB']);
+    expect(elementText('<NOTE><p>ab</p></NOTE>', 'NOTE')).toEqual(['ab']);
+  });
+
+  it('yields nothing for elements after stray closes pop the section', () => {
+    // Two unmatched closes pop the parser out of the DIV8 frame; what
+    // follows is outside every section and never reaches the index.
+    const blk = '<DIV8 N="1"><CITA></X></X><TFOOT><TR><TD>a</TD></TR></TFOOT>';
+    expect(elementText(blk, 'TFOOT')).toEqual([]);
+    expect(elementText('<DIV8 N="1"><NOTE>hello</NOTE>', 'NOTE')).toEqual(['hello']);
+  });
 });

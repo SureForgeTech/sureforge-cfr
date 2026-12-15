@@ -552,6 +552,32 @@ export function declaredXmlVersion(xml) {
  * no element children, or own text with inline-only children, renders
  * joined, anything else descends and renders per node.
  */
+/**
+ * Whether renderBlock returns this element as ONE assembled string. The
+ * case-sensitive shortcuts (P/SECAUTH/CITA/HD2/HEAD) always do; every other
+ * tag — any case — does when it has no element children, or own text with
+ * only inline children (the fallthrough below those shortcuts). Reusing
+ * blockScope's computation keeps the two decisions identical by construction.
+ */
+function rendersAssembled(name, inner) {
+  if (ALWAYS_JOINED.has(name) || name === 'P' || name === 'HEAD') return true;
+  const segments = scanTopLevel(inner);
+  const elements = segments.filter((segment) => segment.kind === 'element');
+  if (elements.length === 0) return true;
+  const hasOwnText = segments.some(
+    (segment) =>
+      (segment.kind === 'text' || segment.kind === 'cdata') && segment.value.trim().length > 0,
+  );
+  return (
+    hasOwnText &&
+    elements.every(
+      (element) =>
+        !BLOCK_TAGS.has(element.name) &&
+        !hasElementChild(inner.slice(element.contentStart, element.contentEnd)),
+    )
+  );
+}
+
 function blockScope(tag, inner) {
   if (ALWAYS_NODE.has(tag)) return 'node';
   if (ALWAYS_TABLE.has(tag)) return 'table';
@@ -692,14 +718,7 @@ function extractItems(input, state, after, mode) {
       items.push(...extractItems(child, state, childAfter, TABLE_RENDER));
       continue;
     }
-    if (
-      mode.perNode &&
-      (ALWAYS_JOINED.has(segment.name) ||
-        segment.name === 'P' ||
-        segment.name === 'HEAD' ||
-        ((segment.name === 'NOTE' || segment.name === 'EDNOTE') &&
-          blockScope(segment.name, child) === 'joined'))
-    ) {
+    if (mode.perNode && rendersAssembled(segment.name, child)) {
       // One assembled string, decoded once (renderBlock's direct return) —
       // recursing per text node would split references the runtime resolves.
       extractRuns(child, state, childAfter, 'joined').forEach((run, runIndex) => {
@@ -802,8 +821,7 @@ const JOINED_ANCESTORS = new Set(['CITA', 'HD2', 'SECAUTH', 'P', 'HEAD']);
  * TABLE renders it via renderTable; anything else (standalone, under
  * NOTE/FP/EXTRACT) falls to renderBlocks and renders per node.
  */
-function tfootScope(block, offset) {
-  const ancestors = ancestorTags(block, offset);
+function tfootScope(block, offset, ancestors = ancestorTags(block, offset)) {
   const joinedAt = ancestors.findIndex((tag) => JOINED_ANCESTORS.has(tag));
   const tableAt = ancestors.indexOf('TABLE');
   if (joinedAt !== -1 && (tableAt === -1 || joinedAt < tableAt)) return 'joined';
@@ -1132,7 +1150,20 @@ export function elementText(block, tag, options = {}) {
     // The version in effect where THIS element starts: a PI between two
     // provisions applies to the later one only.
     const state = { version: versionFor(innerStart) };
-    const scope = ALWAYS_TABLE.has(tag) ? tfootScope(block, match.index) : blockScope(tag, inner);
+    const ancestors = ancestorTags(block, match.index);
+    // Stray close tags pop the parser's frames one by one; once the DIV8/DIV9
+    // section frame itself is popped, later elements sit outside every
+    // section and the index never receives them. (Fragment-only blocks in
+    // tests never open a DIV, so this only fires on real section blocks.)
+    const sawSection =
+      ancestors.some((t) => t === 'DIV8' || t === 'DIV9') ||
+      /<DIV[89](?=[\s>])/i.test(block.slice(0, match.index));
+    if (sawSection && !ancestors.some((t) => t === 'DIV8' || t === 'DIV9')) {
+      continue;
+    }
+    const scope = ALWAYS_TABLE.has(tag)
+      ? tfootScope(block, match.index, ancestors)
+      : blockScope(tag, inner);
     if (scope === 'dropped') continue; // never collected: no fragment exists
     for (const run of extractRuns(inner, state, block.slice(closeStart), scope)) {
       const text = run.replace(/\s+/g, ' ').trim();
