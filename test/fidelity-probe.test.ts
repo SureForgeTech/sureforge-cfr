@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { gzipSync } from 'node:zlib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parseTitleXml } from '../src/core/xml.js';
 
 /**
@@ -25,6 +26,7 @@ interface ProbeModule {
   ) => string[];
   declaredXmlVersion: (xml: string) => number;
   versionAt: (xml: string, offset: number) => number;
+  fetchWithEncoding: (url: string, accept: string, timeoutMs?: number) => Promise<Uint8Array>;
 }
 
 // The probe is a plain .mjs tool with no type declarations, and this
@@ -34,7 +36,7 @@ interface ProbeModule {
 // interface above instead. Do NOT inline this back into a literal import.
 const PROBE_SPECIFIER = '../tools/corpus-fidelity-probe.mjs';
 const probe = (await import(PROBE_SPECIFIER)) as ProbeModule;
-const { ELEMENT_PATTERNS, elementText, declaredXmlVersion, versionAt } = probe;
+const { ELEMENT_PATTERNS, elementText, declaredXmlVersion, versionAt, fetchWithEncoding } = probe;
 
 describe('corpus fidelity probe element patterns', () => {
   it('matches the exact tag, with and without attributes', () => {
@@ -93,6 +95,8 @@ describe('corpus fidelity probe element patterns', () => {
       'CITA',
       'SECAUTH',
       'TFOOT',
+      'GPH',
+      'FORMULA',
     ]);
   });
 
@@ -656,5 +660,93 @@ describe('corpus fidelity probe element patterns', () => {
     expect(
       elementText('<div8 N="1.1" TYPE="SECTION"><HEAD>x</HEAD><FP>a</FP></div8>', 'FP'),
     ).toEqual(['a']);
+  });
+  it('extracts graphic placeholders and formulas like the runtime renders them', () => {
+    // GPH/FORMULA had CLASSES entries but no patterns, so elementText always
+    // returned [] and main() skipped every such provision before counting —
+    // occurrences rose while provisions stayed 0. They render through
+    // renderBlock's generic fallthrough: assembled when inline, per node
+    // when a block child intervenes.
+    expect(elementText('<GPH>fig</GPH>', 'GPH')).toEqual(['fig']);
+    expect(elementText('<GPH>a<E>b</E>c</GPH>', 'GPH')).toEqual(['abc']);
+    expect(elementText('<GPH>A&<E/>#65;B</GPH>', 'GPH')).toEqual(['AAB']);
+    expect(elementText('<GPH>A<![CDATA[&#65;]]>B</GPH>', 'GPH')).toEqual(['AAB']);
+    expect(elementText('<FORMULA>x=1</FORMULA>', 'FORMULA')).toEqual(['x=1']);
+    expect(elementText('<FORMULA>A&<E/>#65;B</FORMULA>', 'FORMULA')).toEqual(['AAB']);
+    expect(elementText('<FORMULA><P>p</P>tail</FORMULA>', 'FORMULA')).toEqual(['ptail']);
+    // Exact-tag rule applies to the new patterns too.
+    expect(elementText('<GPH-1>sibling</GPH-1>', 'GPH')).toEqual([]);
+    expect(elementText('<FORMULA-1>sibling</FORMULA-1>', 'FORMULA')).toEqual([]);
+    // And every fragment is contained in the indexed text.
+    const shapes: Array<[string, string]> = [
+      ['GPH', 'a<E>b</E>c'],
+      ['GPH', 'A&<E/>#65;B'],
+      ['FORMULA', 'A&<E/>#65;B'],
+      ['FORMULA', '<P>p</P>tail'],
+    ];
+    for (const [tag, inner] of shapes) {
+      const [section] = parseTitleXml(
+        `<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 T.</HEAD><${tag}>${inner}</${tag}></DIV8>`,
+      );
+      const indexed = (section?.text ?? '').replace(/\s+/g, '');
+      for (const fragment of elementText(`<${tag}>${inner}</${tag}>`, tag)) {
+        expect(indexed, `${tag} ${inner}: fragment must appear in the indexed text`).toContain(
+          fragment.replace(/\s+/g, ''),
+        );
+      }
+    }
+  });
+});
+describe('corpus fidelity probe fetch', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const bodyOf = (bytes: Uint8Array) => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () =>
+      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+  });
+
+  it('bounds the upstream fetch with an abort signal', async () => {
+    let seenSignal: unknown;
+    vi.stubGlobal('fetch', async (_url: string, init: { signal?: AbortSignal }) => {
+      seenSignal = init.signal;
+      return bodyOf(Buffer.from('hello'));
+    });
+    const out = await fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 1000);
+    expect(Buffer.from(out).toString('utf8')).toBe('hello');
+    expect(seenSignal).toBeInstanceOf(AbortSignal);
+  });
+
+  it('decompresses a still-gzipped body and passes plain bodies through', async () => {
+    vi.stubGlobal('fetch', async () => bodyOf(gzipSync(Buffer.from('hello'))));
+    const out = await fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 1000);
+    expect(Buffer.from(out).toString('utf8')).toBe('hello');
+  });
+
+  it('rejects when the timeout fires instead of hanging', async () => {
+    vi.stubGlobal(
+      'fetch',
+      (_url: string, init: { signal: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => reject(init.signal.reason));
+        }),
+    );
+    await expect(
+      fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 20),
+    ).rejects.toBeDefined();
+  });
+
+  it('reports a non-ok upstream status', async () => {
+    vi.stubGlobal('fetch', async () => ({
+      ok: false,
+      status: 503,
+      arrayBuffer: async () => new ArrayBuffer(0),
+    }));
+    await expect(
+      fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 1000),
+    ).rejects.toThrow(/upstream HTTP 503/);
   });
 });
