@@ -540,11 +540,7 @@ function extractSection(
   let head = '';
   const content: unknown[] = [];
   for (const child of children) {
-    if (!isOrderNode(child)) {
-      content.push(child);
-      continue;
-    }
-    const headChildren = child['HEAD'];
+    const headChildren = isOrderNode(child) ? child['HEAD'] : undefined;
     if (Array.isArray(headChildren) && head.length === 0) {
       head = inlineText(headChildren, 0);
       continue;
