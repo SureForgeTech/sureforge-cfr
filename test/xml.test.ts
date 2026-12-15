@@ -152,6 +152,21 @@ describe('parseTitleXml', () => {
     expect(section?.markdown).not.toContain('Table 1');
   });
 
+  it('renders per node when an inline child itself holds an element', () => {
+    // hasOnlyInlineChildren: a child element whose content holds another
+    // element is block-ish, so the container descends (renderBlocks) and
+    // each run becomes its own block — unlike the inline-only sibling case,
+    // which stays one phrase. Pins the grandchild branch of that check.
+    const nested = parseTitleXml(
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>H</HEAD><NOTE>pre <E><F>x</F></E> post</NOTE></DIV8>',
+    )[0];
+    expect(nested?.text).toBe('pre\n\nx\n\npost');
+    const inline = parseTitleXml(
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>H</HEAD><NOTE>pre <E>x</E> post</NOTE></DIV8>',
+    )[0];
+    expect(inline?.text).toBe('pre x post');
+  });
+
   it('normalizes messy whitespace into clean text', () => {
     const xml =
       '<DIV8 N="1.3" TYPE="SECTION"><HEAD>§ 1.3  Messy   heading.</HEAD><P>\n   spaced    out   \n</P></DIV8>';
