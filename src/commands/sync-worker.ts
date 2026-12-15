@@ -63,14 +63,34 @@ export async function runSyncWorker(data: SyncWorkerData, io: SyncWorkerIo): Pro
   }
 }
 
-// Real worker entry: `parentPort` is null on the main thread, so importing
-// this module (as the tests do) never reaches a sync — only a worker does.
-if (parentPort !== null) {
-  void runSyncWorker(workerData as SyncWorkerData, {
-    runSync: runSyncCommand,
-    post: (message) => parentPort?.postMessage(message),
+/** The slice of a worker port the bootstrap needs. */
+export interface SyncWorkerPort {
+  postMessage(message: SyncWorkerMessage): void;
+}
+
+/**
+ * Adapt a real worker port + the actual sync to `runSyncWorker`: outcomes
+ * are posted to the parent, and a failure sets a non-zero exit code so the
+ * parent's exit listener rejects even if the message is lost. Exported so
+ * the wiring itself is testable in-process; the bootstrap below is only
+ * the three-line dispatch that hands it the real port and sync.
+ */
+export function startSyncWorker(
+  port: SyncWorkerPort,
+  data: SyncWorkerData,
+  runSync: SyncWorkerIo['runSync'],
+): void {
+  void runSyncWorker(data, {
+    runSync,
+    post: (message) => port.postMessage(message),
     onFailure: () => {
       process.exitCode = 1;
     },
   });
+}
+
+// Real worker entry: `parentPort` is null on the main thread, so importing
+// this module (as the tests do) never reaches a sync — only a worker does.
+if (parentPort !== null) {
+  startSyncWorker(parentPort, workerData as SyncWorkerData, runSyncCommand);
 }

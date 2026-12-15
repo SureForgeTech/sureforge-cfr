@@ -4,6 +4,7 @@ import { createTestLogger } from './helpers.js';
 import { syncInWorker } from '../src/commands/ensure-index.js';
 import {
   runSyncWorker,
+  startSyncWorker,
   type SyncWorkerIo,
   type SyncWorkerMessage,
 } from '../src/commands/sync-worker.js';
@@ -161,5 +162,39 @@ describe('runSyncWorker', () => {
     await runSyncWorker({ indexPath: '/tmp/worker-index.sqlite', titles: '38' }, io);
     expect(posted).toEqual([{ ok: false, message: 'upstream unavailable' }]);
     expect(state.failed).toBe(true);
+  });
+});
+describe('startSyncWorker (the real-worker wiring)', () => {
+  const flush = async (): Promise<void> => {
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+
+  it('posts the outcome to the port and leaves the exit code alone on success', async () => {
+    const posted: SyncWorkerMessage[] = [];
+    const port = { postMessage: (message: SyncWorkerMessage) => posted.push(message) };
+    const before = process.exitCode;
+    startSyncWorker(port, { indexPath: '/tmp/worker-index.sqlite', titles: '38' }, async () => [
+      { title: 38 },
+    ]);
+    await flush();
+    expect(posted).toEqual([{ ok: true, titles: [38] }]);
+    expect(process.exitCode).toBe(before);
+  });
+
+  it('posts the failure and sets a non-zero exit code when the sync throws', async () => {
+    const posted: SyncWorkerMessage[] = [];
+    const port = { postMessage: (message: SyncWorkerMessage) => posted.push(message) };
+    const before = process.exitCode;
+    try {
+      startSyncWorker(port, { indexPath: '/tmp/worker-index.sqlite', titles: '38' }, async () => {
+        throw new Error('upstream unavailable');
+      });
+      await flush();
+      expect(posted).toEqual([{ ok: false, message: 'upstream unavailable' }]);
+      expect(process.exitCode).toBe(1);
+    } finally {
+      process.exitCode = before;
+    }
   });
 });
