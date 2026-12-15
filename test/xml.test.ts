@@ -72,6 +72,26 @@ describe('parseTitleXml', () => {
     expect(sections[0]?.text).toContain('10 | Mild | transient');
   });
 
+  it('renders stray image markers from a rowless table instead of dropping them', () => {
+    // renderTable with no collected rows returns the stray markers alone
+    // (previously uncovered lines 285-286); a rowless table with no image
+    // contributes nothing, and stray text is dropped either way.
+    const marker = '[image content not included: /graphics/x.png]';
+    const only = parseTitleXml(
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>H</HEAD><TABLE><img src="/graphics/x.png"/></TABLE></DIV8>',
+    )[0];
+    expect(only?.text).toBe(marker);
+    expect(only?.markdown).toBe(marker);
+    const withRow = parseTitleXml(
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>H</HEAD><TABLE><img src="/graphics/x.png"/><TR><TD>a</TD></TR></TABLE></DIV8>',
+    )[0];
+    expect(withRow?.text).toBe(`a\n${marker}`);
+    const empty = parseTitleXml(
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>H</HEAD><TABLE>stray</TABLE></DIV8>',
+    )[0];
+    expect(empty?.text).toBe('');
+  });
+
   it('rejects DOCTYPE payloads', () => {
     const malicious = '<?xml version="1.0"?><!DOCTYPE lolz [<!ENTITY lol "lol">]><ECFR></ECFR>';
     expect(() => parseTitleXml(malicious)).toThrow(XmlFormatError);
