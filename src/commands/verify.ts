@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { AppConfig } from '../config.js';
-import { corpusHash } from '../core/changes.js';
+import { CORPUS_RECEIPT_LIMIT, corpusHash } from '../core/changes.js';
 import { ServiceError } from '../core/errors.js';
 import { inspectPathShape } from '../core/path-shape.js';
 import { DEFAULT_TITLE, Store } from '../core/store.js';
@@ -172,6 +172,7 @@ export function formatVerifyReport(reports: readonly VerifyReport[]): string {
         `    recomputed from the current rows: ${report.recomputedCorpusHash}`,
       );
     }
+    lines.push(`  note: ${CORPUS_RECEIPT_LIMIT}.`);
     return lines.join('\n');
   });
   return `${blocks.join('\n\n')}\n`;

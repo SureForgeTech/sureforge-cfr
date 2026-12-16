@@ -308,6 +308,7 @@ function presenceChange(
   from: SideContext,
   to: SideContext,
   status: 'added' | 'removed',
+  title: number,
 ): SnapshotChange {
   const present = status === 'added' ? to.row : from.row;
   if (present === null) {
@@ -328,16 +329,21 @@ function presenceChange(
     fromIssueDate: from.issueDate,
     toIssueDate: to.issueDate,
     fromSourceUrl:
-      status === 'added' ? null : datedSourceUrlFor(citation, present.kind, from.issueDate),
+      status === 'added' ? null : datedSourceUrlFor(citation, present.kind, from.issueDate, title),
     toSourceUrl:
-      status === 'added' ? datedSourceUrlFor(citation, present.kind, to.issueDate) : null,
+      status === 'added' ? datedSourceUrlFor(citation, present.kind, to.issueDate, title) : null,
     imageContent: present.text.includes(IMAGE_MARKER_PREFIX),
     summary: presenceSummary(present.text, status === 'added' ? 'to' : 'from'),
   };
 }
 
 /** Build a changed entry: both rows, a changed-lines summary, retitle surfaced. */
-function changedChange(citation: string, from: SideContext, to: SideContext): SnapshotChange {
+function changedChange(
+  citation: string,
+  from: SideContext,
+  to: SideContext,
+  title: number,
+): SnapshotChange {
   if (from.row === null || to.row === null) {
     // Unreachable: diffHashes reports a change only for a citation present
     // on both sides.
@@ -356,8 +362,8 @@ function changedChange(citation: string, from: SideContext, to: SideContext): Sn
     path: to.row.path,
     fromIssueDate: from.issueDate,
     toIssueDate: to.issueDate,
-    fromSourceUrl: datedSourceUrlFor(citation, to.row.kind, from.issueDate),
-    toSourceUrl: datedSourceUrlFor(citation, to.row.kind, to.issueDate),
+    fromSourceUrl: datedSourceUrlFor(citation, to.row.kind, from.issueDate, title),
+    toSourceUrl: datedSourceUrlFor(citation, to.row.kind, to.issueDate, title),
     imageContent:
       from.row.text.includes(IMAGE_MARKER_PREFIX) || to.row.text.includes(IMAGE_MARKER_PREFIX),
     summary: changedSummary(from.row.text, to.row.text),
@@ -494,11 +500,11 @@ export function compareSnapshots(
 
       const fromSide = (citation: string): SideContext => ({
         issueDate: fromIssueDate,
-        row: fromStore.getProvision(citation),
+        row: fromStore.getProvision(citation, title),
       });
       const toSide = (citation: string): SideContext => ({
         issueDate: toIssueDate,
-        row: toStore.getProvision(citation),
+        row: toStore.getProvision(citation, title),
       });
 
       const capCut =
@@ -511,6 +517,7 @@ export function compareSnapshots(
           { issueDate: fromIssueDate, row: null },
           toSide(citation),
           'added',
+          title,
         ),
       );
       const removed = takeWithinBudget(diff.removed.slice(0, SNAPSHOT_CHANGE_CAP), (citation) =>
@@ -519,10 +526,11 @@ export function compareSnapshots(
           fromSide(citation),
           { issueDate: toIssueDate, row: null },
           'removed',
+          title,
         ),
       );
       const changed = takeWithinBudget(diff.changed.slice(0, SNAPSHOT_CHANGE_CAP), (citation) =>
-        changedChange(citation, fromSide(citation), toSide(citation)),
+        changedChange(citation, fromSide(citation), toSide(citation), title),
       );
       const budgetCut = added.cut || removed.cut || changed.cut;
       const result: SnapshotComparison = {
