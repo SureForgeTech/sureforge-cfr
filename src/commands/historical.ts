@@ -21,8 +21,9 @@ export async function runHistoricalCommand(
   logger: Logger,
   atDate: string,
   citation: string,
+  title?: number,
 ): Promise<HistoricalSection> {
-  return await historicalSection({ ecfr: createEcfrApi(), logger }, atDate, citation);
+  return await historicalSection({ ecfr: createEcfrApi(), logger }, atDate, citation, title);
 }
 
 /**

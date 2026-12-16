@@ -48,15 +48,15 @@ Usage:
                               combine <ratings...> (38 C.F.R. § 4.25 VA math)
                               playground (launch instant visual developer sandbox)
   cfr-free sync           Rebuild the local index from eCFR
-  cfr-free diff <from> [to]  Show provision changes between two eCFR issue dates
-                             (to defaults to the index's issue date)
+  cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
+                             (to defaults to the index's issue date; title defaults to 38)
   cfr-free compare <from_snapshot> <to_snapshot>  Offline comparison of two stored
                              index snapshots (typically 'cfr-free export' copies)
                              Options: --part P
-  cfr-free redline <from> <to> <citation>  Line-level redline of one provision between
-                                           two eCFR issue dates
-  cfr-free historical <at> <citation>  One provision as it stood at a date (eCFR's
-                                     point-in-time archive, 2017 onward)
+  cfr-free redline <from> <to> <citation> [--title N]  Line-level redline of one provision
+                                           between two eCFR issue dates (title defaults to 38)
+  cfr-free historical <at> <citation> [--title N]  One provision as it stood at a date
+                                     (eCFR's point-in-time archive, 2017 onward; title defaults to 38)
   cfr-free search <query>  Ranked provisions from the local index
                              Options: --json, --page N, --per-page N,
                              --part P, --kind section|appendix, --chapter C,
@@ -242,19 +242,30 @@ export type ParsedCommand =
       readonly exportFormat?: 'jsonl' | 'md';
     }
   | { readonly command: 'verify'; readonly snapshot?: string | undefined }
-  | { readonly command: 'diff'; readonly fromDate: string; readonly toDate?: string }
+  | {
+      readonly command: 'diff';
+      readonly fromDate: string;
+      readonly toDate?: string;
+      readonly title?: number | undefined;
+    }
   | {
       readonly command: 'compare';
       readonly fromPath: string;
       readonly toPath: string;
       readonly part?: string | undefined;
     }
-  | { readonly command: 'historical'; readonly atDate: string; readonly citation: string }
+  | {
+      readonly command: 'historical';
+      readonly atDate: string;
+      readonly citation: string;
+      readonly title?: number | undefined;
+    }
   | {
       readonly command: 'redline';
       readonly fromDate: string;
       readonly toDate: string;
       readonly citation: string;
+      readonly title?: number | undefined;
     }
   | {
       readonly command: 'search';
@@ -327,10 +338,11 @@ function parseVerifyArgs(rest: readonly string[]): ParsedCommand {
 
 /** Validate `diff`'s required from-date and optional to-date. */
 function parseDiffArgs(rest: readonly string[]): ParsedCommand {
-  const [from, to] = rest;
+  const { args, title } = takeTitleArg(rest);
+  const [from, to] = args;
   if (
-    rest.length < 1 ||
-    rest.length > 2 ||
+    args.length < 1 ||
+    args.length > 2 ||
     from === undefined ||
     from.startsWith('-') ||
     (to !== undefined && to.startsWith('-'))
@@ -339,9 +351,11 @@ function parseDiffArgs(rest: readonly string[]): ParsedCommand {
       'diff requires a from-date and an optional to-date (e.g. `cfr-free diff 2026-01-01 2026-06-01`)',
     );
   }
-  return to === undefined
-    ? { command: 'diff', fromDate: from }
-    : { command: 'diff', fromDate: from, toDate: to };
+  const base =
+    to === undefined
+      ? { command: 'diff' as const, fromDate: from }
+      : { command: 'diff' as const, fromDate: from, toDate: to };
+  return title === undefined ? base : { ...base, title };
 }
 
 /** A CFR part number, checked before any snapshot is opened. */
@@ -351,6 +365,42 @@ function parseComparePart(raw: string): string {
   }
   // The canonical spelling, like the search's: "04" names part 4.
   return normalizePartNumber(raw);
+}
+
+/** A CFR title number (1-50), for the point-in-time commands. */
+function parseTitleNumber(raw: string): number {
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new CliError(`--title must be a CFR title number (1-50), got: ${raw}`);
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 50) {
+    throw new CliError(`--title must be a CFR title number (1-50), got: ${raw}`);
+  }
+  return n;
+}
+
+/** Pull an optional `--title N` / `--title=N` out of an argv slice. */
+function takeTitleArg(rest: readonly string[]): { args: string[]; title?: number } {
+  const args: string[] = [];
+  let title: number | undefined;
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index] as string;
+    if (arg === '--title') {
+      const value = rest[index + 1];
+      if (value === undefined || value.startsWith('-')) {
+        throw new CliError('--title requires a CFR title number (1-50)');
+      }
+      title = parseTitleNumber(value);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--title=')) {
+      title = parseTitleNumber(arg.slice('--title='.length));
+      continue;
+    }
+    args.push(arg);
+  }
+  return title === undefined ? { args } : { args, title };
 }
 
 /** Parse `compare <from_snapshot> <to_snapshot> [--part P]`. */
@@ -390,9 +440,10 @@ function parseCompareArgs(rest: readonly string[]): ParsedCommand {
 
 /** Parse `redline`'s three required positionals: from-date, to-date, citation. */
 function parseRedlineArgs(rest: readonly string[]): ParsedCommand {
-  const [from, to, citation] = rest;
+  const { args, title } = takeTitleArg(rest);
+  const [from, to, citation] = args;
   if (
-    rest.length !== 3 ||
+    args.length !== 3 ||
     from === undefined ||
     to === undefined ||
     citation === undefined ||
@@ -405,7 +456,9 @@ function parseRedlineArgs(rest: readonly string[]): ParsedCommand {
         '(usage: `cfr-free redline <from> <to> <citation>`)',
     );
   }
-  return { command: 'redline', fromDate: from, toDate: to, citation };
+  return title === undefined
+    ? { command: 'redline', fromDate: from, toDate: to, citation }
+    : { command: 'redline', fromDate: from, toDate: to, citation, title };
 }
 
 /**
@@ -413,9 +466,10 @@ function parseRedlineArgs(rest: readonly string[]): ParsedCommand {
  * or wrong-arity invocation is a usage error.
  */
 function parseHistoricalArgs(rest: readonly string[]): ParsedCommand {
-  const [atDate, citation] = rest;
+  const { args, title } = takeTitleArg(rest);
+  const [atDate, citation] = args;
   if (
-    rest.length !== 2 ||
+    args.length !== 2 ||
     atDate === undefined ||
     citation === undefined ||
     atDate.startsWith('-') ||
@@ -425,7 +479,9 @@ function parseHistoricalArgs(rest: readonly string[]): ParsedCommand {
       'historical requires a date and a citation (e.g. `cfr-free historical <at> <citation>`)',
     );
   }
-  return { command: 'historical', atDate, citation };
+  return title === undefined
+    ? { command: 'historical', atDate, citation }
+    : { command: 'historical', atDate, citation, title };
 }
 
 /** Parse `mcp install` arguments. */
@@ -841,14 +897,25 @@ async function runProvisionRead(
     // A historical read that succeeds is a success (exit 0) whatever the
     // text says; a bad date, an unknown citation or a date outside
     // eCFR's archive surfaces as a throw.
-    const section = await runHistoricalCommand(logger, parsed.atDate, parsed.citation);
+    const section = await runHistoricalCommand(
+      logger,
+      parsed.atDate,
+      parsed.citation,
+      parsed.title,
+    );
     io.out(formatHistoricalSection(section));
     return 0;
   }
   if (parsed.command === 'redline') {
     // A redline WITH changes is a success: exit 0 regardless of content
     // (same policy as `diff`). Validation/lookup errors surface as throws.
-    const report = await runRedlineCommand(logger, parsed.fromDate, parsed.toDate, parsed.citation);
+    const report = await runRedlineCommand(
+      logger,
+      parsed.fromDate,
+      parsed.toDate,
+      parsed.citation,
+      parsed.title,
+    );
     io.out(formatSectionRedline(report));
     return 0;
   }
@@ -1072,7 +1139,13 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
     if (command === 'diff') {
       // A diff WITH results is a success: exit 0 regardless of size. Errors
       // (bad dates, missing index for the default `to`) surface as throws.
-      const report = await runDiffCommand(config, logger, parsed.fromDate, parsed.toDate);
+      const report = await runDiffCommand(
+        config,
+        logger,
+        parsed.fromDate,
+        parsed.toDate,
+        parsed.title,
+      );
       io.out(formatIssueDiff(report));
       return 0;
     }

@@ -1251,6 +1251,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       })) as ToolCallResult;
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent).toEqual({
+        title: 38,
         fromIssueDate: FROM_DATE,
         toIssueDate: TO_DATE,
         changed: ['4.125'],
@@ -1478,6 +1479,7 @@ describe('MCP redline tool (ecfr injected)', () => {
       })) as ToolCallResult;
       expect(result.isError).toBeFalsy();
       expect(result.structuredContent).toEqual({
+        title: 38,
         fromIssueDate: FROM_DATE,
         toIssueDate: TO_DATE,
         citation: '4.125',
@@ -1841,6 +1843,88 @@ describe('MCP surface contracts', () => {
     } finally {
       await probe.close();
       temp.cleanup();
+    }
+  });
+});
+
+describe('MCP point-in-time title parameter (issue #303 wire)', () => {
+  const FROM_DATE = '2026-01-01';
+  const TO_DATE = '2026-06-01';
+  const xml = (body: string) =>
+    `<ECFR><DIV1 N="12" TYPE="TITLE"><HEAD>Title 12</HEAD><DIV5 N="1026" TYPE="PART"><HEAD>Part 1026</HEAD>` +
+    `<DIV8 N="1026.17" TYPE="SECTION"><HEAD>§ 1026.17 Test.</HEAD><P>${body}</P></DIV8></DIV5></DIV1>`;
+
+  function titleRecordingEcfr(requested: Array<[string, number]>): EcfrApi {
+    return {
+      getFullTitleXml: async (issueDate: string, title?: number) => {
+        requested.push([issueDate, title ?? 38]);
+        return xml(issueDate === FROM_DATE ? 'Old body.' : 'New body.');
+      },
+    } as unknown as EcfrApi;
+  }
+
+  async function connected(ecfr: EcfrApi): Promise<{ client: Client; close: () => Promise<void> }> {
+    const temp = openTempStore();
+    const logger = createTestLogger();
+    const service = new CFRService(temp.store, 7);
+    const server = buildMcpServer(service, logger, { ecfr });
+    const client = new Client({ name: 'pit-title-probe', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    return {
+      client,
+      close: async () => {
+        await client.close();
+        await server.close();
+        temp.cleanup();
+      },
+    };
+  }
+
+  it('declares title on get_section_at, diff_issues and redline', async () => {
+    const { client, close } = await connected(titleRecordingEcfr([]));
+    try {
+      const tools = (await client.listTools()).tools;
+      for (const name of ['get_section_at', 'diff_issues', 'redline']) {
+        const tool = tools.find((candidate: { name: string }) => candidate.name === name);
+        expect(
+          (tool?.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties ??
+            {},
+          `${name} input`,
+        ).toHaveProperty('title');
+        expect(
+          (tool?.outputSchema as { properties?: Record<string, unknown> } | undefined)
+            ?.properties ?? {},
+          `${name} output`,
+        ).toHaveProperty('title');
+      }
+    } finally {
+      await close();
+    }
+  });
+
+  it('threads title through the three tools and defaults to Title 38', async () => {
+    const requested: Array<[string, number]> = [];
+    const { client, close } = await connected(titleRecordingEcfr(requested));
+    try {
+      const at = await client.callTool({
+        name: 'get_section_at',
+        arguments: { at_date: FROM_DATE, citation: '1026.17', title: 12 },
+      });
+      expect((at.structuredContent as { title: number }).title).toBe(12);
+      const diff = await client.callTool({
+        name: 'diff_issues',
+        arguments: { from_date: FROM_DATE, to_date: TO_DATE, title: 12 },
+      });
+      expect((diff.structuredContent as { title: number }).title).toBe(12);
+      const redline = await client.callTool({
+        name: 'redline',
+        arguments: { from_date: FROM_DATE, to_date: TO_DATE, citation: '1026.17', title: 12 },
+      });
+      expect((redline.structuredContent as { title: number }).title).toBe(12);
+      expect(requested.every(([, title]) => title === 12)).toBe(true);
+    } finally {
+      await close();
     }
   });
 });

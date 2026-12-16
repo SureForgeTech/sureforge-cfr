@@ -252,6 +252,7 @@ const dateArgSchema = z
  * served-revision date is claimed.
  */
 const historicalOutputSchema = z.object({
+  title: z.number().describe('CFR title the provision was read from'),
   requestedDate: z.string(),
   citation: z.string(),
   kind: z.enum(['section', 'appendix']),
@@ -272,6 +273,7 @@ const historicalOutputSchema = z.object({
 });
 
 const changeReportOutputSchema = z.object({
+  title: z.number().describe('CFR title the diff covers'),
   fromIssueDate: z.string(),
   toIssueDate: z.string(),
   changed: z
@@ -303,6 +305,7 @@ const changeReportOutputSchema = z.object({
  * that date.
  */
 const redlineOutputSchema = z.object({
+  title: z.number().describe('CFR title the redline covers'),
   fromIssueDate: z.string(),
   toIssueDate: z.string(),
   citation: z.string(),
@@ -796,7 +799,8 @@ export function registerTools(
       {
         title: 'Read one provision as it stood at a date',
         description:
-          'One Title 38 provision as it stood at a requested date (YYYY-MM-DD, required). ' +
+          'One CFR provision as it stood at a requested date (YYYY-MM-DD, required). ' +
+          'Pass `title` for a title other than 38 (Veterans Benefits). ' +
           'eCFR serves the revision IN FORCE on that date, so a date that is not itself an ' +
           'issue date resolves to the revision that was in force then; the upstream does not ' +
           'report which issue date it served, so the response names the REQUESTED date and ' +
@@ -824,16 +828,29 @@ export function registerTools(
             .min(1)
             .max(120)
             .describe('the citation to read, e.g. "38 CFR 4.130"'),
+          title: z
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .optional()
+            .describe('CFR title number (1-50). Omit for Title 38 (Veterans Benefits).'),
         },
         outputSchema: historicalOutputSchema,
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
         runTool(logger, 'get_section_at', async () => {
-          const section = await historicalSection({ ecfr, logger }, args.at_date, args.citation);
+          const section = await historicalSection(
+            { ecfr, logger },
+            args.at_date,
+            args.citation,
+            args.title,
+          );
           const text = capProvision(section.text);
           const markdown = capProvision(section.markdown);
           const structuredContent = {
+            title: section.title,
             requestedDate: section.requestedDate,
             citation: section.citation,
             kind: section.kind,
@@ -862,7 +879,7 @@ export function registerTools(
       {
         title: 'Diff two eCFR issue dates',
         description:
-          'Provision-level diff of Title 38 between two eCFR issue dates: which citations changed, ' +
+          'Provision-level diff of a CFR title (default 38) between two eCFR issue dates: which citations changed, ' +
           'which were added, and which were removed between `from_date` and `to_date` ' +
           '(both YYYY-MM-DD, both required — this tool has no default-to; for ' +
           '"what changed since my index was built" run `cfr-free diff <from>` locally, ' +
@@ -873,18 +890,27 @@ export function registerTools(
           'readers of the same date share one fetch. ' +
           `Each citation list is capped at ${CHANGE_LIST_CAP} entries; \`truncated: true\` means at least ` +
           'one list was cut. Identical dates or an impossible calendar date (e.g. month 13) are ' +
-          'rejected as errors before any fetch.',
+          'rejected as errors before any fetch. ' +
+          'Pass `title` to diff a title other than 38 (Veterans Benefits).',
         inputSchema: {
           from_date: dateArgSchema,
           to_date: dateArgSchema,
+          title: z
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .optional()
+            .describe('CFR title number (1-50). Omit for Title 38 (Veterans Benefits).'),
         },
         outputSchema: changeReportOutputSchema,
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
         runTool(logger, 'diff_issues', async () => {
-          const diff = await diffIssues({ ecfr, logger }, args.from_date, args.to_date);
+          const diff = await diffIssues({ ecfr, logger }, args.from_date, args.to_date, args.title);
           const structuredContent: ChangeReportOutput = {
+            title: diff.title,
             fromIssueDate: diff.fromIssueDate,
             toIssueDate: diff.toIssueDate,
             changed: [...diff.changed.slice(0, CHANGE_LIST_CAP)],
@@ -908,9 +934,10 @@ export function registerTools(
       {
         title: 'Line redline of one provision between two eCFR issue dates',
         description:
-          'Line-level redline of one Title 38 provision between two eCFR issue dates: which lines of ' +
+          'Line-level redline of one CFR provision (default title 38) between two eCFR issue dates: which lines of ' +
           '`citation` changed, were added, or were removed between `from_date` and `to_date` (both ' +
-          'YYYY-MM-DD, both required — this tool has no default-to). The dates are SELECTORS — eCFR ' +
+          'YYYY-MM-DD, both required — this tool has no default-to). Pass `title` for a title other than 38. ' +
+          'The dates are SELECTORS — eCFR ' +
           'serves the revision in force on the requested date; they are not a verified stamp of which ' +
           "issue date was served. Returns the status (changed/added/removed/unchanged), both sides' raw " +
           "text, and one hunk per line (same/add/del with 1-based anchors into each side's text). " +
@@ -931,6 +958,13 @@ export function registerTools(
             .min(1)
             .max(120)
             .describe('the citation to redline, e.g. "38 CFR 4.125" (≤ 120 chars)'),
+          title: z
+            .number()
+            .int()
+            .min(1)
+            .max(50)
+            .optional()
+            .describe('CFR title number (1-50). Omit for Title 38 (Veterans Benefits).'),
         },
         outputSchema: redlineOutputSchema,
         annotations: DIFF_ANNOTATIONS,
@@ -942,11 +976,13 @@ export function registerTools(
             args.from_date,
             args.to_date,
             args.citation,
+            args.title,
           );
           // Passthrough verbatim: the core's SectionRedline IS the wire contract —
           // no wire-layer caps (the core's coarse fallback at MAX_REDLINE_LINES is
           // the only bound).
           const structuredContent: RedlineOutput = {
+            title: redline.title,
             fromIssueDate: redline.fromIssueDate,
             toIssueDate: redline.toIssueDate,
             citation: redline.citation,

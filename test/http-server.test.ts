@@ -1890,3 +1890,82 @@ describe('Titan HTTP conditional requests (ETag / 304)', () => {
     }
   });
 });
+
+describe('Titan HTTP point-in-time title parameter (issue #303 wire)', () => {
+  const FROM_DATE = '2026-01-01';
+  const TO_DATE = '2026-06-01';
+  const xml = (body: string) =>
+    `<ECFR><DIV1 N="12" TYPE="TITLE"><HEAD>Title 12</HEAD><DIV5 N="1026" TYPE="PART"><HEAD>Part 1026</HEAD>` +
+    `<DIV8 N="1026.17" TYPE="SECTION"><HEAD>§ 1026.17 Test.</HEAD><P>${body}</P></DIV8></DIV5></DIV1>`;
+
+  function titleRecordingEcfr(requested: Array<[string, number]>): EcfrApi {
+    return {
+      getFullTitleXml: async (issueDate: string, title?: number) => {
+        requested.push([issueDate, title ?? 38]);
+        return xml(issueDate === FROM_DATE ? 'Old body.' : 'New body.');
+      },
+    } as unknown as EcfrApi;
+  }
+
+  async function withServer(ecfr: EcfrApi, path: string): Promise<{ status: number; body: any }> {
+    const temp = openTempStore();
+    const server = createHttpServer(
+      new CFRService(temp.store, 7, ecfr, createTestLogger()),
+      createTestLogger(),
+    );
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const res = await fetch(`${base}${path}`);
+      return { status: res.status, body: await res.json() };
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      temp.cleanup();
+    }
+  }
+
+  it('passes title to the diff and names it in the response', async () => {
+    const requested: Array<[string, number]> = [];
+    const { status, body } = await withServer(
+      titleRecordingEcfr(requested),
+      `/api/v1/diff?from=${FROM_DATE}&to=${TO_DATE}&title=12`,
+    );
+    expect(status).toBe(200);
+    expect(body.title).toBe(12);
+    expect([...requested].sort()).toEqual([
+      [FROM_DATE, 12],
+      [TO_DATE, 12],
+    ]);
+  });
+
+  it('defaults the diff to Title 38 and rejects an invalid title', async () => {
+    const requested: Array<[string, number]> = [];
+    const ok = await withServer(
+      titleRecordingEcfr(requested),
+      `/api/v1/diff?from=${FROM_DATE}&to=${TO_DATE}`,
+    );
+    expect(ok.status).toBe(200);
+    expect(ok.body.title).toBe(38);
+    const bad = await withServer(
+      titleRecordingEcfr([]),
+      `/api/v1/diff?from=${FROM_DATE}&to=${TO_DATE}&title=0`,
+    );
+    expect(bad.status).toBe(400);
+  });
+
+  it('passes title to the redline and rejects an invalid title', async () => {
+    const requested: Array<[string, number]> = [];
+    const ok = await withServer(
+      titleRecordingEcfr(requested),
+      `/api/v1/redline?from=${FROM_DATE}&to=${TO_DATE}&citation=1026.17&title=12`,
+    );
+    expect(ok.status).toBe(200);
+    expect(ok.body.title).toBe(12);
+    expect(requested.every(([, title]) => title === 12)).toBe(true);
+    const bad = await withServer(
+      titleRecordingEcfr([]),
+      `/api/v1/redline?from=${FROM_DATE}&to=${TO_DATE}&citation=1026.17&title=abc`,
+    );
+    expect(bad.status).toBe(400);
+  });
+});

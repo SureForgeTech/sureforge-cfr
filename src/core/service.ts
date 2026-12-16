@@ -1336,12 +1336,12 @@ export class CFRService {
    *   `SemaphoreOverflowError` when the upstream fetch queue is full (the
    *   HTTP layer maps that to `503 upstream_busy`).
    */
-  async diffBetween(fromDate: string, toDate: string): Promise<IssueDiff> {
+  async diffBetween(fromDate: string, toDate: string, title?: number): Promise<IssueDiff> {
     const { ecfr, logger } = this;
     if (ecfr === undefined || logger === undefined) {
       throw new ServiceError('diff unavailable — no eCFR client injected', 'unavailable');
     }
-    return diffIssues({ ecfr, logger }, fromDate, toDate);
+    return diffIssues({ ecfr, logger }, fromDate, toDate, title);
   }
 
   /**
@@ -1373,11 +1373,12 @@ export class CFRService {
     fromDate: string,
     toDate: string,
     citation: string,
+    title?: number,
   ): Promise<SectionRedline> {
     const { ecfr, logger } = this;
     if (ecfr === undefined || logger === undefined) {
       throw new ServiceError('redline unavailable — no eCFR client injected', 'unavailable');
     }
-    return redlineSection({ ecfr, logger }, fromDate, toDate, citation);
+    return redlineSection({ ecfr, logger }, fromDate, toDate, citation, title);
   }
 }

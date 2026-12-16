@@ -25,6 +25,7 @@ export async function runDiffCommand(
   logger: Logger,
   fromDate: string,
   toDate?: string,
+  title?: number,
 ): Promise<IssueDiff> {
   let resolvedTo = toDate;
   if (resolvedTo === undefined) {
@@ -53,7 +54,7 @@ export async function runDiffCommand(
       );
     }
   }
-  return await diffIssues({ ecfr: createEcfrApi(), logger }, fromDate, resolvedTo);
+  return await diffIssues({ ecfr: createEcfrApi(), logger }, fromDate, resolvedTo, title);
 }
 
 /**
