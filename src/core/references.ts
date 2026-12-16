@@ -8,7 +8,13 @@
  */
 
 const REFERENCE_CAP = 50;
-const SECTION_ITEM = String.raw`\d{1,3}\.\d{1,4}[a-z]{0,3}`;
+/**
+ * Part 1-4 digits (Title 12 Part 1026), section 1-4 digits, optional letter
+ * suffix (\u00a7 4.105a), optional hyphenated numeric suffix (48 CFR 52.219-9,
+ * 26 CFR 1.162-1, DFARS 252.204-7012). Flat bounded quantifiers only: the
+ * pattern stays linear-time for the ReDoS linter.
+ */
+const SECTION_ITEM = String.raw`\d{1,4}\.\d{1,4}[a-z]{0,3}(?:-\d{1,4})?`;
 /** Section-shaped token; also the membership test for captured items. */
 const ITEM_RE = new RegExp(`^${SECTION_ITEM}$`, 'i');
 /** `§ 4.105` and comma lists `§§ 4.105, 4.106` (each item re-validated). */
@@ -16,16 +22,22 @@ const SECTION_SIGN_RE = new RegExp(
   String.raw`§§?\s*(${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*)`,
   'gi',
 );
-/** Inline `38 CFR 4.130`, `38 C.F.R. § 4.130`. */
-const INLINE_CFR_RE = new RegExp(String.raw`\b38\s+C\.?F\.?R\.?\s*§?\s*(${SECTION_ITEM})`, 'gi');
+/** Inline own-title cites: `32 CFR 70.1`, `38 C.F.R. § 4.130` for title 38. */
+function inlineCfrRe(title: number): RegExp {
+  const titlePart = Number.isInteger(title) && title >= 1 && title <= 99 ? String(title) : '38';
+  return new RegExp(String.raw`\b${titlePart}\s+C\.?F\.?R\.?\s*§?\s*(${SECTION_ITEM})`, 'gi');
+}
 
 /**
- * Extract referenced Title 38 section citations from regulatory text.
+ * Extract referenced section citations from regulatory text, scoped to the
+ * citing section's title: §-form refs are title-local by construction, and
+ * inline `N CFR` cites match only `title` (cross-title edges are out of
+ * scope — edges are stamped with the citing row's title in the store).
  *
  * @returns Deduplicated, lowercased, sorted citations (≤ 50), each safe to
  * hand to a parameterized index lookup.
  */
-export function extractReferences(text: string): string[] {
+export function extractReferences(text: string, title: number = 38): string[] {
   const found = new Set<string>();
   const capture = (list: string): void => {
     for (const item of list.split(',')) {
@@ -34,7 +46,7 @@ export function extractReferences(text: string): string[] {
       if (found.size >= REFERENCE_CAP) return;
     }
   };
-  for (const pattern of [SECTION_SIGN_RE, INLINE_CFR_RE]) {
+  for (const pattern of [SECTION_SIGN_RE, inlineCfrRe(title)]) {
     pattern.lastIndex = 0;
     let match: RegExpExecArray | null;
     while ((match = pattern.exec(text)) !== null) {

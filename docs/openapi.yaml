@@ -308,7 +308,7 @@ paths:
           description: >
             Restrict to one CFR part. A part number, read in the canonical
             spelling the index holds: 04 names part 4.
-          schema: { type: string, pattern: '^\d{1,3}$' }
+          schema: { type: string, pattern: '^\d{1,4}$' }
         - name: kind
           in: query
           description: Restrict to one provision kind (section or appendix).
@@ -359,7 +359,7 @@ paths:
           description: >
             Restrict to one CFR part. A part number, read in the canonical
             spelling the index holds: 04 names part 4.
-          schema: { type: string, pattern: '^\d{1,3}$' }
+          schema: { type: string, pattern: '^\d{1,4}$' }
         - name: kind
           in: query
           description: Restrict to one provision kind (section or appendix).

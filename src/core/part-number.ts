@@ -11,8 +11,8 @@
  * filter.
  */
 
-/** A part filter is one to three digits. */
-export const PART_NUMBER_PATTERN = /^\d{1,3}$/;
+/** A part filter is one to four digits (Title 12 Part 1026, Title 40 Part 1065). */
+export const PART_NUMBER_PATTERN = /^\d{1,4}$/;
 
 /**
  * The canonical spelling of a part filter: the number without leading
