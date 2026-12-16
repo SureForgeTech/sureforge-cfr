@@ -125,6 +125,101 @@ describe('browse', () => {
   });
 });
 
+describe('browse with subtitle/subchapter levels (non-Title-38 hierarchies)', () => {
+  // Title 12 shape: SUBTITLE > SUBCHAPTER > CHAPTER > PART, plus a subtitle
+  // whose chapters hang directly (no subchapter level).
+  const root = parseStructure({
+    type: 'title',
+    identifier: '12',
+    label: 'Banks',
+    children: [
+      {
+        type: 'subtitle',
+        identifier: 'A',
+        label: 'Subtitle A',
+        children: [
+          {
+            type: 'subchapter',
+            identifier: 'I',
+            label: 'Subchapter I',
+            children: [
+              {
+                type: 'chapter',
+                identifier: '1',
+                label: 'Chapter 1',
+                children: [
+                  {
+                    type: 'part',
+                    identifier: '1026',
+                    label: 'Part 1026',
+                    children: [{ type: 'section', identifier: '1026.17', label: 'Scope' }],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        type: 'subtitle',
+        identifier: 'B',
+        label: 'Subtitle B',
+        children: [
+          {
+            type: 'chapter',
+            identifier: '2',
+            label: 'Chapter 2',
+            children: [{ type: 'part', identifier: '200', label: 'Part 200', children: [] }],
+          },
+        ],
+      },
+    ],
+  });
+
+  it('lists subtitles at the root', () => {
+    const result = browse(root, {});
+    expect(result.node.type).toBe('title');
+    expect(result.children.map((child) => child.type)).toEqual(['subtitle', 'subtitle']);
+    expect(result.children.map((child) => child.identifier)).toEqual(['A', 'B']);
+  });
+
+  it('descends subtitle -> subchapter -> chapter -> part', () => {
+    const result = browse(root, { subtitle: 'A', subchapter: 'I', chapter: '1', part: '1026' });
+    expect(result.node.type).toBe('part');
+    expect(result.node.identifier).toBe('1026');
+    expect(result.path.map((entry) => entry.type)).toEqual([
+      'subtitle',
+      'subchapter',
+      'chapter',
+      'part',
+    ]);
+    expect(result.children.map((child) => child.identifier)).toEqual(['1026.17']);
+  });
+
+  it('descends a subtitle without a subchapter level', () => {
+    const result = browse(root, { subtitle: 'B', chapter: '2', part: '200' });
+    expect(result.node.identifier).toBe('200');
+    expect(result.path.map((entry) => entry.type)).toEqual(['subtitle', 'chapter', 'part']);
+  });
+
+  it('names the available subtitles when one is not found', () => {
+    try {
+      browse(root, { subtitle: 'ZZ' });
+      expect.unreachable('should have thrown');
+    } catch (error) {
+      expect(error).toBeInstanceOf(StructureError);
+      if (error instanceof StructureError) {
+        expect(error.available).toEqual(['A', 'B']);
+        expect(error.message).toContain("subtitle 'ZZ'");
+      }
+    }
+  });
+
+  it('rejects a subchapter that is not under the named subtitle', () => {
+    expect(() => browse(root, { subtitle: 'B', subchapter: 'I' })).toThrow(StructureError);
+  });
+});
+
 describe('countNodes', () => {
   it('counts nested nodes of a type', () => {
     const root = parseStructure(FIXTURE_STRUCTURE);

@@ -383,6 +383,86 @@ describe('CFRService.browse', () => {
     });
   });
 
+  it('navigates a non-Title-38 tree by title, subtitle, and subchapter', () => {
+    const temp = openTempStore();
+    try {
+      const tree12 = {
+        type: 'title',
+        identifier: '12',
+        label: 'Banks',
+        children: [
+          {
+            type: 'subtitle',
+            identifier: 'A',
+            label: 'Subtitle A',
+            children: [
+              {
+                type: 'subchapter',
+                identifier: 'I',
+                label: 'Subchapter I',
+                children: [
+                  {
+                    type: 'chapter',
+                    identifier: '1',
+                    label: 'Chapter 1',
+                    children: [
+                      {
+                        type: 'part',
+                        identifier: '1026',
+                        label: 'Real Estate Settlement Procedures',
+                        children: [{ type: 'section', identifier: '1026.17', label: 'Scope' }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+      temp.store.replaceTitleWithBaseline(
+        12,
+        [
+          makeSection({
+            citation: '1026.17',
+            part: '1026',
+            path: '/title:12/subtitle:A/subchapter:I/chapter:1/part:1026',
+            heading: 'Scope.',
+            text: 'Boundary widgets text.',
+          }),
+        ],
+        '2026-10-09',
+        { 'title.12.structure_json': JSON.stringify(tree12) },
+        () => undefined,
+      );
+      const service = new CFRService(temp.store, 7);
+      const root = service.browse({ title: 12 });
+      expect(root.node.type).toBe('title');
+      expect(root.children.map((child) => child.identifier)).toEqual(['A']);
+      const part = service.browse({
+        title: 12,
+        subtitle: 'A',
+        subchapter: 'I',
+        chapter: '1',
+        part: '1026',
+      });
+      expect(part.node.identifier).toBe('1026');
+      expect(part.path.map((entry) => entry.type)).toEqual([
+        'subtitle',
+        'subchapter',
+        'chapter',
+        'part',
+      ]);
+      // Title 38 browsing is unchanged, and listParts scopes by title.
+      expect(service.browse().node.identifier).toBe('38');
+      expect(service.listParts(12)).toEqual([
+        { part: '1026', title: 'Real Estate Settlement Procedures', sections: 1, appendices: 0 },
+      ]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('says a part needs its chapter when asked for directly under the title', () => {
     withService((service) => {
       try {
