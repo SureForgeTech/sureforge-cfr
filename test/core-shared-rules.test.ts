@@ -35,6 +35,15 @@ describe('the shared part-number rule', () => {
     expect(normalizePartNumber('100')).toBe('100');
   });
 
+  it('reads four-digit parts (Title 12 Part 1026, Title 40 Part 1065)', () => {
+    expect(PART_NUMBER_PATTERN.test('1026')).toBe(true);
+    expect(normalizePartNumber('1026')).toBe('1026');
+    expect(normalizePartNumber('0004')).toBe('4');
+    // Five digits is still not a part number: passed through unchanged.
+    expect(PART_NUMBER_PATTERN.test('12345')).toBe(false);
+    expect(normalizePartNumber('00004')).toBe('00004');
+  });
+
   it('leaves a value that is not a part number alone', () => {
     // The fallback arm: the caller's own rule decides what to do with it.
     expect(normalizePartNumber('four')).toBe('four');
@@ -50,7 +59,8 @@ describe('the shared part-number rule', () => {
     expect(PART_NUMBER_PATTERN.test('4')).toBe(true);
     expect(PART_NUMBER_PATTERN.test('04')).toBe(true);
     expect(PART_NUMBER_PATTERN.test('four')).toBe(false);
-    expect(PART_NUMBER_PATTERN.test('1234')).toBe(false);
+    expect(PART_NUMBER_PATTERN.test('1234')).toBe(true);
+    expect(PART_NUMBER_PATTERN.test('12345')).toBe(false);
 
     const srcDir = fileURLToPath(new URL('../src/', import.meta.url));
     // Two files may hold the shape: the rule's own home, and src/config.ts,
@@ -70,7 +80,7 @@ describe('the shared part-number rule', () => {
           continue;
         }
         if (!entry.name.endsWith('.ts') || allowed.has(full)) continue;
-        if (readFileSync(full, 'utf8').includes('d{1,3}$')) offenders.push(full);
+        if (readFileSync(full, 'utf8').includes('d{1,4}$')) offenders.push(full);
       }
     };
     walk(srcDir);

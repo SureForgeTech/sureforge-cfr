@@ -28,4 +28,33 @@ describe('extractReferences', () => {
     const text = Array.from({ length: 80 }, (_, i) => `§ 4.${100 + i}`).join(', and ');
     expect(extractReferences(text)).toHaveLength(50);
   });
+  it('finds four-digit-part section references', () => {
+    expect(extractReferences('See \u00a7 1026.17 for scope.')).toEqual(['1026.17']);
+  });
+
+  it('keeps hyphenated suffixes whole instead of truncating at the hyphen', () => {
+    expect(extractReferences('See \u00a7 252.204-7012.')).toEqual(['252.204-7012']);
+    expect(extractReferences('See \u00a7 1.162-1.')).toEqual(['1.162-1']);
+  });
+
+  it('matches inline CFR cites for the citing section own title only', () => {
+    expect(extractReferences('see 32 CFR 70.1', 32)).toEqual(['70.1']);
+    expect(extractReferences('see 48 CFR 52.219-9', 48)).toEqual(['52.219-9']);
+    expect(extractReferences('see 26 CFR 1.162-1', 26)).toEqual(['1.162-1']);
+    expect(extractReferences('see 38 CFR 4.130', 38)).toEqual(['4.130']);
+    // Cross-title inline cites are not extracted: edges are title-scoped.
+    expect(extractReferences('see 32 CFR 70.1')).toEqual([]);
+    expect(extractReferences('see 38 CFR 4.130', 32)).toEqual([]);
+  });
+  it('does not read a section range as a hyphenated suffix', () => {
+    // `§§ 3.1700-3.1705` is a RANGE: the hyphen suffix must not swallow it
+    // into an invalid citation that steals the first section's inbound edge.
+    expect(extractReferences('See §§ 3.1700-3.1705.')).toEqual(['3.1700']);
+    // A genuine FAR/DFARS suffix is still kept whole, sentence period included.
+    expect(extractReferences('See § 52.219-9.')).toEqual(['52.219-9']);
+    expect(extractReferences('See § 252.204-7012, and § 1.162-1.')).toEqual([
+      '1.162-1',
+      '252.204-7012',
+    ]);
+  });
 });

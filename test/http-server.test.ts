@@ -1130,8 +1130,8 @@ describe('Titan web UI routes', () => {
     }
     expect(html).not.toContain('id="search-heading" class="visually-hidden"');
     // The form's own rules are visible in the form, not only in a schema.
-    expect(html).toMatch(/id="part"[^>]*pattern="\[0-9\]\{1,3\}"/);
-    expect(html).toMatch(/id="part"[^>]*maxlength="3"/);
+    expect(html).toMatch(/id="part"[^>]*pattern="\[0-9\]\{1,4\}"/);
+    expect(html).toMatch(/id="part"[^>]*maxlength="4"/);
     expect(html).toMatch(/id="part"[^>]*title="/);
     expect(html).toMatch(/id="chapter"[^>]*pattern="\[IVXLCDM\]\{1,8\}"/);
     expect(html).toMatch(/id="chapter"[^>]*maxlength="8"/);

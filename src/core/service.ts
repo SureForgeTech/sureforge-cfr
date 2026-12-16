@@ -1085,7 +1085,7 @@ export class CFRService {
       sourceUrlAtIndexDate:
         gap === null ? datedSourceUrlFor(row.citation, row.kind, row.issueDate, row.title) : null,
       sourceUrlGap: gap,
-      references: extractReferences(row.text).map((citation) => ({
+      references: extractReferences(row.text, row.title).map((citation) => ({
         citation,
         // Check availability within the provision's title because cross-title edges are out of scope.
         available: this.store.hasSection(citation, row.title),

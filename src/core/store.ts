@@ -1096,7 +1096,7 @@ export class Store {
         // the service runs on read, so both directions stay consistent).
         // citing_title stamps the edge with the citing row's authority.
         const citingId = Number(lastInsertRowid);
-        for (const cited of extractReferences(section.text)) {
+        for (const cited of extractReferences(section.text, title)) {
           insertReference.run(citingId, title, cited);
         }
       }
