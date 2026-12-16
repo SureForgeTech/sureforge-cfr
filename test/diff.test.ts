@@ -223,3 +223,55 @@ describe('diffIssues', () => {
     expect(report.removed[100]).toBe('4.101');
   });
 });
+describe('diffIssues with an explicit title (issue #303 slice)', () => {
+  const T12_FROM = `<ECFR><DIV1 N="12" TYPE="TITLE"><HEAD>Title 12</HEAD><DIV5 N="1026" TYPE="PART"><HEAD>Part 1026</HEAD>${section('1026.17', 'Old boundary.')}</DIV5></ECFR>`;
+  const T12_TO = `<ECFR><DIV1 N="12" TYPE="TITLE"><HEAD>Title 12</HEAD><DIV5 N="1026" TYPE="PART"><HEAD>Part 1026</HEAD>${section('1026.17', 'New boundary.')}</DIV5></ECFR>`;
+
+  function makeTitleFetch(
+    requested: Array<[string, number]>,
+    xmlByKey: Readonly<Record<string, string>>,
+  ): FetchLike {
+    return async (input) => {
+      const url = new URL(String(input));
+      const match = /\/full\/(\d{4}-\d{2}-\d{2})\/title-(\d+)\.xml$/.exec(url.pathname);
+      if (!match) return new Response('not found', { status: 404 });
+      const date = match[1] as string;
+      const title = Number(match[2]);
+      requested.push([date, title]);
+      const xml = xmlByKey[`${title}@${date}`];
+      if (xml === undefined) return new Response('no such date', { status: 404 });
+      return new Response(xml, { status: 200, headers: { 'content-type': 'application/xml' } });
+    };
+  }
+
+  it('diffs Title 12 and names the title in the result', async () => {
+    const requested: Array<[string, number]> = [];
+    const deps = makeDeps(
+      makeTitleFetch(requested, { [`12@${FROM_DATE}`]: T12_FROM, [`12@${TO_DATE}`]: T12_TO }),
+    );
+    const diff = await diffIssues(deps, FROM_DATE, TO_DATE, 12);
+    expect(diff.title).toBe(12);
+    expect(diff.changed).toEqual(['1026.17']);
+    expect([...requested].sort()).toEqual([
+      [FROM_DATE, 12],
+      [TO_DATE, 12],
+    ]);
+  });
+
+  it('defaults to Title 38 when no title is passed', async () => {
+    const requested: Array<[string, number]> = [];
+    const deps = makeDeps(
+      makeTitleFetch(requested, { [`38@${FROM_DATE}`]: FROM_XML, [`38@${TO_DATE}`]: TO_XML }),
+    );
+    const diff = await diffIssues(deps, FROM_DATE, TO_DATE);
+    expect(diff.title).toBe(38);
+    expect(requested.every(([, title]) => title === 38)).toBe(true);
+  });
+
+  it('rejects an out-of-range title before any fetch', async () => {
+    const requested: Array<[string, number]> = [];
+    const deps = makeDeps(makeTitleFetch(requested, {}));
+    await expect(diffIssues(deps, FROM_DATE, TO_DATE, 0)).rejects.toThrow(/title/);
+    expect(requested).toEqual([]);
+  });
+});

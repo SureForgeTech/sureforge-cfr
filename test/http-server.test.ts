@@ -1281,6 +1281,7 @@ describe('Titan HTTP /api/v1/diff', () => {
     const { status, body, headers } = await get(`/api/v1/diff?${DIFF_QUERY}`);
     expect(status).toBe(200);
     expect(body).toEqual({
+      title: 38,
       fromIssueDate: FROM_DATE,
       toIssueDate: TO_DATE,
       changed: ['4.125'],
@@ -1507,6 +1508,7 @@ describe('Titan HTTP /api/v1/redline', () => {
     const { status, body, headers } = await get(`/api/v1/redline?${REDLINE_QUERY}`);
     expect(status).toBe(200);
     expect(body).toEqual({
+      title: 38,
       fromIssueDate: FROM_DATE,
       toIssueDate: TO_DATE,
       citation: '4.125',

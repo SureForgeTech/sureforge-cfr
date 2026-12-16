@@ -82,9 +82,13 @@ function findChild(node: StructureNode, type: string, identifier: string): Struc
 /**
  * Navigate the structure and return the children at the requested level.
  *
- * Levels must be given in hierarchy order (chapter → part → subpart →
- * subject group); omitted levels mean "stop here". With no query, returns the
- * root's children (Title 38's chapters).
+ * Levels must be given in hierarchy order (subtitle → subchapter → chapter
+ * → part → subpart → subject group); omitted levels stop the descent there,
+ * and a level the tree does not have at that point is a StructureError
+ * naming the available identifiers. With no query, returns the root's
+ * children (Title 38's chapters; a subtitle title's subtitles). Titles
+ * without a subtitle/subchapter level (Title 38) are unaffected: those
+ * query fields simply stay unset.
  *
  * A subject group is the level that holds the sections of one regulatory
  * subject; descending into it is what makes those sections reachable (1,910
@@ -96,6 +100,8 @@ function findChild(node: StructureNode, type: string, identifier: string): Struc
 export function browse(
   root: StructureNode,
   query: {
+    subtitle?: string | undefined;
+    subchapter?: string | undefined;
     chapter?: string | undefined;
     part?: string | undefined;
     subpart?: string | undefined;
@@ -104,7 +110,11 @@ export function browse(
 ): BrowseResult {
   let node = root;
   const path: StructureEntry[] = [];
-  const steps: Array<['chapter' | 'part' | 'subpart' | 'subject_group', string]> = [];
+  const steps: Array<
+    ['subtitle' | 'subchapter' | 'chapter' | 'part' | 'subpart' | 'subject_group', string]
+  > = [];
+  if (query.subtitle !== undefined) steps.push(['subtitle', query.subtitle]);
+  if (query.subchapter !== undefined) steps.push(['subchapter', query.subchapter]);
   if (query.chapter !== undefined) steps.push(['chapter', query.chapter]);
   if (query.part !== undefined) steps.push(['part', query.part]);
   if (query.subpart !== undefined) {

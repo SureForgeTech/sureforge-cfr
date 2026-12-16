@@ -383,3 +383,67 @@ describe('CFRService.redlineBetween (redline facade)', () => {
     }
   });
 });
+describe('redlineSection with an explicit title (issue #303 slice)', () => {
+  const T12_FROM = `<ECFR><DIV1 N="12" TYPE="TITLE"><HEAD>Title 12</HEAD><DIV5 N="1026" TYPE="PART"><HEAD>Part 1026</HEAD>${section('1026.17', 'Alpha.', 'Beta.')}</DIV5></ECFR>`;
+  const T12_TO = `<ECFR><DIV1 N="12" TYPE="TITLE"><HEAD>Title 12</HEAD><DIV5 N="1026" TYPE="PART"><HEAD>Part 1026</HEAD>${section('1026.17', 'Alpha.', 'Beta revised.')}</DIV5></ECFR>`;
+
+  function makeTitleFetch(
+    requested: Array<[string, number]>,
+    xmlByKey: Readonly<Record<string, string>>,
+  ): FetchLike {
+    return async (input) => {
+      const url = new URL(String(input));
+      const match = /\/full\/(\d{4}-\d{2}-\d{2})\/title-(\d+)\.xml$/.exec(url.pathname);
+      if (!match) return new Response('not found', { status: 404 });
+      const date = match[1] as string;
+      const title = Number(match[2]);
+      requested.push([date, title]);
+      const xml = xmlByKey[`${title}@${date}`];
+      if (xml === undefined) return new Response('no such date', { status: 404 });
+      return new Response(xml, { status: 200, headers: { 'content-type': 'application/xml' } });
+    };
+  }
+
+  it('redlines a Title 12 provision by explicit title', async () => {
+    const requested: Array<[string, number]> = [];
+    const deps = makeDeps(
+      makeTitleFetch(requested, { [`12@${FROM_DATE}`]: T12_FROM, [`12@${TO_DATE}`]: T12_TO }),
+    );
+    const redline = await redlineSection(deps, FROM_DATE, TO_DATE, '1026.17', 12);
+    expect(redline.title).toBe(12);
+    expect(redline.citation).toBe('1026.17');
+    expect(redline.status).toBe('changed');
+    expect(requested.every(([, title]) => title === 12)).toBe(true);
+  });
+
+  it('settles the title from a titled citation and rejects conflicts pre-fetch', async () => {
+    const requested: Array<[string, number]> = [];
+    const deps = makeDeps(
+      makeTitleFetch(requested, { [`12@${FROM_DATE}`]: T12_FROM, [`12@${TO_DATE}`]: T12_TO }),
+    );
+    const redline = await redlineSection(deps, FROM_DATE, TO_DATE, '12 CFR 1026.17');
+    expect(redline.title).toBe(12);
+    await expect(redlineSection(deps, FROM_DATE, TO_DATE, '12 CFR 1026.17', 38)).rejects.toThrow(
+      /names Title 12/,
+    );
+    // Only the first (successful) call fetched.
+    expect(requested).toHaveLength(2);
+  });
+  it('names the requested title in the not-found message and rejects ranges pre-fetch', async () => {
+    const requested: Array<[string, number]> = [];
+    const deps = makeDeps(
+      makeTitleFetch(requested, { [`12@${FROM_DATE}`]: T12_FROM, [`12@${TO_DATE}`]: T12_TO }),
+    );
+    await expect(redlineSection(deps, FROM_DATE, TO_DATE, '1026.99', 12)).rejects.toThrow(
+      /not found in Title 12 on/,
+    );
+    // Range rejection happens before any fetch (0, 51, non-integer).
+    for (const bad of [0, 51, 1.5]) {
+      await expect(redlineSection(deps, FROM_DATE, TO_DATE, '1026.17', bad)).rejects.toThrow(
+        /title/,
+      );
+    }
+    // Only the successful not-found probe's two fetches happened.
+    expect(requested).toHaveLength(2);
+  });
+});
