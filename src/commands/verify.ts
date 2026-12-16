@@ -9,28 +9,11 @@ import type { Logger } from '../logger.js';
 /**
  * `cfr-free verify [snapshot]` — prove whether the local index, or a stored
  * snapshot of it, is internally usable and whether the corpus receipt it
- * records still describes its current Title 38 rows.
+ * records still describes its current rows.
  *
- * An explicit snapshot uses the immutable evidence path shared with offline
- * snapshot comparison. The configured index uses a read-only SQLite
- * connection that includes committed WAL data. SQLite may update the -shm
- * sidecar or create missing WAL/SHM sidecars. Both modes leave the main
- * database file and its permissions intact.
- *
- * Exit policy (enforced by the CLI dispatch, `src/cli.ts`): a readable index
- * reports and exits 0, INCLUDING when it records no receipt — the absent
- * case is reported plainly, not hidden. An unreadable, missing or non-index
- * input is an `invalid_input` failure, which the CLI's existing mapping
- * turns into exit 2 (usage). A readable file whose recorded receipt
- * MISMATCHES the receipt recomputed from its current rows answers "is this
- * the copy the receipt describes?" with "no": that is the command's finding,
- * so the report is still printed and the exit code is 1 (`EXIT.ERROR` — no
- * new exit code).
- *
- * The file is checked BEFORE it is opened: SQLite's open is synchronous and
- * blocks on a FIFO, and it cannot open a directory or a device either, so a
- * path that is not a regular file is refused as a usage mistake — a FIFO
- * would have hung the command.
+ * Per-title: verifies one title or every stored title (against that title's own
+ * receipt). The default with no --title is Title 38, preserving the original
+ * single-title behavior and output shape.
  */
 
 /** The receipt verdict: the recorded hash is gone, agrees, or disagrees. */
@@ -39,55 +22,70 @@ export type CorpusReceiptStatus = 'match' | 'mismatch' | 'absent';
 export interface VerifyReport {
   /** The file verified (the configured index path or the resolved snapshot). */
   readonly path: string;
-  /** Title 38 sections in the file. */
+  /** The CFR title this report covers. */
+  readonly title: number;
+  /** Sections in the file for this title. */
   readonly sections: number;
-  /** Title 38 appendices in the file. */
+  /** Appendices in the file for this title. */
   readonly appendices: number;
   /**
-   * The recorded eCFR issue date (per-title `title.38.issue_date`, legacy
-   * `issue_date` as fallback), or null when the file records none.
+   * The recorded eCFR issue date (per-title key, legacy key as fallback for
+   * Title 38), or null when the file records none.
    */
   readonly issueDate: string | null;
   /** Whether the recorded receipt still describes the current rows. */
   readonly receipt: CorpusReceiptStatus;
-  /** The Title 38 corpus receipt, with the legacy `corpus_hash` as fallback. */
+  /** The corpus receipt recorded for this title (legacy fallback for Title 38). */
   readonly recordedCorpusHash: string | null;
-  /** The receipt recomputed from the store's current Title 38 rows. */
+  /** The receipt recomputed from the store's current rows for this title. */
   readonly recomputedCorpusHash: string;
 }
 
-/**
- * A missing/unreadable/non-index input is the reader's mistake, not a finding.
- *
- * The message is FIXED guidance: the resolved path and the underlying
- * store/SQLite detail go to the structured log, not to the reader's line.
- * A verification runs on evidence the reader may share, and the guidance
- * they need is what to do next — not the server's directory layout.
- */
 function refuse(detail: string): ServiceError {
   return new ServiceError(detail, 'invalid_input');
 }
 
+function verifyOneTitle(store: Store, resolved: string, title: number): VerifyReport {
+  const { sections, appendices } = store.countProvisions(title);
+  const issueDate =
+    store.getMeta(`title.${title}.issue_date`) ??
+    (title === DEFAULT_TITLE ? store.getMeta('issue_date') : null);
+  const recomputedCorpusHash = corpusHash(store.snapshotTextHashes(title));
+  const recordedCorpusHash =
+    store.getMeta(`title.${title}.corpus_hash`) ??
+    (title === DEFAULT_TITLE ? store.getMeta('corpus_hash') : null);
+  const receipt: CorpusReceiptStatus =
+    recordedCorpusHash === null
+      ? 'absent'
+      : recordedCorpusHash === recomputedCorpusHash
+        ? 'match'
+        : 'mismatch';
+  return {
+    path: resolved,
+    title,
+    sections,
+    appendices,
+    issueDate,
+    receipt,
+    recordedCorpusHash,
+    recomputedCorpusHash,
+  };
+}
+
 /**
  * Verify the index at `config.indexPath`, or the stored snapshot at
- * `snapshot`. Never creates or repairs the file; see the module doc comment.
+ * `snapshot`. Never creates or repairs the file.
  *
- * @throws {ServiceError} (`invalid_input`) when the path is missing, cannot
- *   be read, is not a regular file, or cannot be opened as a current-schema
- *   cfr-free index.
+ * @param title A CFR title number, `all` for every stored title, or omitted
+ *   for the Title 38 default.
  */
 export function runVerifyCommand(
   config: AppConfig,
   logger: Logger,
   snapshot?: string,
-): VerifyReport {
+  title?: number | 'all',
+): VerifyReport[] {
   const resolved = snapshot === undefined ? config.indexPath : path.resolve(snapshot);
-  // The file is handed to SQLite, whose SYNCHRONOUS open BLOCKS on a FIFO:
-  // the reader would wait forever for a writer that never comes. The shape
-  // of the path is therefore decided BEFORE the open, and it tells "not
-  // there" from "cannot be inspected" — `existsSync` answers false for
-  // both. A file that cannot be READ at open time (its own permissions)
-  // is not decided here: it is a regular file, and the open refuses it.
   const shape = inspectPathShape(resolved);
   if (shape.kind === 'missing') {
     logger.warn('verification found no file', { path: resolved });
@@ -112,70 +110,34 @@ export function runVerifyCommand(
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     logger.warn('verification refused the file', { path: resolved, detail });
-    // The cause is a set, not one fact: a file that vanished, a file whose
-    // own permissions deny reading it, a file another process holds locked,
-    // a valid index that still has journal sidecars, and a file that is not
-    // an index at all each fail the open.
     throw refuse(
       'cannot open as a cfr-free index — the file is missing, unreadable, locked, has journal sidecars, or is not a cfr-free index',
     );
   }
   try {
-    // ONE read snapshot for the whole verification: the counts, the
-    // metadata and the row hashes must all describe the SAME revision.
-    // Without it a sync committing between two statements could make a
-    // valid index report a receipt mismatch — or make a corrupt one look
-    // fine. A deferred transaction pins one revision without blocking the
-    // writer (WAL).
-    const report = store.readSnapshot(() => {
-      // The open itself ran PRAGMA quick_check (see Store.open) and
-      // checked the schema objects, so reaching here means the file is a
-      // structurally sound cfr-free index.
-      const { sections, appendices } = store.countProvisions(DEFAULT_TITLE);
-      // Per-title key first (multi-title indexes), the legacy key as fallback
-      // for indexes built before it existed — the same resolution the offline
-      // snapshot comparison uses.
-      const issueDate =
-        store.getMeta(`title.${DEFAULT_TITLE}.issue_date`) ?? store.getMeta('issue_date');
-      // The receipt recomputed from the rows the file holds right now.
-      const recomputedCorpusHash = corpusHash(store.snapshotTextHashes(DEFAULT_TITLE));
-      const recordedCorpusHash =
-        store.getMeta(`title.${DEFAULT_TITLE}.corpus_hash`) ?? store.getMeta('corpus_hash');
-      const receipt: CorpusReceiptStatus =
-        recordedCorpusHash === null
-          ? 'absent'
-          : recordedCorpusHash === recomputedCorpusHash
-            ? 'match'
-            : 'mismatch';
-      return {
-        sections,
-        appendices,
-        issueDate,
-        receipt,
-        recordedCorpusHash,
-        recomputedCorpusHash,
-      };
+    const reports = store.readSnapshot(() => {
+      let titles: number[];
+      if (title === 'all') {
+        titles = store.storeSummary().titles;
+        if (titles.length === 0) titles = [DEFAULT_TITLE];
+      } else {
+        titles = [title ?? DEFAULT_TITLE];
+      }
+      return titles.map((t) => verifyOneTitle(store, resolved, t));
     });
-    logger.info('index verified', {
-      path: resolved,
-      sections: report.sections,
-      appendices: report.appendices,
-      issueDate: report.issueDate,
-      receipt: report.receipt,
-    });
-    return {
-      path: resolved,
-      sections: report.sections,
-      appendices: report.appendices,
-      issueDate: report.issueDate,
-      receipt: report.receipt,
-      recordedCorpusHash: report.recordedCorpusHash,
-      recomputedCorpusHash: report.recomputedCorpusHash,
-    };
+    for (const report of reports) {
+      logger.info('index verified', {
+        path: resolved,
+        title: report.title,
+        sections: report.sections,
+        appendices: report.appendices,
+        issueDate: report.issueDate,
+        receipt: report.receipt,
+      });
+    }
+    return reports;
   } catch (error) {
-    // A failure INSIDE the read (a missing table, a corrupt row) is the
-    // reader's input, not a service fault: it exits 2 with actionable
-    // guidance rather than a generic error.
+    if (error instanceof ServiceError) throw error;
     const detail = error instanceof Error ? error.message : String(error);
     logger.warn('verification could not read the file', { path: resolved, detail });
     throw refuse('cannot read the file as a cfr-free index');
@@ -185,31 +147,33 @@ export function runVerifyCommand(
 }
 
 /** Render a verification report for stdout: concise human text. */
-export function formatVerifyReport(report: VerifyReport): string {
-  const lines: string[] = [
-    `verified ${report.path}`,
-    '  schema: ok (quick_check passed)',
-    `  provisions: ${report.sections} sections + ${report.appendices} appendices (Title 38)`,
-    `  issue date: ${report.issueDate ?? 'none recorded'}`,
-  ];
-  if (report.receipt === 'match') {
-    lines.push(
-      '  corpus receipt: match — the recorded hash equals the receipt recomputed from the ' +
-        'current Title 38 rows',
-    );
-  } else if (report.receipt === 'mismatch') {
-    lines.push(
-      '  corpus receipt: MISMATCH — the recorded receipt does not describe these rows',
-      `    recorded:   ${report.recordedCorpusHash ?? ''}`,
-      `    recomputed: ${report.recomputedCorpusHash}`,
-    );
-  } else {
-    lines.push(
-      '  corpus receipt: absent — the file records no corpus_hash, so the rows can be read ' +
-        'but whether they are the ones a sync wrote cannot be concluded either way',
-      `    recomputed from the current rows: ${report.recomputedCorpusHash}`,
-    );
-  }
-  lines.push(`  note: ${CORPUS_RECEIPT_LIMIT}.`);
-  return `${lines.join('\n')}\n`;
+export function formatVerifyReport(reports: readonly VerifyReport[]): string {
+  if (reports.length === 0) return 'verified (no titles)\n';
+  const blocks = reports.map((report) => {
+    const lines: string[] = [
+      `verified ${report.path}`,
+      '  schema: ok (quick_check passed)',
+      `  provisions: ${report.sections} sections + ${report.appendices} appendices (Title ${report.title})`,
+      `  issue date: ${report.issueDate ?? 'none recorded'}`,
+    ];
+    if (report.receipt === 'match') {
+      lines.push(
+        `  corpus receipt: match — the recorded hash equals the receipt recomputed from the current Title ${report.title} rows`,
+      );
+    } else if (report.receipt === 'mismatch') {
+      lines.push(
+        '  corpus receipt: MISMATCH — the recorded receipt does not describe these rows',
+        `    recorded:   ${report.recordedCorpusHash ?? ''}`,
+        `    recomputed: ${report.recomputedCorpusHash}`,
+      );
+    } else {
+      lines.push(
+        '  corpus receipt: absent — the file records no corpus_hash, so the rows can be read but whether they are the ones a sync wrote cannot be concluded either way',
+        `    recomputed from the current rows: ${report.recomputedCorpusHash}`,
+      );
+    }
+    lines.push(`  note: ${CORPUS_RECEIPT_LIMIT}.`);
+    return lines.join('\n');
+  });
+  return `${blocks.join('\n\n')}\n`;
 }

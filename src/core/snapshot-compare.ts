@@ -179,6 +179,8 @@ export interface SnapshotChange {
 
 /** The comparison result: three sorted category lists plus both sides' identities. */
 export interface SnapshotComparison {
+  /** The CFR title the comparison covers. */
+  readonly title: number;
   readonly from: SnapshotSide;
   readonly to: SnapshotSide;
   /** The part filter the comparison ran under, or null for the whole title. */
@@ -306,6 +308,7 @@ function presenceChange(
   from: SideContext,
   to: SideContext,
   status: 'added' | 'removed',
+  title: number,
 ): SnapshotChange {
   const present = status === 'added' ? to.row : from.row;
   if (present === null) {
@@ -326,16 +329,21 @@ function presenceChange(
     fromIssueDate: from.issueDate,
     toIssueDate: to.issueDate,
     fromSourceUrl:
-      status === 'added' ? null : datedSourceUrlFor(citation, present.kind, from.issueDate),
+      status === 'added' ? null : datedSourceUrlFor(citation, present.kind, from.issueDate, title),
     toSourceUrl:
-      status === 'added' ? datedSourceUrlFor(citation, present.kind, to.issueDate) : null,
+      status === 'added' ? datedSourceUrlFor(citation, present.kind, to.issueDate, title) : null,
     imageContent: present.text.includes(IMAGE_MARKER_PREFIX),
     summary: presenceSummary(present.text, status === 'added' ? 'to' : 'from'),
   };
 }
 
 /** Build a changed entry: both rows, a changed-lines summary, retitle surfaced. */
-function changedChange(citation: string, from: SideContext, to: SideContext): SnapshotChange {
+function changedChange(
+  citation: string,
+  from: SideContext,
+  to: SideContext,
+  title: number,
+): SnapshotChange {
   if (from.row === null || to.row === null) {
     // Unreachable: diffHashes reports a change only for a citation present
     // on both sides.
@@ -354,8 +362,8 @@ function changedChange(citation: string, from: SideContext, to: SideContext): Sn
     path: to.row.path,
     fromIssueDate: from.issueDate,
     toIssueDate: to.issueDate,
-    fromSourceUrl: datedSourceUrlFor(citation, to.row.kind, from.issueDate),
-    toSourceUrl: datedSourceUrlFor(citation, to.row.kind, to.issueDate),
+    fromSourceUrl: datedSourceUrlFor(citation, to.row.kind, from.issueDate, title),
+    toSourceUrl: datedSourceUrlFor(citation, to.row.kind, to.issueDate, title),
     imageContent:
       from.row.text.includes(IMAGE_MARKER_PREFIX) || to.row.text.includes(IMAGE_MARKER_PREFIX),
     summary: changedSummary(from.row.text, to.row.text),
@@ -421,14 +429,15 @@ function openSnapshot(resolved: string, label: string, logger: Logger): Store {
 }
 
 /** The recorded issue date of a snapshot, rejecting files that record none. */
-function snapshotIssueDate(store: Store, label: string): string {
+function snapshotIssueDate(store: Store, label: string, title: number): string {
   // Per-title key first (multi-title indexes), the legacy key as fallback
-  // for snapshots stored before it existed.
+  // for snapshots stored before it existed (only meaningful for the default title).
   const issueDate =
-    store.getMeta(`title.${DEFAULT_TITLE}.issue_date`) ?? store.getMeta('issue_date');
+    store.getMeta(`title.${title}.issue_date`) ??
+    (title === DEFAULT_TITLE ? store.getMeta('issue_date') : null);
   if (issueDate === null) {
     throw new ServiceError(
-      `the ${label} snapshot records no issue date — it is not a synced cfr-free index`,
+      `the ${label} snapshot records no issue date for title ${title} — it is not a synced cfr-free index for that title`,
       'invalid_input',
     );
   }
@@ -436,7 +445,7 @@ function snapshotIssueDate(store: Store, label: string): string {
 }
 
 /**
- * Compare two stored snapshots of the Title 38 index and report the
+ * Compare two stored snapshots of a CFR title index and report the
  * provision-level differences. Fully offline: both files are opened
  * read-only (strict schema) and nothing is fetched or written.
  *
@@ -450,7 +459,7 @@ export function compareSnapshots(
   deps: { readonly logger: Logger },
   fromPath: string,
   toPath: string,
-  options: { readonly part?: string | undefined } = {},
+  options: { readonly part?: string | undefined; readonly title?: number | undefined } = {},
 ): SnapshotComparison {
   const fromResolved = path.resolve(fromPath);
   const toResolved = path.resolve(toPath);
@@ -468,8 +477,9 @@ export function compareSnapshots(
       // the filter matches no row, and the comparison answers "nothing
       // changed" for a part that did change.
       const part = options.part === undefined ? null : normalizePartNumber(options.part);
-      const fromIssueDate = snapshotIssueDate(fromStore, 'from');
-      const toIssueDate = snapshotIssueDate(toStore, 'to');
+      const title = options.title ?? DEFAULT_TITLE;
+      const fromIssueDate = snapshotIssueDate(fromStore, 'from', title);
+      const toIssueDate = snapshotIssueDate(toStore, 'to', title);
       if (fromIssueDate > toIssueDate) {
         throw new ServiceError(
           `from snapshot records ${fromIssueDate}, after the to snapshot's ${toIssueDate} — pass the earlier stored snapshot as from_snapshot`,
@@ -480,20 +490,21 @@ export function compareSnapshots(
         from: fromStore.path,
         to: toStore.path,
         part,
+        title,
       });
 
       const diff = diffHashes(
-        fromStore.snapshotTextHashes(DEFAULT_TITLE, part ?? undefined),
-        toStore.snapshotTextHashes(DEFAULT_TITLE, part ?? undefined),
+        fromStore.snapshotTextHashes(title, part ?? undefined),
+        toStore.snapshotTextHashes(title, part ?? undefined),
       );
 
       const fromSide = (citation: string): SideContext => ({
         issueDate: fromIssueDate,
-        row: fromStore.getProvision(citation),
+        row: fromStore.getProvision(citation, title),
       });
       const toSide = (citation: string): SideContext => ({
         issueDate: toIssueDate,
-        row: toStore.getProvision(citation),
+        row: toStore.getProvision(citation, title),
       });
 
       const capCut =
@@ -506,6 +517,7 @@ export function compareSnapshots(
           { issueDate: fromIssueDate, row: null },
           toSide(citation),
           'added',
+          title,
         ),
       );
       const removed = takeWithinBudget(diff.removed.slice(0, SNAPSHOT_CHANGE_CAP), (citation) =>
@@ -514,13 +526,15 @@ export function compareSnapshots(
           fromSide(citation),
           { issueDate: toIssueDate, row: null },
           'removed',
+          title,
         ),
       );
       const changed = takeWithinBudget(diff.changed.slice(0, SNAPSHOT_CHANGE_CAP), (citation) =>
-        changedChange(citation, fromSide(citation), toSide(citation)),
+        changedChange(citation, fromSide(citation), toSide(citation), title),
       );
       const budgetCut = added.cut || removed.cut || changed.cut;
       const result: SnapshotComparison = {
+        title,
         // The paths are the ones the CALLER named, not the resolved ones:
         // a response that repeats the server's absolute paths discloses the
         // server's directory layout to a client that never asked for it.

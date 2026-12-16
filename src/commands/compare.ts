@@ -20,7 +20,7 @@ export function runCompareCommand(
   logger: Logger,
   fromPath: string,
   toPath: string,
-  options: { readonly part?: string | undefined } = {},
+  options: { readonly part?: string | undefined; readonly title?: number | undefined } = {},
 ): SnapshotComparison {
   return compareSnapshots({ logger }, fromPath, toPath, options);
 }
