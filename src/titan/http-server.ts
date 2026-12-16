@@ -485,6 +485,7 @@ async function handleDiff(
     res,
     200,
     {
+      title: diff.title,
       fromIssueDate: diff.fromIssueDate,
       toIssueDate: diff.toIssueDate,
       changed: diff.changed.slice(0, CHANGE_LIST_CAP),
