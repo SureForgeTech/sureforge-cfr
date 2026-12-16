@@ -27,6 +27,9 @@ interface ProbeModule {
   declaredXmlVersion: (xml: string) => number;
   versionAt: (xml: string, offset: number) => number;
   fetchWithEncoding: (url: string, accept: string, timeoutMs?: number) => Promise<Uint8Array>;
+  parseProbeArgs: (argv: string[]) => { issueDate: string | undefined; title: number };
+  titleXmlUrl: (issueDate: string, title: number) => string;
+  splitBlocks: (xml: string) => Array<{ citation: string; start: number; block: string }>;
 }
 
 // The probe is a plain .mjs tool with no type declarations, and this
@@ -36,7 +39,16 @@ interface ProbeModule {
 // interface above instead. Do NOT inline this back into a literal import.
 const PROBE_SPECIFIER = '../tools/corpus-fidelity-probe.mjs';
 const probe = (await import(PROBE_SPECIFIER)) as ProbeModule;
-const { ELEMENT_PATTERNS, elementText, declaredXmlVersion, versionAt, fetchWithEncoding } = probe;
+const {
+  ELEMENT_PATTERNS,
+  elementText,
+  declaredXmlVersion,
+  versionAt,
+  fetchWithEncoding,
+  parseProbeArgs,
+  titleXmlUrl,
+  splitBlocks,
+} = probe;
 
 describe('corpus fidelity probe element patterns', () => {
   it('matches the exact tag, with and without attributes', () => {
@@ -748,5 +760,58 @@ describe('corpus fidelity probe fetch', () => {
     await expect(
       fetchWithEncoding('https://example.invalid/x.xml', 'application/xml', 1000),
     ).rejects.toThrow(/upstream HTTP 503/);
+  });
+});
+describe('corpus fidelity probe title selection (offline, issue #307 slice)', () => {
+  it('defaults to Title 38 and a positional issue date, preserving current behavior', () => {
+    expect(parseProbeArgs([])).toEqual({ issueDate: undefined, title: 38 });
+    expect(parseProbeArgs(['2026-01-01'])).toEqual({ issueDate: '2026-01-01', title: 38 });
+    expect(titleXmlUrl('2026-01-01', 38)).toContain('/full/2026-01-01/title-38.xml');
+  });
+
+  it('parses --title in both forms, in any position', () => {
+    expect(parseProbeArgs(['--title', '12'])).toEqual({ issueDate: undefined, title: 12 });
+    expect(parseProbeArgs(['2026-01-01', '--title=26'])).toEqual({
+      issueDate: '2026-01-01',
+      title: 26,
+    });
+    expect(parseProbeArgs(['--title', '7', '2026-01-01'])).toEqual({
+      issueDate: '2026-01-01',
+      title: 7,
+    });
+    expect(titleXmlUrl('2026-01-01', 12)).toContain('/full/2026-01-01/title-12.xml');
+  });
+
+  it('rejects invalid title values instead of fetching a nonsense URL', () => {
+    expect(() => parseProbeArgs(['--title', '0'])).toThrow(/invalid --title/);
+    expect(() => parseProbeArgs(['--title', 'abc'])).toThrow(/invalid --title/);
+    expect(() => parseProbeArgs(['--title'])).toThrow(/invalid --title/);
+    expect(() => parseProbeArgs(['--title='])).toThrow(/invalid --title/);
+  });
+
+  it('slices DIV8/DIV9 blocks for non-Title-38 citation shapes', () => {
+    // Title 12 four-digit part (1026.17), Title 26 hyphenated section
+    // (1.162-1), and an appendix — none of which the Title 38 corpus has.
+    const xml =
+      '<DIV8 N="1026.17" TYPE="SECTION"><HEAD>\u00a7 1026.17 Boundary.</HEAD><NOTE>pre <E>x</E> post</NOTE></DIV8>' +
+      '<DIV8 N="1.162-1" TYPE="SECTION"><HEAD>\u00a7 1.162-1 Business expenses.</HEAD><FP>note text</FP></DIV8>' +
+      '<DIV9 N="Appendix A to Part 1026" TYPE="APPENDIX"><HEAD>Appendix A</HEAD><P>appendix body</P></DIV9>';
+    const blocks = splitBlocks(xml);
+    expect(blocks.map((b) => b.citation)).toEqual([
+      '1026.17',
+      '1.162-1',
+      'Appendix A to Part 1026',
+    ]);
+    expect(blocks[0]?.block).toContain('<NOTE>pre');
+    expect(blocks[1]?.block).toContain('<FP>note text</FP>');
+    expect(blocks[2]?.block).toContain('appendix body');
+    // And the fragments the probe extracts from those blocks are contained
+    // in what the real parser indexes for the four-digit-part section.
+    const [section] = parseTitleXml(xml);
+    expect(section?.citation).toBe('1026.17');
+    const indexed = (section?.text ?? '').replace(/\s+/g, '');
+    for (const fragment of elementText(blocks[0]?.block ?? '', 'NOTE')) {
+      expect(indexed).toContain(fragment.replace(/\s+/g, ''));
+    }
   });
 });
