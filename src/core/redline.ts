@@ -233,6 +233,7 @@ function deriveRedline(
   target: ParsedCitation,
   fromDate: string,
   toDate: string,
+  title: number,
 ): RedlineBody {
   const fromRow = findProvision(fromSections, target.kind, target.citation);
   const toRow = findProvision(toSections, target.kind, target.citation);
@@ -240,7 +241,7 @@ function deriveRedline(
   if (fromRow === undefined) {
     if (toRow === undefined) {
       throw new ServiceError(
-        `citation ${target.citation} not found in Title 38 on ${fromDate} or ${toDate}`,
+        `citation ${target.citation} not found in Title ${title} on ${fromDate} or ${toDate}`,
         'not_found',
       );
     }
@@ -369,7 +370,7 @@ export async function redlineSection(
   const fromSections = parseDated(fromXml, fromDate, effectiveTitle);
   const toSections = parseDated(toXml, toDate, effectiveTitle);
 
-  const redline = deriveRedline(fromSections, toSections, target, fromDate, toDate);
+  const redline = deriveRedline(fromSections, toSections, target, fromDate, toDate, effectiveTitle);
   logger.info('section redline computed', {
     citation: redline.citation,
     status: redline.status,

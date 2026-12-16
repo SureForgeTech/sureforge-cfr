@@ -429,4 +429,21 @@ describe('redlineSection with an explicit title (issue #303 slice)', () => {
     // Only the first (successful) call fetched.
     expect(requested).toHaveLength(2);
   });
+  it('names the requested title in the not-found message and rejects ranges pre-fetch', async () => {
+    const requested: Array<[string, number]> = [];
+    const deps = makeDeps(
+      makeTitleFetch(requested, { [`12@${FROM_DATE}`]: T12_FROM, [`12@${TO_DATE}`]: T12_TO }),
+    );
+    await expect(redlineSection(deps, FROM_DATE, TO_DATE, '1026.99', 12)).rejects.toThrow(
+      /not found in Title 12 on/,
+    );
+    // Range rejection happens before any fetch (0, 51, non-integer).
+    for (const bad of [0, 51, 1.5]) {
+      await expect(redlineSection(deps, FROM_DATE, TO_DATE, '1026.17', bad)).rejects.toThrow(
+        /title/,
+      );
+    }
+    // Only the successful not-found probe's two fetches happened.
+    expect(requested).toHaveLength(2);
+  });
 });

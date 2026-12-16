@@ -10,8 +10,8 @@ import { DEFAULT_TITLE } from './titles.js';
 import { parseTitleXml } from './xml.js';
 
 /**
- * Point-in-time diff: "what changed in Title 38 between issue date A and
- * issue date B?". Both dates' full-title XML is fetched from eCFR and
+ * Point-in-time diff: "what changed in one CFR title (default Title 38)
+ * between issue date A and issue date B?". Both dates' full-title XML is fetched from eCFR and
  * parsed on the fly, then hashed per citation with the SAME machinery the
  * sync change report uses (`hashText` + `diffHashes`). No history table, no
  * schema growth, no storage policy: the corpus is small enough that an

@@ -1098,7 +1098,7 @@ components:
       additionalProperties: false
     DiffResult:
       type: object
-      description: 'Provision-level diff of Title 38 between two eCFR issue dates — both dates fetched from eCFR on demand and hashed per citation on the fly (no local index involved; a short-lived in-memory memo in the fetching process may reuse a document it fetched moments ago).'
+      description: 'Provision-level diff of one CFR title (`title`, default 38) between two eCFR issue dates — both dates fetched from eCFR on demand and hashed per citation on the fly (no local index involved; a short-lived in-memory memo in the fetching process may reuse a document it fetched moments ago).'
       required:
         - title
         - fromIssueDate
@@ -1136,7 +1136,7 @@ components:
       additionalProperties: false
     RedlineResult:
       type: object
-      description: 'Line redline of one provision between two eCFR issue dates — both dates fetched from eCFR on demand and parsed on the fly (no local index involved; a short-lived in-memory memo in the fetching process may reuse a document it fetched moments ago). The dates are SELECTORS: eCFR serves the revision in force on the requested date, not a verified issue-date stamp.'
+      description: 'Line redline of one provision of one CFR title (`title`, default 38) between two eCFR issue dates — both dates fetched from eCFR on demand and parsed on the fly (no local index involved; a short-lived in-memory memo in the fetching process may reuse a document it fetched moments ago). The dates are SELECTORS: eCFR serves the revision in force on the requested date, not a verified issue-date stamp.'
       required:
         - title
         - fromIssueDate
