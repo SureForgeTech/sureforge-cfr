@@ -240,8 +240,13 @@ export type ParsedCommand =
       readonly command: 'export';
       readonly exportPath: string;
       readonly exportFormat?: 'jsonl' | 'md';
+      readonly title?: number | undefined;
     }
-  | { readonly command: 'verify'; readonly snapshot?: string | undefined }
+  | {
+      readonly command: 'verify';
+      readonly snapshot?: string | undefined;
+      readonly title?: number | 'all' | undefined;
+    }
   | {
       readonly command: 'diff';
       readonly fromDate: string;
@@ -253,6 +258,7 @@ export type ParsedCommand =
       readonly fromPath: string;
       readonly toPath: string;
       readonly part?: string | undefined;
+      readonly title?: number | undefined;
     }
   | {
       readonly command: 'historical';
@@ -308,9 +314,33 @@ export type ParsedCommand =
 
 /** Validate `export`'s required target path and optional output format. */
 function parseExportTarget(rest: readonly string[]): ParsedCommand {
-  const target = rest[0];
-  const format = rest[1];
-  if (rest.length < 1 || rest.length > 2 || target === undefined || target.startsWith('-')) {
+  const positionals: string[] = [];
+  let title: number | undefined;
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index] as string;
+    if (arg === '--title') {
+      const value = rest[index + 1];
+      if (value === undefined || value.startsWith('-')) {
+        throw new CliError('--title requires a CFR title number (1-50)');
+      }
+      title = parseCfrTitleNumber(value);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--title=')) {
+      title = parseCfrTitleNumber(arg.slice('--title='.length));
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      throw new CliError(
+        'export requires exactly one target path (e.g. `cfr-free export ./backup.sqlite`)',
+      );
+    }
+    positionals.push(arg);
+  }
+  const target = positionals[0];
+  const format = positionals[1];
+  if (positionals.length < 1 || positionals.length > 2 || target === undefined) {
     throw new CliError(
       'export requires exactly one target path (e.g. `cfr-free export ./backup.sqlite`)',
     );
@@ -320,20 +350,52 @@ function parseExportTarget(rest: readonly string[]): ParsedCommand {
       'export format must be `jsonl` or `md` (e.g. `cfr-free export ./backup.sqlite jsonl`)',
     );
   }
-  return format === undefined
-    ? { command: 'export', exportPath: target }
-    : { command: 'export', exportPath: target, exportFormat: format };
+  return {
+    command: 'export',
+    exportPath: target,
+    ...(format === undefined ? {} : { exportFormat: format as 'jsonl' | 'md' }),
+    ...(title === undefined ? {} : { title }),
+  };
 }
 
 /** Validate `verify`'s optional snapshot path. */
 function parseVerifyArgs(rest: readonly string[]): ParsedCommand {
-  const snapshot = rest[0];
-  if (rest.length > 1 || (snapshot !== undefined && snapshot.startsWith('-'))) {
+  const positionals: string[] = [];
+  let title: number | 'all' | undefined;
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index] as string;
+    if (arg === '--title') {
+      const value = rest[index + 1];
+      if (value === undefined || value.startsWith('-')) {
+        throw new CliError('--title requires a CFR title number (1-50) or `all`');
+      }
+      title = value === 'all' ? 'all' : parseCfrTitleNumber(value);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--title=')) {
+      const value = arg.slice('--title='.length);
+      title = value === 'all' ? 'all' : parseCfrTitleNumber(value);
+      continue;
+    }
+    if (arg.startsWith('-')) {
+      throw new CliError(
+        'verify takes at most one snapshot path (e.g. `cfr-free verify ./backup.sqlite`)',
+      );
+    }
+    positionals.push(arg);
+  }
+  const snapshot = positionals[0];
+  if (positionals.length > 1) {
     throw new CliError(
       'verify takes at most one snapshot path (e.g. `cfr-free verify ./backup.sqlite`)',
     );
   }
-  return snapshot === undefined ? { command: 'verify' } : { command: 'verify', snapshot };
+  return {
+    command: 'verify',
+    ...(snapshot === undefined ? {} : { snapshot }),
+    ...(title === undefined ? {} : { title }),
+  };
 }
 
 /** Validate `diff`'s required from-date and optional to-date. */
@@ -367,8 +429,7 @@ function parseComparePart(raw: string): string {
   return normalizePartNumber(raw);
 }
 
-/** A CFR title number (1-50), for the point-in-time commands. */
-function parseTitleNumber(raw: string): number {
+function parseCfrTitleNumber(raw: string): number {
   if (!/^[0-9]+$/.test(raw)) {
     throw new CliError(`--title must be a CFR title number (1-50), got: ${raw}`);
   }
@@ -390,12 +451,12 @@ function takeTitleArg(rest: readonly string[]): { args: string[]; title?: number
       if (value === undefined || value.startsWith('-')) {
         throw new CliError('--title requires a CFR title number (1-50)');
       }
-      title = parseTitleNumber(value);
+      title = parseCfrTitleNumber(value);
       index += 1;
       continue;
     }
     if (arg.startsWith('--title=')) {
-      title = parseTitleNumber(arg.slice('--title='.length));
+      title = parseCfrTitleNumber(arg.slice('--title='.length));
       continue;
     }
     args.push(arg);
@@ -403,10 +464,11 @@ function takeTitleArg(rest: readonly string[]): { args: string[]; title?: number
   return title === undefined ? { args } : { args, title };
 }
 
-/** Parse `compare <from_snapshot> <to_snapshot> [--part P]`. */
+/** Parse `compare <from_snapshot> <to_snapshot> [--part P] [--title N]`. */
 function parseCompareArgs(rest: readonly string[]): ParsedCommand {
   const paths: string[] = [];
   let part: string | undefined;
+  let title: number | undefined;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index] as string;
     if (arg === '--part') {
@@ -424,6 +486,19 @@ function parseCompareArgs(rest: readonly string[]): ParsedCommand {
       part = parseComparePart(arg.slice(7));
       continue;
     }
+    if (arg === '--title') {
+      const value = rest[index + 1];
+      if (value === undefined || value.startsWith('-')) {
+        throw new CliError('--title requires a CFR title number (1-50)');
+      }
+      title = parseCfrTitleNumber(value);
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith('--title=')) {
+      title = parseCfrTitleNumber(arg.slice('--title='.length));
+      continue;
+    }
     if (arg.startsWith('-')) throw new CliError(`unknown option for compare: ${arg}`);
     paths.push(arg);
   }
@@ -433,9 +508,13 @@ function parseCompareArgs(rest: readonly string[]): ParsedCommand {
     );
   }
   const [fromPath, toPath] = paths as [string, string];
-  return part === undefined
-    ? { command: 'compare', fromPath, toPath }
-    : { command: 'compare', fromPath, toPath, part };
+  return {
+    command: 'compare',
+    fromPath,
+    toPath,
+    ...(part === undefined ? {} : { part }),
+    ...(title === undefined ? {} : { title }),
+  };
 }
 
 /** Parse `redline`'s three required positionals: from-date, to-date, citation. */
@@ -1031,6 +1110,7 @@ function runStandaloneCommand(parsed: ParsedCommand, io: MainIO): boolean {
     // invalid-input failures from the core comparison path.
     const report = runCompareCommand(logger, parsed.fromPath, parsed.toPath, {
       part: parsed.part,
+      title: parsed.title,
     });
     io.out(formatSnapshotComparison(report));
     return true;
@@ -1093,10 +1173,11 @@ function runVerifyDispatch(
   config: AppConfig,
   logger: Logger,
   io: MainIO,
+  title?: number | 'all',
 ): number {
-  const report = runVerifyCommand(config, logger, snapshot);
-  io.out(formatVerifyReport(report));
-  return report.receipt === 'mismatch' ? EXIT.ERROR : EXIT.OK;
+  const reports = runVerifyCommand(config, logger, snapshot, title);
+  io.out(formatVerifyReport(reports));
+  return reports.some((report) => report.receipt === 'mismatch') ? EXIT.ERROR : EXIT.OK;
 }
 
 /** CLI entry point. Returns the process exit code. */
@@ -1129,12 +1210,14 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
       return 0;
     }
     if (command === 'export') {
-      const report = runExportCommand(config, parsed.exportPath, logger, parsed.exportFormat);
+      const report = runExportCommand(config, parsed.exportPath, logger, parsed.exportFormat, {
+        title: parsed.title,
+      });
       io.out(formatExportReport(report));
       return 0;
     }
     if (command === 'verify') {
-      return runVerifyDispatch(parsed.snapshot, config, logger, io);
+      return runVerifyDispatch(parsed.snapshot, config, logger, io, parsed.title);
     }
     if (command === 'diff') {
       // A diff WITH results is a success: exit 0 regardless of size. Errors

@@ -777,6 +777,7 @@ describe('main', () => {
 
   it('formats a snapshot comparison for terminal readers', () => {
     const comparison = {
+      title: 38,
       from: { path: '/snapshots/old.sqlite', issueDate: '2026-01-01' },
       to: { path: '/snapshots/new.sqlite', issueDate: '2026-02-01' },
       part: null,
@@ -837,6 +838,7 @@ describe('main', () => {
       ...overrides,
     });
     const comparison = {
+      title: 38,
       from: { path: '/snapshots/old.sqlite', issueDate: '2026-01-01' },
       to: { path: '/snapshots/new.sqlite', issueDate: '2026-02-01' },
       part: '4',

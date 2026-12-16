@@ -89,7 +89,9 @@ describe('runVerifyCommand', () => {
     try {
       expect(temp.store.getMeta('title.38.corpus_hash')).toBeNull();
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      const report = runVerifyCommand(config, createTestLogger());
+      const reports = runVerifyCommand(config, createTestLogger());
+      const report = reports[0];
+      if (report === undefined) throw new Error('expected one report');
       expect(report).toMatchObject({
         path: temp.indexPath,
         sections: 3,
@@ -98,7 +100,7 @@ describe('runVerifyCommand', () => {
         receipt: 'match',
       });
       expect(report.recordedCorpusHash).toBe(report.recomputedCorpusHash);
-      const output = formatVerifyReport(report);
+      const output = formatVerifyReport([report]);
       expect(output).toContain('schema: ok');
       expect(output).toContain('3 sections + 1 appendices');
       expect(output).toContain('issue date: 2026-10-09');
@@ -115,7 +117,9 @@ describe('runVerifyCommand', () => {
       temp.store.setMeta('title.38.corpus_hash', hash);
       temp.store.setMeta('corpus_hash', '0'.repeat(64));
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      const report = runVerifyCommand(config, createTestLogger());
+      const reports = runVerifyCommand(config, createTestLogger());
+      const report = reports[0];
+      if (report === undefined) throw new Error('expected one report');
       expect(report).toMatchObject({ receipt: 'match', recordedCorpusHash: hash });
     } finally {
       temp.cleanup();
@@ -128,7 +132,9 @@ describe('runVerifyCommand', () => {
     try {
       temp.store.backupTo(snapshot);
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      const report = runVerifyCommand(config, createTestLogger(), snapshot);
+      const reports = runVerifyCommand(config, createTestLogger(), snapshot);
+      const report = reports[0];
+      if (report === undefined) throw new Error('expected one report');
       expect(report.path).toBe(snapshot);
       expect(report.receipt).toBe('match');
       expect(report.sections).toBe(3);
@@ -143,10 +149,12 @@ describe('runVerifyCommand', () => {
     const temp = openTempStore();
     try {
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      const report = runVerifyCommand(config, createTestLogger());
+      const reports = runVerifyCommand(config, createTestLogger());
+      const report = reports[0];
+      if (report === undefined) throw new Error('expected one report');
       expect(report.receipt).toBe('absent');
       expect(report.recordedCorpusHash).toBeNull();
-      const output = formatVerifyReport(report);
+      const output = formatVerifyReport([report]);
       expect(output).toContain('corpus receipt: absent');
       expect(output).toContain('cannot be concluded either way');
       // What CAN be concluded is stated too: the file opened and counted.
@@ -161,12 +169,14 @@ describe('runVerifyCommand', () => {
     const temp = openTempStore({ seed: false });
     try {
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      const report = runVerifyCommand(config, createTestLogger());
+      const reports = runVerifyCommand(config, createTestLogger());
+      const report = reports[0];
+      if (report === undefined) throw new Error('expected one report');
       expect(report.issueDate).toBeNull();
       expect(report.sections).toBe(0);
       expect(report.appendices).toBe(0);
       expect(report.receipt).toBe('absent');
-      const output = formatVerifyReport(report);
+      const output = formatVerifyReport([report]);
       expect(output).toContain('issue date: none recorded');
       expect(output).toContain('0 sections + 0 appendices');
     } finally {
@@ -185,13 +195,16 @@ describe('runVerifyCommand', () => {
       temp.store.setMeta('corpus_hash', emptyCorpusHash);
 
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      expect(runVerifyCommand(config, createTestLogger())).toMatchObject({
-        sections: 0,
-        appendices: 0,
-        receipt: 'mismatch',
-        recordedCorpusHash,
-        recomputedCorpusHash: emptyCorpusHash,
-      });
+      expect(runVerifyCommand(config, createTestLogger())).toMatchObject([
+        {
+          title: 38,
+          sections: 0,
+          appendices: 0,
+          receipt: 'mismatch',
+          recordedCorpusHash,
+          recomputedCorpusHash: emptyCorpusHash,
+        },
+      ]);
     } finally {
       temp.cleanup();
     }
@@ -206,7 +219,9 @@ describe('runVerifyCommand', () => {
       temp.store.setMeta('issue_date', '2026-01-02');
       temp.store.setMeta('corpus_hash', corpusHash(temp.store.snapshotTextHashes(38)));
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      const report = runVerifyCommand(config, createTestLogger());
+      const reports = runVerifyCommand(config, createTestLogger());
+      const report = reports[0];
+      if (report === undefined) throw new Error('expected one report');
       expect(report.issueDate).toBe('2026-01-02');
       expect(report.receipt).toBe('match');
     } finally {
@@ -224,10 +239,12 @@ describe('runVerifyCommand', () => {
       db.prepare("UPDATE sections SET text = text || ' [tampered]' WHERE citation = '4.125'").run();
       db.close();
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      const report = runVerifyCommand(config, createTestLogger());
+      const reports = runVerifyCommand(config, createTestLogger());
+      const report = reports[0];
+      if (report === undefined) throw new Error('expected one report');
       expect(report.receipt).toBe('mismatch');
       expect(report.recordedCorpusHash).not.toBe(report.recomputedCorpusHash);
-      const output = formatVerifyReport(report);
+      const output = formatVerifyReport([report]);
       expect(output).toContain('corpus receipt: MISMATCH');
       expect(output).toContain(`recorded:   ${report.recordedCorpusHash}`);
       expect(output).toContain(`recomputed: ${report.recomputedCorpusHash}`);

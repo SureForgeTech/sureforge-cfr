@@ -179,6 +179,8 @@ export interface SnapshotChange {
 
 /** The comparison result: three sorted category lists plus both sides' identities. */
 export interface SnapshotComparison {
+  /** The CFR title the comparison covers. */
+  readonly title: number;
   readonly from: SnapshotSide;
   readonly to: SnapshotSide;
   /** The part filter the comparison ran under, or null for the whole title. */
@@ -421,14 +423,15 @@ function openSnapshot(resolved: string, label: string, logger: Logger): Store {
 }
 
 /** The recorded issue date of a snapshot, rejecting files that record none. */
-function snapshotIssueDate(store: Store, label: string): string {
+function snapshotIssueDate(store: Store, label: string, title: number): string {
   // Per-title key first (multi-title indexes), the legacy key as fallback
-  // for snapshots stored before it existed.
+  // for snapshots stored before it existed (only meaningful for the default title).
   const issueDate =
-    store.getMeta(`title.${DEFAULT_TITLE}.issue_date`) ?? store.getMeta('issue_date');
+    store.getMeta(`title.${title}.issue_date`) ??
+    (title === DEFAULT_TITLE ? store.getMeta('issue_date') : null);
   if (issueDate === null) {
     throw new ServiceError(
-      `the ${label} snapshot records no issue date — it is not a synced cfr-free index`,
+      `the ${label} snapshot records no issue date for title ${title} — it is not a synced cfr-free index for that title`,
       'invalid_input',
     );
   }
@@ -436,7 +439,7 @@ function snapshotIssueDate(store: Store, label: string): string {
 }
 
 /**
- * Compare two stored snapshots of the Title 38 index and report the
+ * Compare two stored snapshots of a CFR title index and report the
  * provision-level differences. Fully offline: both files are opened
  * read-only (strict schema) and nothing is fetched or written.
  *
@@ -450,7 +453,7 @@ export function compareSnapshots(
   deps: { readonly logger: Logger },
   fromPath: string,
   toPath: string,
-  options: { readonly part?: string | undefined } = {},
+  options: { readonly part?: string | undefined; readonly title?: number | undefined } = {},
 ): SnapshotComparison {
   const fromResolved = path.resolve(fromPath);
   const toResolved = path.resolve(toPath);
@@ -468,8 +471,9 @@ export function compareSnapshots(
       // the filter matches no row, and the comparison answers "nothing
       // changed" for a part that did change.
       const part = options.part === undefined ? null : normalizePartNumber(options.part);
-      const fromIssueDate = snapshotIssueDate(fromStore, 'from');
-      const toIssueDate = snapshotIssueDate(toStore, 'to');
+      const title = options.title ?? DEFAULT_TITLE;
+      const fromIssueDate = snapshotIssueDate(fromStore, 'from', title);
+      const toIssueDate = snapshotIssueDate(toStore, 'to', title);
       if (fromIssueDate > toIssueDate) {
         throw new ServiceError(
           `from snapshot records ${fromIssueDate}, after the to snapshot's ${toIssueDate} — pass the earlier stored snapshot as from_snapshot`,
@@ -480,11 +484,12 @@ export function compareSnapshots(
         from: fromStore.path,
         to: toStore.path,
         part,
+        title,
       });
 
       const diff = diffHashes(
-        fromStore.snapshotTextHashes(DEFAULT_TITLE, part ?? undefined),
-        toStore.snapshotTextHashes(DEFAULT_TITLE, part ?? undefined),
+        fromStore.snapshotTextHashes(title, part ?? undefined),
+        toStore.snapshotTextHashes(title, part ?? undefined),
       );
 
       const fromSide = (citation: string): SideContext => ({
@@ -521,6 +526,7 @@ export function compareSnapshots(
       );
       const budgetCut = added.cut || removed.cut || changed.cut;
       const result: SnapshotComparison = {
+        title,
         // The paths are the ones the CALLER named, not the resolved ones:
         // a response that repeats the server's absolute paths discloses the
         // server's directory layout to a client that never asked for it.

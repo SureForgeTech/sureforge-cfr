@@ -406,6 +406,7 @@ const snapshotChangeSchema = z.object({
 });
 
 const snapshotComparisonOutputSchema = z.object({
+  title: z.number().describe('CFR title the comparison covers'),
   from: z.object({ path: z.string(), issueDate: z.string() }),
   to: z.object({ path: z.string(), issueDate: z.string() }),
   part: z.string().nullable(),
@@ -716,7 +717,7 @@ export function registerTools(
     {
       title: 'Compare two stored snapshots of the index',
       description:
-        'Offline comparison of two STORED snapshots of the Title 38 index (SQLite files, typically ' +
+        'Offline comparison of two STORED snapshots of a CFR title index (default Title 38) (SQLite files, typically ' +
         'copies kept with `cfr-free export <path>`): which provisions were added, removed or changed ' +
         'between the revision the `from_snapshot` file holds and the revision the `to_snapshot` file ' +
         'holds. The comparison reads the two files and never contacts eCFR or fetches anything — ' +
@@ -763,6 +764,13 @@ export function registerTools(
           .regex(PART_NUMBER_PATTERN)
           .optional()
           .describe('restrict the comparison to one CFR part number'),
+        title: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('CFR title number to compare (1-50). Omit for Title 38.'),
       },
       outputSchema: snapshotComparisonOutputSchema,
       annotations: READ_ONLY_ANNOTATIONS,
@@ -771,8 +779,10 @@ export function registerTools(
       runTool(logger, 'compare_snapshots', async () => {
         const comparison = compareSnapshots({ logger }, args.from_snapshot, args.to_snapshot, {
           part: args.part,
+          title: args.title,
         });
         const structuredContent = {
+          title: comparison.title,
           from: comparison.from,
           to: comparison.to,
           part: comparison.part,

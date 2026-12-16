@@ -68,8 +68,11 @@ function toJsonlLine(row: SectionRow): string {
  * reconcile with the refuse-to-overwrite contract). No pretty-printing:
  * compact lines are the ingest contract.
  */
-function writeJsonl(store: Store, target: string): ExportContents {
-  const rows = store.allSections();
+function writeJsonl(store: Store, target: string, title?: number): ExportContents {
+  const rows =
+    title === undefined
+      ? store.allSections()
+      : store.allSections().filter((row) => row.title === title);
   const chunks: string[] = rows.map(toJsonlLine);
   writeExclusive(target, chunks.join(''));
   return { provisions: rows.length, titles: titlesOf(rows) };
@@ -163,8 +166,11 @@ interface ExportContents {
  *
  * Same chunk-array + single-write choice (and peak) as {@link writeJsonl}.
  */
-function writeMarkdown(store: Store, target: string): ExportContents {
-  const rows = store.allSections();
+function writeMarkdown(store: Store, target: string, title?: number): ExportContents {
+  const rows =
+    title === undefined
+      ? store.allSections()
+      : store.allSections().filter((row) => row.title === title);
   const chunks: string[] = [markdownHeader(store, rows)];
   for (const row of rows) {
     // Exactly one newline joins text to the separator: append only when the
@@ -273,6 +279,7 @@ export function runExportCommand(
   target: string,
   logger: Logger,
   format?: ExportOutputFormat,
+  options: { readonly title?: number | undefined } = {},
 ): ExportReport {
   if (!existsSync(config.indexPath)) {
     throw new CommandError(
@@ -292,6 +299,13 @@ export function runExportCommand(
     );
   }
 
+  if (options.title !== undefined && format === undefined) {
+    throw new CommandError(
+      'sqlite export copies the whole index; use jsonl or md format to export one title (e.g. `cfr-free export out.jsonl --title 12`)',
+      EXIT.USAGE,
+    );
+  }
+
   // STRICT open (no allowSchemaUpgrade): the read-only export path never
   // adopts a schema, same contract as the diff command.
   const store = Store.open(config.indexPath);
@@ -303,9 +317,9 @@ export function runExportCommand(
       // are the store's — read in ONE statement, where its count always was.
       contents = store.storeSummary();
     } else if (format === 'jsonl') {
-      contents = writeJsonl(store, target);
+      contents = writeJsonl(store, target, options.title);
     } else {
-      contents = writeMarkdown(store, target);
+      contents = writeMarkdown(store, target, options.title);
     }
   } finally {
     store.close();
