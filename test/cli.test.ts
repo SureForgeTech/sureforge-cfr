@@ -1280,6 +1280,7 @@ function makeDiffFetch(xmlByDate: Readonly<Record<string, string>>): FetchLike {
 describe('formatIssueDiff', () => {
   it('renders the no-changes summary with no citation lists', () => {
     const text = formatIssueDiff({
+      title: 38,
       fromIssueDate: DIFF_FROM,
       toIssueDate: DIFF_TO,
       changed: [],
@@ -1294,6 +1295,7 @@ describe('formatIssueDiff', () => {
   it('caps long lists at CHANGE_LIST_CAP with an ellipsis note', () => {
     const citations = Array.from({ length: 101 }, (_, i) => `4.${String(i + 1).padStart(3, '0')}`);
     const text = formatIssueDiff({
+      title: 38,
       fromIssueDate: DIFF_FROM,
       toIssueDate: DIFF_TO,
       changed: ['4.125'],

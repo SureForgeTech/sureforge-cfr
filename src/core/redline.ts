@@ -1,7 +1,12 @@
 import type { Logger } from '../logger.js';
 import { fetchFullTitleXml } from './archive.js';
 import { hashText } from './changes.js';
-import { findProvision, normalizeCitation, type ParsedCitation } from './citations.js';
+import {
+  findProvision,
+  normalizeCitation,
+  normalizeTitledCitation,
+  type ParsedCitation,
+} from './citations.js';
 import { assertIssueDate } from './diff.js';
 import type { EcfrApi } from './ecfr.js';
 import { POINT_IN_TIME_NOTICE } from './point-in-time.js';
@@ -30,6 +35,7 @@ export interface Hunk {
 
 /** Line redline of one citation between two issue dates. */
 export interface SectionRedline {
+  readonly title: number;
   readonly fromIssueDate: string;
   readonly toIssueDate: string;
   /** Canonical citation of the matched provision (the XML row's citation). */
@@ -82,10 +88,10 @@ export function splitRedlineLines(text: string): string[] {
  */
 
 /** parseTitleXml plus the zero-section tripwire diffIssues applies per date. */
-function parseDated(xml: string, issueDate: string): RawSection[] {
+function parseDated(xml: string, issueDate: string, title: number): RawSection[] {
   // Same citation-key rule as sync (review finding F6).
   const sections = resolveDuplicateCitations(parseTitleXml(xml), {
-    title: DEFAULT_TITLE,
+    title,
   }).sections;
   if (sections.length === 0) {
     throw new SyncError(
@@ -213,7 +219,7 @@ export function presenceHunks(lines: readonly string[], presentSide: 'from' | 't
  * single place the redline leaves the core, and cannot be missing from one
  * status.
  */
-type RedlineBody = Omit<SectionRedline, 'notice'>;
+type RedlineBody = Omit<SectionRedline, 'notice' | 'title'>;
 
 /**
  * Derive status + hunks from the two parses: existence first (added/removed,
@@ -227,6 +233,7 @@ function deriveRedline(
   target: ParsedCitation,
   fromDate: string,
   toDate: string,
+  title: number,
 ): RedlineBody {
   const fromRow = findProvision(fromSections, target.kind, target.citation);
   const toRow = findProvision(toSections, target.kind, target.citation);
@@ -234,7 +241,7 @@ function deriveRedline(
   if (fromRow === undefined) {
     if (toRow === undefined) {
       throw new ServiceError(
-        `citation ${target.citation} not found in Title 38 on ${fromDate} or ${toDate}`,
+        `citation ${target.citation} not found in Title ${title} on ${fromDate} or ${toDate}`,
         'not_found',
       );
     }
@@ -313,19 +320,34 @@ export async function redlineSection(
   fromDate: string,
   toDate: string,
   citation: string,
+  title?: number,
 ): Promise<SectionRedline> {
   assertIssueDate(fromDate, 'from date');
   assertIssueDate(toDate, 'to date');
   if (fromDate === toDate) {
     throw new ServiceError('from date and to date are the same', 'invalid_input');
   }
-  const target = normalizeCitation(citation);
+  if (title !== undefined && (!Number.isInteger(title) || title < 1 || title > 50)) {
+    throw new ServiceError(
+      `invalid title ${String(title)}: expected a CFR title number (1-50)`,
+      'invalid_input',
+    );
+  }
+  const titled = normalizeTitledCitation(citation);
+  if (titled !== null && title !== undefined && titled.title !== title) {
+    throw new ServiceError(
+      `citation names Title ${titled.title} but title=${title} was requested — pass one title`,
+      'invalid_input',
+    );
+  }
+  const target = titled ?? normalizeCitation(citation);
   if (target === null) {
     throw new ServiceError(
       `unrecognized citation: ${JSON.stringify(citation)} (expected e.g. "4.125" or "38 CFR 4.125")`,
       'invalid_input',
     );
   }
+  const effectiveTitle = title ?? titled?.title ?? DEFAULT_TITLE;
   const { ecfr, logger } = deps;
 
   // Two parallel GETs on an HttpClient that keeps all request state
@@ -336,8 +358,8 @@ export async function redlineSection(
   logger.info('fetching full title XML', { issueDate: fromDate });
   logger.info('fetching full title XML', { issueDate: toDate });
   const [fromXml, toXml] = await Promise.all([
-    fetchFullTitleXml(ecfr, fromDate),
-    fetchFullTitleXml(ecfr, toDate),
+    fetchFullTitleXml(ecfr, fromDate, effectiveTitle),
+    fetchFullTitleXml(ecfr, toDate, effectiveTitle),
   ]);
 
   logger.info('parsing and diffing provision text', {
@@ -345,10 +367,10 @@ export async function redlineSection(
     toDate,
     citation: target.citation,
   });
-  const fromSections = parseDated(fromXml, fromDate);
-  const toSections = parseDated(toXml, toDate);
+  const fromSections = parseDated(fromXml, fromDate, effectiveTitle);
+  const toSections = parseDated(toXml, toDate, effectiveTitle);
 
-  const redline = deriveRedline(fromSections, toSections, target, fromDate, toDate);
+  const redline = deriveRedline(fromSections, toSections, target, fromDate, toDate, effectiveTitle);
   logger.info('section redline computed', {
     citation: redline.citation,
     status: redline.status,
@@ -358,5 +380,5 @@ export async function redlineSection(
   // The notice is attached HERE, at the single place the redline leaves the
   // core, rather than in each of the four branches that build it — so the
   // limit cannot be missing from one status.
-  return { ...redline, notice: POINT_IN_TIME_NOTICE };
+  return { ...redline, title: effectiveTitle, notice: POINT_IN_TIME_NOTICE };
 }

@@ -10,8 +10,8 @@ import { DEFAULT_TITLE } from './titles.js';
 import { parseTitleXml } from './xml.js';
 
 /**
- * Point-in-time diff: "what changed in Title 38 between issue date A and
- * issue date B?". Both dates' full-title XML is fetched from eCFR and
+ * Point-in-time diff: "what changed in one CFR title (default Title 38)
+ * between issue date A and issue date B?". Both dates' full-title XML is fetched from eCFR and
  * parsed on the fly, then hashed per citation with the SAME machinery the
  * sync change report uses (`hashText` + `diffHashes`). No history table, no
  * schema growth, no storage policy: the corpus is small enough that an
@@ -25,6 +25,7 @@ import { parseTitleXml } from './xml.js';
 
 /** Provision-level diff of two issue dates; lists are sorted and FULL. */
 export interface IssueDiff {
+  readonly title: number;
   readonly fromIssueDate: string;
   readonly toIssueDate: string;
   readonly changed: readonly string[];
@@ -81,12 +82,12 @@ export function assertIssueDate(value: string, label: string): string {
 }
 
 /** Parse one date's full-title XML into citation → text-hash. */
-function hashesByCitation(xml: string, issueDate: string): Map<string, string> {
+function hashesByCitation(xml: string, issueDate: string, title: number): Map<string, string> {
   // Same citation-key rule as sync (review finding F6): duplicates
   // collapse or part-scope identically, so a change key here is a key the
   // index could hold.
   const sections = resolveDuplicateCitations(parseTitleXml(xml), {
-    title: DEFAULT_TITLE,
+    title,
   }).sections;
   if (sections.length === 0) {
     throw new SyncError(
@@ -103,7 +104,8 @@ function hashesByCitation(xml: string, issueDate: string): Map<string, string> {
 }
 
 /**
- * Diff two eCFR issue dates of Title 38 at the provision level.
+ * Diff two eCFR issue dates of one CFR title (default Title 38) at the
+ * provision level.
  *
  * Pure function of the two dates: no store interaction, no structure fetch
  * (sync's structure validation guards index integrity; a textual diff of two
@@ -117,12 +119,20 @@ export async function diffIssues(
   deps: { readonly ecfr: EcfrApi; readonly logger: Logger },
   fromDate: string,
   toDate: string,
+  title?: number,
 ): Promise<IssueDiff> {
   assertIssueDate(fromDate, 'from date');
   assertIssueDate(toDate, 'to date');
   if (fromDate === toDate) {
     throw new ServiceError('from date and to date are the same', 'invalid_input');
   }
+  if (title !== undefined && (!Number.isInteger(title) || title < 1 || title > 50)) {
+    throw new ServiceError(
+      `invalid title ${String(title)}: expected a CFR title number (1-50)`,
+      'invalid_input',
+    );
+  }
+  const effectiveTitle = title ?? DEFAULT_TITLE;
   const { ecfr, logger } = deps;
 
   // Two parallel GETs on an HttpClient that keeps all request state
@@ -134,13 +144,13 @@ export async function diffIssues(
   logger.info('fetching full title XML', { issueDate: fromDate });
   logger.info('fetching full title XML', { issueDate: toDate });
   const [fromXml, toXml] = await Promise.all([
-    fetchFullTitleXml(ecfr, fromDate),
-    fetchFullTitleXml(ecfr, toDate),
+    fetchFullTitleXml(ecfr, fromDate, effectiveTitle),
+    fetchFullTitleXml(ecfr, toDate, effectiveTitle),
   ]);
 
   logger.info('parsing and hashing provisions', { fromDate, toDate });
-  const fromHashes = hashesByCitation(fromXml, fromDate);
-  const toHashes = hashesByCitation(toXml, toDate);
+  const fromHashes = hashesByCitation(fromXml, fromDate, effectiveTitle);
+  const toHashes = hashesByCitation(toXml, toDate, effectiveTitle);
   const diff = diffHashes(fromHashes, toHashes);
 
   logger.info('issue diff computed', {
@@ -151,6 +161,7 @@ export async function diffIssues(
     removed: diff.removed.length,
   });
   return {
+    title: effectiveTitle,
     fromIssueDate: fromDate,
     toIssueDate: toDate,
     changed: diff.changed,
