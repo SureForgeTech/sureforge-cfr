@@ -545,9 +545,9 @@ describe('main', () => {
     // cannot disagree: each command's entry is the very text the global
     // usage carries.
     const global = commandUsage('diff');
-    expect(global).toContain('cfr-free diff <from> [to]');
+    expect(global).toContain('cfr-free diff <from> [to] [--title N]');
     // The entry's continuation line belongs to the entry.
-    expect(global).toContain("(to defaults to the index's issue date)");
+    expect(global).toContain("(to defaults to the index's issue date; title defaults to 38)");
     expect(commandUsage('compare')).toContain('cfr-free compare <from_snapshot> <to_snapshot>');
   });
 
@@ -1996,5 +1996,57 @@ describe('vibe coder pack cli commands', () => {
       expect(body.query).toBe('ringing in ears');
       expect(body.notice).toContain('clinical semantic mapping covers Title 38 only');
     }
+  });
+});
+
+describe('parseArgs: point-in-time --title (issue #303 wire)', () => {
+  it('accepts --title in both forms on diff, redline and historical', () => {
+    expect(parseArgs(['diff', '2026-01-01', '2026-06-01', '--title', '12'])).toEqual({
+      command: 'diff',
+      fromDate: '2026-01-01',
+      toDate: '2026-06-01',
+      title: 12,
+    });
+    expect(parseArgs(['diff', '2026-01-01', '--title=26'])).toEqual({
+      command: 'diff',
+      fromDate: '2026-01-01',
+      title: 26,
+    });
+    expect(parseArgs(['redline', '2026-01-01', '2026-06-01', '52.219-9', '--title', '48'])).toEqual(
+      {
+        command: 'redline',
+        fromDate: '2026-01-01',
+        toDate: '2026-06-01',
+        citation: '52.219-9',
+        title: 48,
+      },
+    );
+    expect(parseArgs(['historical', '2024-03-10', '12 CFR 1026.17', '--title=12'])).toEqual({
+      command: 'historical',
+      atDate: '2024-03-10',
+      citation: '12 CFR 1026.17',
+      title: 12,
+    });
+  });
+
+  it('leaves the parsed command unchanged when no title is given', () => {
+    expect(parseArgs(['diff', '2026-01-01'])).toEqual({ command: 'diff', fromDate: '2026-01-01' });
+    expect(parseArgs(['historical', '2024-03-10', '4.130'])).toEqual({
+      command: 'historical',
+      atDate: '2024-03-10',
+      citation: '4.130',
+    });
+  });
+
+  it('rejects a title that is not a CFR title number', () => {
+    for (const bad of ['0', '51', 'abc', '1.5', '']) {
+      expect(() => parseArgs(['diff', '2026-01-01', '--title', bad])).toThrow(/--title/);
+      expect(() => parseArgs(['historical', '2024-03-10', '4.130', `--title=${bad}`])).toThrow(
+        /--title/,
+      );
+    }
+    expect(() => parseArgs(['redline', '2026-01-01', '2026-06-01', '4.125', '--title'])).toThrow(
+      /--title/,
+    );
   });
 });

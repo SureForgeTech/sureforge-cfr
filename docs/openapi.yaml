@@ -526,7 +526,7 @@ paths:
       summary: Point-in-time provision diff between two eCFR issue dates
       responses:
         '200':
-          description: 'Provision-level diff of Title 38 between `from` and `to`: the changed, added and removed citations. Both dates are fetched from eCFR on demand and hashed per citation on the fly — there is no local index for a point-in-time diff, but a short-lived in-memory memo in the fetching process may serve a document it fetched moments ago (a five-minute reuse window, four documents kept), and concurrent readers of the same date share one upstream fetch. Each citation list is capped at 100 entries and `truncated: true` reports that at least one list was cut. Cache-Control: public, max-age=3600.'
+          description: 'Provision-level diff of a CFR title (default 38) between `from` and `to`: the changed, added and removed citations. Both dates are fetched from eCFR on demand and hashed per citation on the fly — there is no local index for a point-in-time diff, but a short-lived in-memory memo in the fetching process may serve a document it fetched moments ago (a five-minute reuse window, four documents kept), and concurrent readers of the same date share one upstream fetch. Each citation list is capped at 100 entries and `truncated: true` reports that at least one list was cut. Cache-Control: public, max-age=3600.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DiffResult' }
@@ -547,6 +547,11 @@ paths:
           required: true
           description: 'End issue date (YYYY-MM-DD), later than `from`.'
           schema: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$' }
+        - name: title
+          in: query
+          required: false
+          description: 'CFR title number (1-50). Omit for Title 38.'
+          schema: { type: integer, minimum: 1, maximum: 50 }
     head:
       summary: Headers-only diff probe
       responses:
@@ -569,6 +574,11 @@ paths:
           required: true
           description: 'End issue date (YYYY-MM-DD), later than `from`.'
           schema: { type: string, pattern: '^\d{4}-\d{2}-\d{2}$' }
+        - name: title
+          in: query
+          required: false
+          description: 'CFR title number (1-50). Omit for Title 38.'
+          schema: { type: integer, minimum: 1, maximum: 50 }
   /api/v1/redline:
     # source: src/titan/http-server.ts#dispatch
     get:
@@ -602,6 +612,11 @@ paths:
           required: true
           description: 'Provision to redline — 4.125, § 4.125, 38 CFR 4.125, or an appendix name (≤ 120 chars). Missing from BOTH dates → 404.'
           schema: { type: string, minLength: 1, maxLength: 120 }
+        - name: title
+          in: query
+          required: false
+          description: 'CFR title number (1-50). Omit for Title 38.'
+          schema: { type: integer, minimum: 1, maximum: 50 }
     head:
       summary: Headers-only redline probe
       responses:
@@ -630,6 +645,11 @@ paths:
           required: true
           description: 'Provision to redline — 4.125, § 4.125, 38 CFR 4.125, or an appendix name (≤ 120 chars). Missing from BOTH dates → 404.'
           schema: { type: string, minLength: 1, maxLength: 120 }
+        - name: title
+          in: query
+          required: false
+          description: 'CFR title number (1-50). Omit for Title 38.'
+          schema: { type: integer, minimum: 1, maximum: 50 }
   /api/v1/vibe/combine:
     # source: src/titan/http-server.ts#dispatch (router), handleVibeCombine
     get:

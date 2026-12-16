@@ -22,8 +22,9 @@ export async function runRedlineCommand(
   fromDate: string,
   toDate: string,
   citation: string,
+  title?: number,
 ): Promise<SectionRedline> {
-  return await redlineSection({ ecfr: createEcfrApi(), logger }, fromDate, toDate, citation);
+  return await redlineSection({ ecfr: createEcfrApi(), logger }, fromDate, toDate, citation, title);
 }
 
 /**

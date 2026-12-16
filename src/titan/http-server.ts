@@ -476,7 +476,12 @@ async function handleDiff(
     );
     return;
   }
-  const diff = await service.diffBetween(fromDate, toDate);
+  const titleParam = url.searchParams.get('title');
+  const diff = await service.diffBetween(
+    fromDate,
+    toDate,
+    titleParam === null || titleParam === '' ? undefined : Number(titleParam),
+  );
   // Pure function of two fixed issue dates — cacheable like section reads.
   // Lists are capped HERE, at the wire layer: core returns FULL sorted lists
   // (caps belong to the presenting layers only), and `truncated` flags any cut.
@@ -544,7 +549,13 @@ async function handleRedline(
     );
     return;
   }
-  const redline = await service.redlineBetween(fromDate, toDate, citation);
+  const titleParam = url.searchParams.get('title');
+  const redline = await service.redlineBetween(
+    fromDate,
+    toDate,
+    citation,
+    titleParam === null || titleParam === '' ? undefined : Number(titleParam),
+  );
   // Pure function of two fixed dates + one citation: cacheable like the diff
   // route. 5 min (not 3600) because a redline spans two upstream fetches and
   // the from/to window is only rarely an identical document; errors below carry
