@@ -4,9 +4,13 @@
  * eCFR document uses and what the current parser does with each of them.
  *
  * Usage:
- *   node tools/corpus-fidelity-probe.mjs [YYYY-MM-DD]
+ *   node tools/corpus-fidelity-probe.mjs [YYYY-MM-DD] [--title N]
  *
- * The date defaults to the current issue date resolved from titles.json. The
+ * The date defaults to the current issue date resolved from titles.json.
+ * The title defaults to 38; `--title N` (or `--title=N`) selects another
+ * CFR title. Probing every title (`--title all`, per-title summary stats,
+ * reserved-title skipping) is the remaining issue #307 work — this slice
+ * adds single-title selection with offline fixture tests. The
  * document's SHA-256 and byte length are printed, so every number below can
  * be tied to an exact document snapshot (the upstream document is mutable:
  * these counts are a dated snapshot, never a test expectation).
@@ -28,7 +32,70 @@ import { gunzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const BASE_URL = 'https://www.ecfr.gov/api/versioner/v1';
-const TITLE = 38;
+const DEFAULT_TITLE = 38;
+
+function parseTitleValue(raw) {
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1 || value > 99) {
+    throw new Error(`invalid --title ${JSON.stringify(raw)}: expected a CFR title number (1-99)`);
+  }
+  return value;
+}
+
+/**
+ * Command-line selection: an optional positional issue date plus `--title`
+ * in either form, in any position. Defaults preserve the historical
+ * invocation exactly (no args -> latest Title 38 date).
+ */
+export function parseProbeArgs(argv) {
+  let title = DEFAULT_TITLE;
+  let issueDate;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '--title') {
+      title = parseTitleValue(argv[i + 1]);
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith('--title=')) {
+      title = parseTitleValue(arg.slice('--title='.length));
+      continue;
+    }
+    if (issueDate === undefined) issueDate = arg;
+  }
+  return { issueDate, title };
+}
+
+/** The full-title XML endpoint for one issue date and title number. */
+export function titleXmlUrl(issueDate, title) {
+  return `${BASE_URL}/full/${issueDate}/title-${title}.xml`;
+}
+
+/**
+ * Slice a title document into its DIV8/DIV9 blocks — sections and
+ * appendices, closing each on its OWN tag. Citation strings are taken
+ * verbatim from the `N` attribute, so four-digit parts (Title 12 Part
+ * 1026) and hyphenated sections (26 CFR 1.162-1) slice exactly like
+ * Title 38's. Extracted from main()'s accounting loop so the slicing is
+ * testable offline on synthetic non-Title-38 fixtures.
+ */
+export function splitBlocks(xml) {
+  const blocks = [];
+  const blockPattern = /<DIV(?:8|9) N="([^"]+)"[^>]*>/g;
+  let match;
+  while ((match = blockPattern.exec(xml)) !== null) {
+    const start = match.index;
+    const end8 = xml.indexOf('</DIV8>', start);
+    const end9 = xml.indexOf('</DIV9>', start);
+    const end = end9 > 0 && (end8 === -1 || end9 < end8) ? end9 : end8;
+    blocks.push({
+      citation: match[1],
+      start,
+      block: xml.slice(start, end === -1 ? undefined : end),
+    });
+  }
+  return blocks;
+}
 
 /** Construct classes inventoried, with the element names that carry them. */
 const CLASSES = [
@@ -110,12 +177,12 @@ export async function fetchWithEncoding(url, accept, timeoutMs = FETCH_TIMEOUT_M
   return stillCompressed ? gunzipSync(buffer) : buffer;
 }
 
-async function resolveIssueDate() {
+async function resolveIssueDate(title = DEFAULT_TITLE) {
   const buffer = await fetchWithEncoding(`${BASE_URL}/titles.json`, 'application/json');
   const payload = JSON.parse(buffer.toString('utf8'));
-  const title = payload.titles.find((entry) => entry.number === TITLE);
-  if (!title) throw new Error(`title ${TITLE} missing from titles.json`);
-  return title.up_to_date_as_of ?? title.latest_issue_date;
+  const entry = payload.titles.find((candidate) => candidate.number === title);
+  if (!entry) throw new Error(`title ${title} missing from titles.json`);
+  return entry.up_to_date_as_of ?? entry.latest_issue_date;
 }
 
 /**
@@ -1223,9 +1290,9 @@ async function main() {
   // Imported lazily: the parser is a BUILD artifact, and this module is also
   // imported by the pattern test — which must not need a build to run.
   const { parseTitleXml } = await import('../dist/core/xml.js');
-  const requested = process.argv[2];
-  const issueDate = requested ?? (await resolveIssueDate());
-  const url = `${BASE_URL}/full/${issueDate}/title-${TITLE}.xml`;
+  const { issueDate: requested, title } = parseProbeArgs(process.argv.slice(2));
+  const issueDate = requested ?? (await resolveIssueDate(title));
+  const url = titleXmlUrl(issueDate, title);
   const buffer = await fetchWithEncoding(url, 'application/xml, text/xml;q=0.9, */*;q=0.1');
   const xml = buffer.toString('utf8');
   const sha256 = createHash('sha256').update(buffer).digest('hex');
@@ -1253,16 +1320,7 @@ async function main() {
     // Sections AND appendices both carry these constructs (source credits,
     // authority notes, sub-headings and images all appear in appendices);
     // scan DIV8 and DIV9, closing each block on its OWN tag.
-    const blockPattern = /<DIV(?:8|9) N="([^"]+)"[^>]*>/g;
-    let match;
-    while ((match = blockPattern.exec(xml)) !== null) {
-      const citation = match[1];
-      const start = match.index;
-      const end8 = xml.indexOf('</DIV8>', start);
-      const end9 = xml.indexOf('</DIV9>', start);
-      const end = end9 > 0 && (end8 === -1 || end9 < end8) ? end9 : end8;
-      const block = xml.slice(start, end === -1 ? undefined : end);
-
+    for (const { citation, start, block } of splitBlocks(xml)) {
       // An image has no inner text: the thing to survive is the marker the
       // parser emits in its place. EXACT tag name here too: a plain
       // "contains <img" test would also fire on a sibling like "<img-1>".
