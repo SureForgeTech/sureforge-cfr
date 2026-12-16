@@ -1,6 +1,7 @@
 import type { EcfrApi } from './ecfr.js';
 import { ServiceError } from './errors.js';
 import { HttpError } from './http-client.js';
+import { DEFAULT_TITLE } from './titles.js';
 
 /** The earliest date eCFR's point-in-time archive serves (measured 2026-10-20). */
 export const ARCHIVE_FLOOR = '2017-01-01';
@@ -18,9 +19,13 @@ export const ARCHIVE_FLOOR = '2017-01-01';
  * This lives apart from `historical.ts` because `diff` and `redline` need
  * it too, and they sit below `historical` in the module graph.
  */
-export async function fetchFullTitleXml(ecfr: EcfrApi, date: string): Promise<string> {
+export async function fetchFullTitleXml(
+  ecfr: EcfrApi,
+  date: string,
+  title: number = DEFAULT_TITLE,
+): Promise<string> {
   try {
-    return await ecfr.getFullTitleXml(date);
+    return await ecfr.getFullTitleXml(date, title);
   } catch (error) {
     // An `instanceof` check, not a cast (CR-22): `HttpError` declares
     // `readonly status: number | undefined`, so the cast would silently read
