@@ -81,7 +81,7 @@ function shell(demoNotice: string): string {
           </select>
           <label for="part">Part</label>
           <input id="part" name="part" type="text" inputmode="numeric" autocomplete="off"
-                 pattern="[0-9]{1,3}" maxlength="3" title="The CFR part number, for example 4"
+                 pattern="[0-9]{1,4}" maxlength="4" title="The CFR part number, for example 4"
                  placeholder="e.g. 4" />
           <label for="chapter">Chapter</label>
           <input id="chapter" name="chapter" type="text" autocomplete="off"

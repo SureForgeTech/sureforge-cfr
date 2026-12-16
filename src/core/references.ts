@@ -14,7 +14,7 @@ const REFERENCE_CAP = 50;
  * 26 CFR 1.162-1, DFARS 252.204-7012). Flat bounded quantifiers only: the
  * pattern stays linear-time for the ReDoS linter.
  */
-const SECTION_ITEM = String.raw`\d{1,4}\.\d{1,4}[a-z]{0,3}(?:-\d{1,4})?`;
+const SECTION_ITEM = String.raw`\d{1,4}\.\d{1,4}[a-z]{0,3}(?:-\d{1,4}(?!\.\d))?`;
 /** Section-shaped token; also the membership test for captured items. */
 const ITEM_RE = new RegExp(`^${SECTION_ITEM}$`, 'i');
 /** `§ 4.105` and comma lists `§§ 4.105, 4.106` (each item re-validated). */
@@ -31,7 +31,7 @@ const SECTION_SIGN_RE = new RegExp(
  * shape statically auditable.
  */
 const INLINE_CFR_RE = new RegExp(
-  String.raw`\b(\d{1,2})\s+C\.?F\.?R\.?\s*§?\s*(${SECTION_ITEM})`,
+  String.raw`\b(\d{1,2})\s+C\.?F\.?R\.?\s*(?:§\s*)?(${SECTION_ITEM})`,
   'gi',
 );
 

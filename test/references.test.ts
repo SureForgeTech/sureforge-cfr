@@ -46,4 +46,15 @@ describe('extractReferences', () => {
     expect(extractReferences('see 32 CFR 70.1')).toEqual([]);
     expect(extractReferences('see 38 CFR 4.130', 32)).toEqual([]);
   });
+  it('does not read a section range as a hyphenated suffix', () => {
+    // `§§ 3.1700-3.1705` is a RANGE: the hyphen suffix must not swallow it
+    // into an invalid citation that steals the first section's inbound edge.
+    expect(extractReferences('See §§ 3.1700-3.1705.')).toEqual(['3.1700']);
+    // A genuine FAR/DFARS suffix is still kept whole, sentence period included.
+    expect(extractReferences('See § 52.219-9.')).toEqual(['52.219-9']);
+    expect(extractReferences('See § 252.204-7012, and § 1.162-1.')).toEqual([
+      '1.162-1',
+      '252.204-7012',
+    ]);
+  });
 });
