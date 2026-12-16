@@ -470,6 +470,21 @@ paths:
           required: false
           description: 'Conditional request — when this header matches the current ETag (weak comparison, RFC 9110 §13.1.2), the server answers 304 Not Modified with no body.'
           schema: { type: string }
+        - name: title
+          in: query
+          required: false
+          description: 'CFR title number (1-50). Omit for Title 38.'
+          schema: { type: integer, minimum: 1, maximum: 50 }
+        - name: subtitle
+          in: query
+          required: false
+          description: 'Subtitle identifier (for titles that use subtitles).'
+          schema: { type: string, minLength: 1, maxLength: 20 }
+        - name: subchapter
+          in: query
+          required: false
+          description: 'Subchapter identifier (for chapters that use subchapters).'
+          schema: { type: string, minLength: 1, maxLength: 20 }
         - name: chapter
           in: query
           description: Chapter identifier (1–20 chars).
@@ -504,6 +519,21 @@ paths:
           required: false
           description: 'Conditional request — when this header matches the current ETag (weak comparison, RFC 9110 §13.1.2), the server answers 304 Not Modified with no body.'
           schema: { type: string }
+        - name: title
+          in: query
+          required: false
+          description: 'CFR title number (1-50). Omit for Title 38.'
+          schema: { type: integer, minimum: 1, maximum: 50 }
+        - name: subtitle
+          in: query
+          required: false
+          description: 'Subtitle identifier (for titles that use subtitles).'
+          schema: { type: string, minLength: 1, maxLength: 20 }
+        - name: subchapter
+          in: query
+          required: false
+          description: 'Subchapter identifier (for chapters that use subchapters).'
+          schema: { type: string, minLength: 1, maxLength: 20 }
         - name: chapter
           in: query
           description: Chapter identifier (1–20 chars).
@@ -801,6 +831,7 @@ components:
         - structureDrift
         - lastChanges
         - corpusHash
+        - titles
       properties:
         status:
           {
@@ -829,6 +860,23 @@ components:
           oneOf:
             - $ref: '#/components/schemas/SyncChanges'
             - type: 'null'
+        titles:
+          type: array
+          description: 'Per-title freshness/count breakdown (additive).'
+          items:
+            type: object
+            required:
+              [title, issueDate, syncedAt, sections, appendices, stale, structureDrift, corpusHash]
+            properties:
+              title: { type: integer }
+              issueDate: { type: [string, 'null'] }
+              syncedAt: { type: [string, 'null'] }
+              sections: { type: integer }
+              appendices: { type: integer }
+              stale: { type: boolean }
+              structureDrift: { type: [boolean, 'null'] }
+              corpusHash: { type: [string, 'null'] }
+            additionalProperties: false
       additionalProperties: false
     SyncChanges:
       type: object

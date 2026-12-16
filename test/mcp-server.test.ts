@@ -72,6 +72,7 @@ describe('MCP server (in-memory transport)', () => {
     const result = await client.listTools();
     const names = result.tools.map((tool) => tool.name).sort();
     expect(names).toEqual([
+      'browse_cfr',
       'browse_title38',
       'compare_snapshots',
       'get_section',
@@ -1102,6 +1103,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       const listed = await withClient.client.listTools();
       const names = listed.tools.map((tool) => tool.name).sort();
       expect(names).toEqual([
+        'browse_cfr',
         'browse_title38',
         'compare_snapshots',
         'diff_issues',
@@ -1127,7 +1129,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
     try {
       const names = (await withoutClient.client.listTools()).tools.map((tool) => tool.name);
       expect(names).not.toContain('diff_issues');
-      expect(names).toHaveLength(7);
+      expect(names).toHaveLength(8);
     } finally {
       await withoutClient.close();
     }
@@ -1436,6 +1438,7 @@ describe('MCP redline tool (ecfr injected)', () => {
       const listed = await withClient.client.listTools();
       const names = listed.tools.map((tool) => tool.name).sort();
       expect(names).toEqual([
+        'browse_cfr',
         'browse_title38',
         'compare_snapshots',
         'diff_issues',
@@ -1462,7 +1465,7 @@ describe('MCP redline tool (ecfr injected)', () => {
       const names = (await withoutClient.client.listTools()).tools.map((tool) => tool.name);
       expect(names).not.toContain('redline');
       expect(names).not.toContain('diff_issues');
-      expect(names).toHaveLength(7);
+      expect(names).toHaveLength(8);
     } finally {
       await withoutClient.close();
     }
@@ -1650,6 +1653,7 @@ describe('MCP surface contracts', () => {
         ['search_regulations', { query: 'mental disorder' }, 'internal server error'],
         ['get_section', { citation: '4.125' }, 'internal server error'],
         ['browse_title38', {}, 'internal server error'],
+        ['browse_cfr', {}, 'internal server error'],
         ['index_status', {}, 'internal server error'],
         ['list_parts', {}, 'internal server error'],
         ['health', {}, 'internal server error'],
@@ -1677,7 +1681,7 @@ describe('MCP surface contracts', () => {
       // proven for the ones it names.
       const listed = (await probe.client.listTools()).tools.map((tool) => tool.name).sort();
       expect(calls.map(([name]) => name).sort()).toEqual(listed);
-      expect(listed).toHaveLength(10);
+      expect(listed).toHaveLength(11);
       for (const [name, args, expected] of calls) {
         const result = (await probe.client.callTool({ name, arguments: args })) as ToolCallResult;
         expect(result.isError, name).toBe(true);
