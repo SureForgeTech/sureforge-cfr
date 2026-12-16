@@ -1,6 +1,6 @@
 import { fetchFullTitleXml } from './archive.js';
 import { assertIssueDate } from './diff.js';
-import { normalizeCitation, findProvision } from './citations.js';
+import { normalizeCitation, normalizeTitledCitation, findProvision } from './citations.js';
 import { ServiceError } from './errors.js';
 import { resolveDuplicateCitations } from './sync.js';
 import { DEFAULT_TITLE } from './titles.js';
@@ -27,6 +27,8 @@ import type { Logger } from '../logger.js';
 export interface HistoricalSection {
   /** The date the caller asked for — NOT a claim about the issue date served. */
   readonly requestedDate: string;
+  /** The CFR title the provision was read from (explicit, titled citation, or 38). */
+  readonly title: number;
   /** The citation as the corpus spells it. */
   readonly citation: string;
   readonly kind: 'section' | 'appendix';
@@ -53,10 +55,11 @@ function urlsFor(
   kind: 'section' | 'appendix',
   citation: string,
   requestedDate: string,
+  title: number,
 ): { sourceUrl: string; sourceUrlAtRequestedDate: string } {
   return {
-    sourceUrl: sourceUrlFor(citation, kind),
-    sourceUrlAtRequestedDate: datedSourceUrlFor(citation, kind, requestedDate),
+    sourceUrl: sourceUrlFor(citation, kind, title),
+    sourceUrlAtRequestedDate: datedSourceUrlFor(citation, kind, requestedDate, title),
   };
 }
 
@@ -71,23 +74,38 @@ export async function historicalSection(
   deps: HistoricalDeps,
   requestedDate: string,
   rawCitation: string,
+  title?: number,
 ): Promise<HistoricalSection> {
   // Validation first: a bad date or citation must not cost a 2-3 MB fetch.
   const date = assertIssueDate(requestedDate, 'requested date');
-  const parsed = normalizeCitation(rawCitation);
+  if (title !== undefined && (!Number.isInteger(title) || title < 1 || title > 50)) {
+    throw new ServiceError(
+      `invalid title ${String(title)}: expected a CFR title number (1-50)`,
+      'invalid_input',
+    );
+  }
+  const titled = normalizeTitledCitation(rawCitation);
+  if (titled !== null && title !== undefined && titled.title !== title) {
+    throw new ServiceError(
+      `citation names Title ${titled.title} but title=${title} was requested — pass one title`,
+      'invalid_input',
+    );
+  }
+  const parsed = titled ?? normalizeCitation(rawCitation);
   if (parsed === null) {
     throw new ServiceError(
       `not a citation: ${rawCitation} (e.g. "4.130" or "38 CFR 4.130")`,
       'invalid_input',
     );
   }
+  const effectiveTitle = title ?? titled?.title ?? DEFAULT_TITLE;
 
   deps.logger.info('fetching historical title XML', { requestedDate: date });
-  const xml = await fetchFullTitleXml(deps.ecfr, date);
+  const xml = await fetchFullTitleXml(deps.ecfr, date, effectiveTitle);
 
   // Same citation-key rule as sync (review finding F6).
   const sections = resolveDuplicateCitations(parseTitleXml(xml), {
-    title: DEFAULT_TITLE,
+    title: effectiveTitle,
   }).sections;
   if (sections.length === 0) {
     throw new ServiceError(
@@ -99,14 +117,20 @@ export async function historicalSection(
   const provision = findProvision(sections, parsed.kind, parsed.citation);
   if (provision === undefined) {
     throw new ServiceError(
-      `${parsed.citation} is not in Title 38 as of ${date} (eCFR serves the revision in force on that date)`,
+      `${parsed.citation} is not in Title ${effectiveTitle} as of ${date} (eCFR serves the revision in force on that date)`,
       'not_found',
     );
   }
 
-  const { sourceUrl, sourceUrlAtRequestedDate } = urlsFor(provision.kind, provision.citation, date);
+  const { sourceUrl, sourceUrlAtRequestedDate } = urlsFor(
+    provision.kind,
+    provision.citation,
+    date,
+    effectiveTitle,
+  );
   return {
     requestedDate: date,
+    title: effectiveTitle,
     citation: provision.citation,
     kind: provision.kind,
     heading: provision.heading,
