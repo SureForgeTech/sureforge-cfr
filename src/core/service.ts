@@ -209,6 +209,10 @@ function grounding(
 const citationInputSchema = z.string().trim().min(1).max(120);
 
 const browseInputSchema = z.object({
+  // Optional subtitle/subchapter levels above chapter (Titles 12/15/29/32/
+  // 40/45/48/49 carry them; Title 38 does not). Omitted levels stop there.
+  subtitle: z.string().trim().min(1).max(20).optional(),
+  subchapter: z.string().trim().min(1).max(20).optional(),
   chapter: z.string().trim().min(1).max(20).optional(),
   // The structure tree keys parts by their canonical spelling, so a legal
   // zero-padded filter ("04") would match no node and answer "no such
@@ -218,13 +222,19 @@ const browseInputSchema = z.object({
   // A subject group's identifier is the eCFR's own node id (e.g.
   // "ECFRd158704dcab040e") — 18 chars in the 2026-10-16 corpus.
   subjgrp: z.string().trim().min(1).max(40).optional(),
+  // The title whose stored structure tree is navigated (default Title 38,
+  // wire-compatible). Single-title only: `all` is a search-only scope.
+  title: z.number().int().min(1).max(50).optional(),
 });
 
 export interface BrowseInput {
+  readonly subtitle?: string | undefined;
+  readonly subchapter?: string | undefined;
   readonly chapter?: string | undefined;
   readonly part?: string | undefined;
   readonly subpart?: string | undefined;
   readonly subjgrp?: string | undefined;
+  readonly title?: number | undefined;
 }
 
 export interface SectionDetail {
@@ -409,6 +419,14 @@ const SEARCH_HINTS: Hints = {
  * the hierarchy prints, capped only by length.
  */
 const BROWSE_HINTS: Hints = {
+  subtitle: {
+    too_small: 'the subtitle must be at least one character',
+    too_big: 'the subtitle may be at most 20 characters — the hierarchy prints it as A or B',
+  },
+  subchapter: {
+    too_small: 'the subchapter must be at least one character',
+    too_big: 'the subchapter may be at most 20 characters — the hierarchy prints it as I or II',
+  },
   chapter: {
     too_small: 'the chapter must be at least one character',
     too_big: 'the chapter may be at most 20 characters — the hierarchy prints it as I or II',
@@ -1096,7 +1114,10 @@ export class CFRService {
     if (parsed.data.subjgrp !== undefined && parsed.data.part === undefined) {
       throw new ServiceError("subject-group navigation requires 'part'", 'invalid_input');
     }
-    const structureJson = this.store.getMeta('structure_json');
+    const title = parsed.data.title ?? DEFAULT_TITLE;
+    const structureJson =
+      this.store.getMeta(`title.${title}.structure_json`) ??
+      (title === DEFAULT_TITLE ? this.store.getMeta('structure_json') : null);
     if (structureJson === null) {
       throw new ServiceError('index has no structure data — run `cfr-free sync`', 'not_found');
     }
@@ -1106,7 +1127,14 @@ export class CFRService {
     } catch {
       throw new ServiceError('stored structure is unreadable — run `cfr-free sync`', 'not_found');
     }
-    return browseStructure(structure, parsed.data);
+    return browseStructure(structure, {
+      subtitle: parsed.data.subtitle,
+      subchapter: parsed.data.subchapter,
+      chapter: parsed.data.chapter,
+      part: parsed.data.part,
+      subpart: parsed.data.subpart,
+      subjgrp: parsed.data.subjgrp,
+    });
   }
 
   /**
@@ -1277,9 +1305,9 @@ export class CFRService {
   }
 
   /** Parts present in the index, joined with titles from the structure tree. */
-  listParts(): PartSummary[] {
-    const titles = this.partTitleMap(DEFAULT_TITLE);
-    return this.store.listParts().map((row) => ({
+  listParts(title: number = DEFAULT_TITLE): PartSummary[] {
+    const titles = this.partTitleMap(title);
+    return this.store.listParts(title).map((row) => ({
       part: row.part,
       title: titles.get(row.part) ?? null,
       sections: row.sections,
