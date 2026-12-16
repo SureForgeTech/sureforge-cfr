@@ -187,6 +187,34 @@ describe('parseTitleXml', () => {
     expect(inline?.text).toBe('pre x post');
   });
 
+  it('carries SUBTITLE and SUBCHAPTER ancestors into the section path', () => {
+    // Non-Title-38 hierarchy (issue #301): Title 12 Part 1026 sits under a
+    // SUBTITLE/SUBCHAPTER instead of a CHAPTER. The parser already handled
+    // it (verified 2026-12-16); this pins the path/field mapping so a
+    // hierarchy change cannot silently drop those segments.
+    const xml =
+      '<DIV1 N="12" TYPE="TITLE"><HEAD>Title 12</HEAD>' +
+      '<DIV2 N="A" TYPE="SUBTITLE"><HEAD>Subtitle A</HEAD>' +
+      '<DIV3 N="I" TYPE="SUBCHAPTER"><HEAD>Subchapter I</HEAD>' +
+      '<DIV5 N="1026" TYPE="PART"><HEAD>Part 1026</HEAD>' +
+      '<DIV8 N="1026.17" TYPE="SECTION"><HEAD>\u00a7 1026.17 Scope.</HEAD><P>Boundary text.</P></DIV8>' +
+      '</DIV5></DIV3></DIV2></DIV1>';
+    const [section] = parseTitleXml(xml);
+    expect(section?.citation).toBe('1026.17');
+    expect(section?.path).toBe('/title:12/subtitle:A/subchapter:I/part:1026');
+    expect(section?.part).toBe('1026');
+    expect(section?.subchapter).toBe('I');
+    expect(section?.chapter).toBeNull();
+    expect(section?.heading).toBe('Scope.');
+    // Appendices under a bare TITLE keep the title-only path.
+    const [appendix] = parseTitleXml(
+      '<DIV1 N="12" TYPE="TITLE"><DIV9 N="Appendix A to Part 1026" TYPE="APPENDIX">' +
+        '<HEAD>Appendix A</HEAD><P>body</P></DIV9></DIV1>',
+    );
+    expect(appendix?.kind).toBe('appendix');
+    expect(appendix?.path).toBe('/title:12');
+  });
+
   it('normalizes messy whitespace into clean text', () => {
     const xml =
       '<DIV8 N="1.3" TYPE="SECTION"><HEAD>§ 1.3  Messy   heading.</HEAD><P>\n   spaced    out   \n</P></DIV8>';
