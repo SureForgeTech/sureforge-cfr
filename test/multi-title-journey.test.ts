@@ -3,6 +3,9 @@ import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterAll, describe, expect, it } from 'vitest';
 import { main, type MainIO } from '../src/cli.js';
+import { loadConfig } from '../src/config.js';
+import { ensureIndex } from '../src/commands/ensure-index.js';
+import { UI_JS } from '../src/titan/ui.js';
 import { corpusHash } from '../src/core/changes.js';
 import { CFRService } from '../src/core/service.js';
 import { createHttpServer } from '../src/titan/http-server.js';
@@ -123,6 +126,11 @@ describe('offline multi-title researcher journey (issue #360)', () => {
     try {
       const shell = await (await fetch(`${base}/`)).text();
       expect(shell).toContain('id="search-title"');
+      // The copy-citation block is composed in /ui.js from these fields (behavioral VM harness in test/ui.test.ts).
+      const uiJs = await (await fetch(`${base}/ui.js`)).text();
+      expect(uiJs).toBe(UI_JS);
+      expect(uiJs).toContain('citation-block');
+      expect(uiJs).toContain('Verify at the indexed revision:');
 
       const search = (await (await fetch(`${base}/api/v1/search?q=52.219-9`)).json()) as {
         hits: Array<{ title: number; citation: string }>;
@@ -147,8 +155,53 @@ describe('offline multi-title researcher journey (issue #360)', () => {
         sourceUrlAtIndexDate: `https://www.ecfr.gov/on/${ISSUE_DATE}/title-48/section-52.219-9`,
         indexStale: false,
       });
+      // Inputs to the UI copy-citation block (behavioral DOM check in test/ui.test.ts 'UI copy-a-citation').
+      expect(section.title).toBe(48);
+      expect(section.issueDate).toBe(ISSUE_DATE);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it('makes CFR_AUTO_SYNC=0 load-bearing on startup when a configured title is stale', async () => {
+    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    temp.store.setMeta('title.48.synced_at', eightDaysAgo);
+    try {
+      const staleConfig = loadConfig({
+        CFR_INDEX_PATH: temp.indexPath,
+        CFR_TITLES: '38,12,48',
+        CFR_AUTO_SYNC: '0',
+      });
+      let clientBuilt = 0;
+      const freshness = await ensureIndex(temp.store, staleConfig, createTestLogger(), {
+        createEcfr: () => {
+          clientBuilt += 1;
+          throw new Error('unexpected network client during offline boot');
+        },
+      });
+      // Complete-but-stale index starts 'fresh' with auto-sync off, and never builds an eCFR client.
+      expect(freshness).toBe('fresh');
+      expect(clientBuilt).toBe(0);
+      // Control: with auto-sync ON, the same stale title does trigger the client factory (then degrades to 'stale').
+      const onlineAttempt = await ensureIndex(
+        temp.store,
+        loadConfig({
+          CFR_INDEX_PATH: temp.indexPath,
+          CFR_TITLES: '38,12,48',
+          CFR_AUTO_SYNC: '1',
+        }),
+        createTestLogger(),
+        {
+          createEcfr: () => {
+            clientBuilt += 1;
+            throw new Error('offline control: sync attempted');
+          },
+        },
+      );
+      expect(onlineAttempt).toBe('stale');
+      expect(clientBuilt).toBe(1);
+    } finally {
+      temp.store.setMeta('title.48.synced_at', new Date().toISOString());
     }
   });
 
@@ -170,6 +223,7 @@ describe('offline multi-title researcher journey (issue #360)', () => {
       const health = service.health();
       expect(health.titles?.find((t) => t.title === 48)?.status).toBe('stale');
       expect(health.titles?.find((t) => t.title === 38)?.status).toBe('ready');
+      expect(service.status().titles?.find((t) => t.title === 48)?.stale).toBe(true);
     } finally {
       temp.store.setMeta('title.48.synced_at', new Date().toISOString());
     }

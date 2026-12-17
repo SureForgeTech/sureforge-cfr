@@ -28,21 +28,25 @@ The test builds a pinned 3-title index dated `2026-01-01` (Title 38 § 4.125, Ti
    - `cfr-free export ./evidence-copy.sqlite` writes a standalone snapshot.
    - `cfr-free verify ./evidence-copy.sqlite --title all` exits 0 with `corpus receipt: match` for Titles 38, 12, and 48.
 2. **Web app open + copy dated citation:**
-   - `GET /` serves the shell with the `#search-title` selector.
+   - `GET /` serves the shell with the `#search-title` selector, and `GET /ui.js` serves the script that composes `#citation-block` (`Verify at the indexed revision: …`). The DOM/copy behavior itself is pinned by the VM harness in `test/ui.test.ts` (`UI copy-a-citation`).
    - `GET /api/v1/search?q=52.219-9` returns the Title 48 hit.
-   - `GET /api/v1/sections/48%20CFR%2052.219-9` returns `title: 48`, `citation: "52.219-9"`, `issueDate: "2026-01-01"`, heading `"Small business subcontracting program."`, and the dated permalink `https://www.ecfr.gov/on/2026-01-01/title-48/section-52.219-9`.
+   - `GET /api/v1/sections/48%20CFR%2052.219-9` returns `title: 48`, `citation: "52.219-9"`, `issueDate: "2026-01-01"`, heading `"Small business subcontracting program."`, and the dated permalink `https://www.ecfr.gov/on/2026-01-01/title-48/section-52.219-9` — the exact fields `fillCitationBlock` renders as `48 C.F.R. § 52.219-9 — Small business subcontracting program. (issue date 2026-01-01)` plus `Verify at the indexed revision: https://www.ecfr.gov/on/2026-01-01/title-48/section-52.219-9`.
 3. **Missing or stale evidence stays visible:**
    - The part-disambiguated duplicate `48 CFR 4.1 (part 4)` reports `sourceUrl: null` with a `sourceUrlGap` explaining that no exact official link exists.
    - `48 CFR 2635.101` fails with a Title-48-scoped not-found error rather than resolving to another title.
-   - When Title 48's `synced_at` ages past `CFR_MAX_AGE_DAYS`, the section read sets `indexStale: true` with a `notice`, and `/health` reports `titles[title=48].status: "stale"` while Title 38 stays `"ready"`.
+   - When Title 48's `synced_at` ages past `CFR_MAX_AGE_DAYS`, the section read sets `indexStale: true` with a `notice`. `service.health()` (and the MCP `health` tool) reports per-title `titles[title=48].status: "stale"` while Title 38 stays `"ready"`; HTTP `GET /health` spreads `service.status()`, so its `titles[]` entries carry `stale: true` (no per-title `status` field) and the top-level `status` is `"stale"`.
+4. **Offline startup guard:** with Title 48 aged past `CFR_MAX_AGE_DAYS`, `ensureIndex` with `CFR_AUTO_SYNC=0` starts `'fresh'` (complete-but-stale contract) without ever constructing an eCFR client; with `CFR_AUTO_SYNC=1` the same stale title does trigger the sync client factory (degrading to `'stale'` when the offline sync fails).
 
 ## Repeat with networking disabled
 
+Online prerequisite (once, before disconnecting): `npm ci`.
+
+Offline run:
+
 ```bash
-npm ci
-npx vitest run test/multi-title-journey.test.ts
+npx vitest run test/multi-title-journey.test.ts test/ui.test.ts
 ```
 
-Expected outcome: 1 file passed, 3 tests passed, no outbound network calls (the CLI calls use `CFR_TITLES=38,12,48` and `CFR_AUTO_SYNC=0`, and the HTTP server reads only the local store).
+Expected outcome: both files pass (4 journey tests + the UI suite), with no outbound network calls. The journey seeds its own temporary 3-title store under the OS temp directory and deletes it afterward; no `./evidence-copy.sqlite` file is left in the working tree. To inspect a snapshot manually offline, first run `cfr-free export ./evidence-copy.sqlite` against an existing local index, then set `CFR_INDEX_PATH=./evidence-copy.sqlite`, `CFR_TITLES=38,12,48`, and `CFR_AUTO_SYNC=0`.
 
 Live 49-title corpus measurements (#307, #358) and live web workflow measurement (#372) require eCFR network access and are tracked separately for a non-Sandbox environment.
