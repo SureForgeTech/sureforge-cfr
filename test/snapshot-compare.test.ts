@@ -947,3 +947,47 @@ describe('compareSnapshots', () => {
 function fromPath(dir: string): string {
   return path.join(dir, 'from.sqlite');
 }
+
+describe('non-default-title snapshot compare (review P2 regression)', () => {
+  it('scopes row lookup and dated source URLs to the requested title', () => {
+    const { dir, cleanup } = snapshotDir();
+    try {
+      const from = path.join(dir, 'from.sqlite');
+      const to = path.join(dir, 'to.sqlite');
+      writeSnapshot(
+        from,
+        [
+          makeSection({
+            title: 12,
+            citation: '1026.17',
+            part: '1026',
+            heading: 'Old.',
+            text: 'Old body.',
+          }),
+        ],
+        FROM_DATE,
+      );
+      writeSnapshot(
+        to,
+        [
+          makeSection({
+            title: 12,
+            citation: '1026.17',
+            part: '1026',
+            heading: 'New.',
+            text: 'New body.',
+          }),
+        ],
+        TO_DATE,
+      );
+      const result = compareSnapshots({ logger: createTestLogger() }, from, to, { title: 12 });
+      expect(result.title).toBe(12);
+      expect(result.changed).toHaveLength(1);
+      expect(result.changed[0]?.heading).toBe('New.');
+      expect(result.changed[0]?.fromSourceUrl).toContain('/title-12/');
+      expect(result.changed[0]?.toSourceUrl).toContain('/title-12/');
+    } finally {
+      cleanup();
+    }
+  });
+});

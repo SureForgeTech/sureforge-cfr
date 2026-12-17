@@ -1936,3 +1936,29 @@ describe('MCP point-in-time title parameter (issue #303 wire)', () => {
     }
   });
 });
+
+describe('P2 follow-up: title-parts resource validation', () => {
+  it('serves cfr://title/12/parts and rejects invalid title variables', async () => {
+    const temp = openTempStore({
+      sections: [makeSection({ title: 12, citation: '1026.17', part: '1026' })],
+    });
+    const server = buildMcpServer(new CFRService(temp.store, 7), createTestLogger());
+    const client = new Client({ name: 'title-parts-probe', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const ok = await client.readResource({ uri: 'cfr://title/12/parts' });
+      const first = ok.contents[0];
+      if (first === undefined || !('text' in first)) throw new Error('expected text resource');
+      const payload = JSON.parse(first.text) as { title: number };
+      expect(payload.title).toBe(12);
+      for (const bad of ['foo', '0', '51', '1.5']) {
+        await expect(client.readResource({ uri: `cfr://title/${bad}/parts` })).rejects.toThrow();
+      }
+    } finally {
+      await client.close();
+      await server.close();
+      temp.cleanup();
+    }
+  });
+});

@@ -1611,3 +1611,28 @@ describe('CFRService claims shorthand and the title scope', () => {
     }
   });
 });
+
+describe('P2 follow-up: getSectionAt service facade', () => {
+  it('threads title through getSectionAt and fails closed without an eCFR client', async () => {
+    const temp = openTempStore();
+    const noEcfr = new CFRService(temp.store, 7);
+    await expect(noEcfr.getSectionAt('2026-01-01', '4.125')).rejects.toThrow(/no eCFR client/);
+    const xml =
+      '<ECFR><DIV1 N="12" TYPE="TITLE"><HEAD>Title 12</HEAD><DIV5 N="1026" TYPE="PART"><HEAD>Part 1026</HEAD>' +
+      '<DIV8 N="1026.17" TYPE="SECTION"><HEAD>§ 1026.17 Test.</HEAD><P>Historical body.</P></DIV8></DIV5></DIV1>';
+    const withEcfr = new CFRService(
+      temp.store,
+      7,
+      { getFullTitleXml: async () => xml } as never,
+      createTestLogger(),
+    );
+    try {
+      const section = await withEcfr.getSectionAt('2026-01-01', '1026.17', 12);
+      expect(section.title).toBe(12);
+      expect(section.citation).toBe('1026.17');
+      expect(section.text).toContain('Historical body.');
+    } finally {
+      temp.cleanup();
+    }
+  });
+});

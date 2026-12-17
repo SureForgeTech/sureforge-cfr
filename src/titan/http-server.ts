@@ -421,15 +421,27 @@ function handleSection(
   sendJson(req, res, 200, { ...section }, 'public, max-age=3600', REVALIDATABLE);
 }
 
+/** Parse an optional `title` query parameter strictly (decimal integer 1-50, matching CLI/MCP). */
+function parseTitleQueryParam(raw: string | null): number | undefined {
+  if (raw === null || raw === '') return undefined;
+  if (!/^[0-9]+$/.test(raw)) {
+    throw new ServiceError(`title must be a CFR title number (1-50), got: ${raw}`, 'invalid_input');
+  }
+  const title = Number(raw);
+  if (!Number.isInteger(title) || title < 1 || title > 50) {
+    throw new ServiceError(`title must be a CFR title number (1-50), got: ${raw}`, 'invalid_input');
+  }
+  return title;
+}
+
 function handleBrowse(
   service: CFRService,
   req: http.IncomingMessage,
   res: http.ServerResponse,
   url: URL,
 ): void {
-  const titleParam = url.searchParams.get('title');
   const result = service.browse({
-    title: titleParam === null || titleParam === '' ? undefined : Number(titleParam),
+    title: parseTitleQueryParam(url.searchParams.get('title')),
     subtitle: url.searchParams.get('subtitle') ?? undefined,
     subchapter: url.searchParams.get('subchapter') ?? undefined,
     chapter: url.searchParams.get('chapter') ?? undefined,
@@ -478,11 +490,10 @@ async function handleDiff(
     );
     return;
   }
-  const titleParam = url.searchParams.get('title');
   const diff = await service.diffBetween(
     fromDate,
     toDate,
-    titleParam === null || titleParam === '' ? undefined : Number(titleParam),
+    parseTitleQueryParam(url.searchParams.get('title')),
   );
   // Pure function of two fixed issue dates — cacheable like section reads.
   // Lists are capped HERE, at the wire layer: core returns FULL sorted lists
@@ -551,12 +562,11 @@ async function handleRedline(
     );
     return;
   }
-  const titleParam = url.searchParams.get('title');
   const redline = await service.redlineBetween(
     fromDate,
     toDate,
     citation,
-    titleParam === null || titleParam === '' ? undefined : Number(titleParam),
+    parseTitleQueryParam(url.searchParams.get('title')),
   );
   // Pure function of two fixed dates + one citation: cacheable like the diff
   // route. 5 min (not 3600) because a redline spans two upstream fetches and
@@ -618,15 +628,28 @@ function renderMetrics(service: CFRService, disk?: () => DiskSnapshot | null): s
       status.structureDrift ? 1 : 0,
     );
   }
-  for (const t of status.titles ?? []) {
-    const labels = `{title="${t.title}"}`;
-    out += `# HELP cfr_free_title_sections Indexed sections in the local index for a CFR title.\n# TYPE cfr_free_title_sections gauge\ncfr_free_title_sections${labels} ${t.sections}\n`;
-    out += `# HELP cfr_free_title_appendices Indexed appendices in the local index for a CFR title.\n# TYPE cfr_free_title_appendices gauge\ncfr_free_title_appendices${labels} ${t.appendices}\n`;
-    out += `# HELP cfr_free_title_stale 1 when the title index is older than cfr_free_max_age_days, else 0.\n# TYPE cfr_free_title_stale gauge\ncfr_free_title_stale${labels} ${t.stale ? 1 : 0}\n`;
-    out += `# HELP cfr_free_title_issue_date_timestamp_seconds eCFR issue date of the indexed title as Unix seconds (0 when unknown).\n# TYPE cfr_free_title_issue_date_timestamp_seconds gauge\ncfr_free_title_issue_date_timestamp_seconds${labels} ${toEpochSeconds(t.issueDate)}\n`;
-    out += `# HELP cfr_free_title_synced_at_timestamp_seconds Last successful sync for the title as Unix seconds (0 when unknown).\n# TYPE cfr_free_title_synced_at_timestamp_seconds gauge\ncfr_free_title_synced_at_timestamp_seconds${labels} ${toEpochSeconds(t.syncedAt)}\n`;
-    if (t.structureDrift !== null) {
-      out += `# HELP cfr_free_title_structure_drift 1 when parsed counts differ from the structure tree, else 0.\n# TYPE cfr_free_title_structure_drift gauge\ncfr_free_title_structure_drift${labels} ${t.structureDrift ? 1 : 0}\n`;
+  const titleStatuses = status.titles ?? [];
+  if (titleStatuses.length > 0) {
+    out += `# HELP cfr_free_title_sections Indexed sections in the local index for a CFR title.\n# TYPE cfr_free_title_sections gauge\n`;
+    out += `# HELP cfr_free_title_appendices Indexed appendices in the local index for a CFR title.\n# TYPE cfr_free_title_appendices gauge\n`;
+    out += `# HELP cfr_free_title_stale 1 when the title index is older than cfr_free_max_age_days, else 0.\n# TYPE cfr_free_title_stale gauge\n`;
+    out += `# HELP cfr_free_title_issue_date_timestamp_seconds eCFR issue date of the indexed title as Unix seconds (0 when unknown).\n# TYPE cfr_free_title_issue_date_timestamp_seconds gauge\n`;
+    out += `# HELP cfr_free_title_synced_at_timestamp_seconds Last successful sync for the title as Unix seconds (0 when unknown).\n# TYPE cfr_free_title_synced_at_timestamp_seconds gauge\n`;
+    for (const t of titleStatuses) {
+      const labels = `{title="${t.title}"}`;
+      out += `cfr_free_title_sections${labels} ${t.sections}\n`;
+      out += `cfr_free_title_appendices${labels} ${t.appendices}\n`;
+      out += `cfr_free_title_stale${labels} ${t.stale ? 1 : 0}\n`;
+      out += `cfr_free_title_issue_date_timestamp_seconds${labels} ${toEpochSeconds(t.issueDate)}\n`;
+      out += `cfr_free_title_synced_at_timestamp_seconds${labels} ${toEpochSeconds(t.syncedAt)}\n`;
+    }
+  }
+  if (titleStatuses.some((t) => t.structureDrift !== null)) {
+    out += `# HELP cfr_free_title_structure_drift 1 when parsed counts differ from the structure tree, else 0.\n# TYPE cfr_free_title_structure_drift gauge\n`;
+    for (const t of titleStatuses) {
+      if (t.structureDrift !== null) {
+        out += `cfr_free_title_structure_drift{title="${t.title}"} ${t.structureDrift ? 1 : 0}\n`;
+      }
     }
   }
   const diskSnapshot = disk?.() ?? null;
