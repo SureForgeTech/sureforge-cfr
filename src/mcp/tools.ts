@@ -846,7 +846,9 @@ export function registerTools(
           .min(1)
           .max(50)
           .optional()
-          .describe('CFR title number to compare (1-50). Required for multi-title snapshots.'),
+          .describe(
+            'CFR title number to compare (1-50). Optional when the snapshots share exactly one title.',
+          ),
       },
       outputSchema: snapshotComparisonOutputSchema,
       annotations: READ_ONLY_ANNOTATIONS,

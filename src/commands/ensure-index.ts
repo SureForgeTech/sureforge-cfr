@@ -86,10 +86,10 @@ export interface EnsureIndexDeps {
 }
 
 /**
- * Sync configured titles sequentially (38 first, then ascending) with one
- * shared eCFR client. A failure in any title propagates to the caller;
- * the earlier titles' commits are already durable, and the failure names
- * the title through the structured log's fields.
+ * Sync configured titles sequentially with one shared eCFR client. The full
+ * catalog runs in ascending order. Explicit lists put Title 38 first when
+ * included. A multi-title run attempts the remaining titles after a failure,
+ * then throws the first error. Successful titles stay committed.
  *
  * `options.only` narrows the run to a subset — the startup readiness path
  * syncs exactly the titles that are missing or stale, so a fresh Title 38
