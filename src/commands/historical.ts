@@ -1,3 +1,5 @@
+import { normalizeTitledCitation } from '../core/citations.js';
+import { ServiceError } from '../core/errors.js';
 import { historicalSection, type HistoricalSection } from '../core/historical.js';
 import { POINT_IN_TIME_NOTICE_SECTION } from '../core/point-in-time.js';
 import type { Logger } from '../logger.js';
@@ -23,7 +25,11 @@ export async function runHistoricalCommand(
   citation: string,
   title?: number,
 ): Promise<HistoricalSection> {
-  return await historicalSection({ ecfr: createEcfrApi(), logger }, atDate, citation, title);
+  const selected = title ?? normalizeTitledCitation(citation)?.title;
+  if (selected === undefined) {
+    throw new ServiceError('include the title in the citation or pass --title', 'invalid_input');
+  }
+  return await historicalSection({ ecfr: createEcfrApi(), logger }, atDate, citation, selected);
 }
 
 /**

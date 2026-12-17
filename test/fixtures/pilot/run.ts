@@ -323,7 +323,7 @@ function f1CitationLookup(service: CFRService, issueDate: string): RehearsalTask
  */
 function f2aShorthandToCriteria(service: CFRService): RehearsalTask {
   const checks: RehearsalCheck[] = [];
-  const result = service.search({ query: 'how is hearing loss rated', perPage: 5 });
+  const result = service.search({ query: 'how is hearing loss rated', perPage: 5, title: 38 });
   const top = result.hits[0];
   checks.push(
     check(

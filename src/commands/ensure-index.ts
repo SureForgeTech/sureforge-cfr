@@ -112,11 +112,13 @@ async function syncAllTitles(
   options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
   const only = options.only;
-  const ordered = titleSyncOrder(config.titles);
+  const ecfr = (deps.createEcfr ?? createEcfrApi)();
+  const selected =
+    config.syncAllTitles === true && only === undefined
+      ? (await ecfr.getSyncTitles()).active
+      : config.titles;
+  const ordered = titleSyncOrder(selected);
   const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
-  if (titles.length === 0) return;
-  const createEcfr = deps.createEcfr ?? createEcfrApi;
-  const ecfr = createEcfr();
   for (const title of titles) {
     await syncWithGuidance(
       { ecfr, store, logger, title },
@@ -147,7 +149,7 @@ export function syncInWorker(
     const worker = new Worker(options.workerUrl ?? new URL('./sync-worker.js', import.meta.url), {
       workerData: {
         indexPath: config.indexPath,
-        titles: config.titles.join(','),
+        titles: config.syncAllTitles === true ? 'all' : config.titles.join(','),
         logLevel: config.logLevel,
       },
       // Pipe the worker's stderr into the parent's structured log: the
@@ -240,8 +242,16 @@ export async function ensureIndex(
       );
     }
     logger.info('index empty, running initial sync', { index: config.indexPath });
-    await syncAllTitles(store, config, logger, deps);
-    return 'synced';
+    try {
+      await syncAllTitles(store, config, logger, deps);
+      return 'synced';
+    } catch (error) {
+      if (store.storeSummary().provisions === 0) throw error;
+      logger.warn('initial sync incomplete, serving indexed titles', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return 'stale';
+    }
   }
 
   // Per-configured-title readiness (issue #314): the serving title's own

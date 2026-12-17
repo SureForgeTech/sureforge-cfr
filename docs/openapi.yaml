@@ -11,7 +11,7 @@ info:
   version: 0.1.0 # keep in sync with package.json
   license: { identifier: Apache-2.0 }
   description: |
-    GET-only JSON surface over the local CFR index (Title 38 by default;
+    GET-only JSON surface over the local CFR index (all indexed titles by default;
     additional synced titles via `title=N|all` on search and `title=N` (or an
     explicit `<N> CFR …` citation) on section reads; plus `/api/v1/diff` and
     `/api/v1/redline`, the two Title 38 routes that fetch from eCFR on demand
@@ -273,7 +273,7 @@ paths:
       summary: Full-text search over the local index
       responses:
         '200':
-          description: 'Ranked hits plus the index freshness envelope; a query that is itself an in-scope citation (4.130, 38 CFR 4.16) is pinned first on page 1. `title` selects the CFR title the search runs in (the default is 38; `all` searches every stored title, and every hit then carries the title it belongs to). Cache-Control: public, max-age=300.'
+          description: 'Ranked hits plus the index freshness envelope; a query that is itself an in-scope citation (4.130, 38 CFR 4.16) is pinned first on page 1. `title` selects the CFR title the search runs in (`all` is the default and searches every stored title, and every hit then carries the title it belongs to). Cache-Control: public, max-age=300.'
           headers:
             ETag:
               description: 'Strong validator over the response payload — a quoted sha256 of the exact response bytes ("sha256-<hex>", src/titan/http-server.ts#etagFor). Send it back as If-None-Match to revalidate.'
@@ -320,7 +320,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to Title 38. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
+          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
           schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
         - name: semantic
           in: query
@@ -371,7 +371,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to Title 38. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
+          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
           schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
         - name: semantic
           in: query
@@ -413,7 +413,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to read within — a title number (e.g. 32). If omitted, the read uses the title named in the citation or defaults to Title 38. A miss returns 404 not_found. On an untitled miss, the message names any other stored titles holding the citation and suggests passing title=N. The value `all` is reserved for searches.'
+          description: 'The CFR title to read within — a title number (e.g. 32). If omitted, the read uses the title named in the citation or resolves a unique match across the index. An ambiguous bare citation returns 400 invalid_input. A miss returns 404 not_found. The value `all` is reserved for searches.'
           schema: { type: string, pattern: '^([1-9]|[1-4][0-9]|50)$' }
     head:
       summary: Headers-only section probe
@@ -441,7 +441,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to read within — a title number (e.g. 32). If omitted, the read uses the title named in the citation or defaults to Title 38. A miss returns 404 not_found. On an untitled miss, the message names any other stored titles holding the citation and suggests passing title=N. The value `all` is reserved for searches.'
+          description: 'The CFR title to read within — a title number (e.g. 32). If omitted, the read uses the title named in the citation or resolves a unique match across the index. An ambiguous bare citation returns 400 invalid_input. A miss returns 404 not_found. The value `all` is reserved for searches.'
           schema: { type: string, pattern: '^([1-9]|[1-4][0-9]|50)$' }
   /api/v1/browse:
     # source: src/titan/http-server.ts#dispatch (router), handleBrowse (revalidatable send)
@@ -469,6 +469,16 @@ paths:
           in: header
           required: false
           description: 'Conditional request — when this header matches the current ETag (weak comparison, RFC 9110 §13.1.2), the server answers 304 Not Modified with no body.'
+          schema: { type: string }
+        - name: title
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50 }
+          description: CFR title to browse. Required when the index contains more than one title.
+        - name: subtitle
+          in: query
+          schema: { type: string }
+        - name: subchapter
+          in: query
           schema: { type: string }
         - name: chapter
           in: query
@@ -504,6 +514,16 @@ paths:
           required: false
           description: 'Conditional request — when this header matches the current ETag (weak comparison, RFC 9110 §13.1.2), the server answers 304 Not Modified with no body.'
           schema: { type: string }
+        - name: title
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50 }
+          description: CFR title to browse. Required when the index contains more than one title.
+        - name: subtitle
+          in: query
+          schema: { type: string }
+        - name: subchapter
+          in: query
+          schema: { type: string }
         - name: chapter
           in: query
           description: Chapter identifier (1–20 chars).
@@ -526,7 +546,7 @@ paths:
       summary: Point-in-time provision diff between two eCFR issue dates
       responses:
         '200':
-          description: 'Provision-level diff of a CFR title (default 38) between `from` and `to`: the changed, added and removed citations. Both dates are fetched from eCFR on demand and hashed per citation on the fly — there is no local index for a point-in-time diff, but a short-lived in-memory memo in the fetching process may serve a document it fetched moments ago (a five-minute reuse window, four documents kept), and concurrent readers of the same date share one upstream fetch. Each citation list is capped at 100 entries and `truncated: true` reports that at least one list was cut. Cache-Control: public, max-age=3600.'
+          description: 'Provision-level diff of a CFR title (select a title when it cannot be inferred) between `from` and `to`: the changed, added and removed citations. Both dates are fetched from eCFR on demand and hashed per citation on the fly — there is no local index for a point-in-time diff, but a short-lived in-memory memo in the fetching process may serve a document it fetched moments ago (a five-minute reuse window, four documents kept), and concurrent readers of the same date share one upstream fetch. Each citation list is capped at 100 entries and `truncated: true` reports that at least one list was cut. Cache-Control: public, max-age=3600.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/DiffResult' }
@@ -791,6 +811,9 @@ components:
       description: Index freshness report — `service.status()` with the real readiness verdict. The same four states MCP health() serves.
       required:
         - status
+        - summaryTitle
+        - indexedTitles
+        - missingTitles
         - issueDate
         - syncedAt
         - sections
@@ -807,6 +830,15 @@ components:
             type: string,
             enum: [ready, stale, degraded, empty],
             description: 'The readiness verdict — empty (no rows) → degraded (structure drift) → stale (older than CFR_MAX_AGE_DAYS) → ready. The HTTP status stays 200 so the fields remain readable; orchestrators should gate on this value, and the container healthcheck still answers r.ok for liveness.',
+          }
+        summaryTitle:
+          { type: integer, description: Title described by the freshness and receipt fields. }
+        indexedTitles: { type: array, items: { type: integer } }
+        missingTitles:
+          {
+            type: array,
+            items: { type: integer },
+            description: Configured titles with no indexed provisions.,
           }
         issueDate: { type: [string, 'null'] }
         syncedAt: { type: [string, 'null'] }
@@ -1118,7 +1150,7 @@ components:
       additionalProperties: false
     DiffResult:
       type: object
-      description: 'Provision-level diff of one CFR title (`title`, default 38) between two eCFR issue dates — both dates fetched from eCFR on demand and hashed per citation on the fly (no local index involved; a short-lived in-memory memo in the fetching process may reuse a document it fetched moments ago).'
+      description: 'Provision-level diff of one CFR title (`title`) between two eCFR issue dates — both dates fetched from eCFR on demand and hashed per citation on the fly (no local index involved; a short-lived in-memory memo in the fetching process may reuse a document it fetched moments ago).'
       required:
         - title
         - fromIssueDate
@@ -1129,7 +1161,11 @@ components:
         - truncated
         - notice
       properties:
-        title: { type: integer, description: 'CFR title the diff covers (default 38).' }
+        title:
+          {
+            type: integer,
+            description: 'CFR title the diff covers (select a title when it cannot be inferred).',
+          }
         fromIssueDate: { type: string, description: 'The `from` date as requested (YYYY-MM-DD).' }
         toIssueDate: { type: string, description: 'The `to` date as requested (YYYY-MM-DD).' }
         changed:
@@ -1156,7 +1192,7 @@ components:
       additionalProperties: false
     RedlineResult:
       type: object
-      description: 'Line redline of one provision of one CFR title (`title`, default 38) between two eCFR issue dates — both dates fetched from eCFR on demand and parsed on the fly (no local index involved; a short-lived in-memory memo in the fetching process may reuse a document it fetched moments ago). The dates are SELECTORS: eCFR serves the revision in force on the requested date, not a verified issue-date stamp.'
+      description: 'Line redline of one provision of one CFR title (`title`) between two eCFR issue dates — both dates fetched from eCFR on demand and parsed on the fly (no local index involved; a short-lived in-memory memo in the fetching process may reuse a document it fetched moments ago). The dates are SELECTORS: eCFR serves the revision in force on the requested date, not a verified issue-date stamp.'
       required:
         - title
         - fromIssueDate
@@ -1167,7 +1203,11 @@ components:
         - coarse
         - notice
       properties:
-        title: { type: integer, description: 'CFR title the redline covers (default 38).' }
+        title:
+          {
+            type: integer,
+            description: 'CFR title the redline covers (select a title when it cannot be inferred).',
+          }
         fromIssueDate:
           {
             type: string,

@@ -9,7 +9,7 @@
 
 Self-hosted **Code of Federal Regulations (CFR) data service**: it builds a
 local, full-text searchable index of U.S. CFR titles (Titles 1–50 via
-`CFR_TITLES`, defaulting to Title 38 — Veterans' Benefits) straight from the
+`CFR_TITLES`, defaulting to all active titles) straight from the
 public [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1), and
 serves it through an **MCP server** (for AI assistants like Claude), a **CLI**,
 and a small **HTTP API** ("Titan-style" query surface). No cloud dependencies,
@@ -18,7 +18,7 @@ no API keys, no telemetry — one Node process and one SQLite file.
 ## What you get
 
 - **Local full-text search** over every synced CFR title (sections and
-  appendices; Title 38 by default, additional titles via `CFR_TITLES`),
+  appendices across configured titles),
   powered by SQLite FTS5 (BM25-ranked with citation/heading weighting,
   relevance snippets, and the matched terms shown per hit).
 - **Honest about images:** a few provisions publish their rating tables as
@@ -43,15 +43,13 @@ no API keys, no telemetry — one Node process and one SQLite file.
 - **Freshness tracking**: the index records the eCFR issue date it was built
   from and warns when it goes stale or drifts from the structure tree.
 - **One store, several titles**: `CFR_TITLES` names the CFR titles a sync
-  covers (Titles 1–50; Title 38 by default). Each title's provisions are stored
+  covers (all active titles by default, excluding reserved Title 35). Each title's provisions are stored
   under its own authority — a Title 32 sync never touches Title 38's rows — with
   per-title issue dates, structure and corpus receipts. Search (`title=N` or
   `title=all`), section reads (`title=N` or an explicit `<N> CFR …` citation),
-  and exports cover every synced title; reads default to Title 38 when omitted.
-  (`browse_title38`, `/api/v1/browse`, `list_parts`, `verify`,
-  `compare`/`compare_snapshots`, point-in-time `diff`/`redline`/`historical`,
-  and the Web UI currently target Title 38; full all-title support across those
-  surfaces is tracked in [#308](https://github.com/SureForgeTech/sureforge-cfr/issues/308).)
+  and exports cover every synced title. Search defaults to all indexed titles.
+  A bare citation must identify one indexed provision. When two titles share
+  a citation, include the title or use a title-qualified result.
 - **Backup-friendly**: `cfr-free export <path> [jsonl|md]` writes a consistent
   snapshot of the index you can copy anywhere (sqlite default; `jsonl` and `md`
   for pipeline ingestion). `cfr-free compare <from> <to>` and the
@@ -224,7 +222,7 @@ cfr-free search --per-page 20 PTSD          # 20 hits per page (1-20; the defaul
 cfr-free search --page 2 --per-page 20 PTSD # the second page
 cfr-free search --part 4 --chapter I PTSD   # narrowed to one part and chapter
 cfr-free search --kind appendix PTSD        # sections (the default) or appendices
-cfr-free search --title 32 PTSD             # another CFR title (the default is 38)
+cfr-free search --title 32 PTSD             # restrict the search to Title 32
 cfr-free search --title all PTSD            # every stored title, each hit labeled
 ```
 
@@ -234,7 +232,7 @@ config stays uniform.
 
 `--title` takes a CFR title number or `all`: the search runs in that
 title, and every hit says which title it belongs to (`--title all` searches
-every stored title). Title 38 is the default.
+every stored title, the default).
 
 `cfr-free sync` writes the index at `~/.cfr-free/index.sqlite`. To try it
 against a throwaway index instead of your own, point `CFR_INDEX_PATH`
@@ -481,18 +479,18 @@ the written JSON only, not validated live in an editor.
 
 ### MCP tools
 
-| Tool                 | Arguments                                                             | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| -------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_regulations` | `query`, `page?`, `per_page?`, `part?`, `kind?`, `chapter?`, `title?` | Ranked hits: citation (+ `38 C.F.R. §` display form, ecfr.gov link), heading, snippet, score, matches — with exact-citation pinning, `"quoted phrase"` search, and Title 38 claims-acronym expansion (PTSD, SMC). Each response also carries `matchedTerms`/`unmatchedTerms`: the query's content words the returned hits did and did not answer. `title` selects the CFR title (the default is 38; `all` searches every stored title), and every hit carries the title it belongs to |
-| `get_section`        | `citation` (e.g. `38 CFR 4.125`), `title?`                            | Full section text as markdown + ecfr.gov link + cross-references with availability flags. `title` names the CFR title to read within. With no title in the request or citation text, the read checks only Title 38. A miss returns `not_found` with `title=N` guidance for any other stored titles holding the citation.                                                                                                                                                              |
-| `browse_title38`     | `chapter?`, `part?`, `subpart?`, `subject_group?`                     | Children of the requested hierarchy level (a `subject_group` holds the sections of one regulatory subject)                                                                                                                                                                                                                                                                                                                                                                            |
-| `index_status`       | —                                                                     | Issue date, last sync, row counts, staleness, drift flag, corpus receipt hash, and what the last sync amended/added/removed                                                                                                                                                                                                                                                                                                                                                           |
-| `list_parts`         | —                                                                     | Parts in the index with titles and section/appendix counts                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `health`             | —                                                                     | One-call readiness verdict: `ready`, `stale`, `degraded` (structure drift), or `empty`                                                                                                                                                                                                                                                                                                                                                                                                |
-| `compare_snapshots`  | `from_snapshot`, `to_snapshot`, `part?`                               | Offline comparison of two stored index snapshots: added/removed/changed provisions with both recorded issue dates, hierarchy, dated ecfr.gov permalinks, image-content flags and bounded text-change hunks                                                                                                                                                                                                                                                                            |
-| `get_section_at`     | `at_date` (YYYY-MM-DD), `citation`                                    | One provision as it stood at a date: the eCFR revision in force then, fetched from eCFR on demand (no local index; a short-lived in-memory memo may reuse a document fetched moments ago; the point-in-time archive starts 2017-01-01)                                                                                                                                                                                                                                                |
-| `diff_issues`        | `from_date`, `to_date`                                                | Provision-level diff between two eCFR issue dates: changed/added/removed citations (capped, with a truncation flag)                                                                                                                                                                                                                                                                                                                                                                   |
-| `redline`            | `from_date`, `to_date`, `citation`                                    | Line-level redline of one provision between two eCFR issue dates: status, both sides' text, and per-line hunks                                                                                                                                                                                                                                                                                                                                                                        |
+| Tool                 | Arguments                                                             | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_regulations` | `query`, `page?`, `per_page?`, `part?`, `kind?`, `chapter?`, `title?` | Ranked hits: citation (+ `38 C.F.R. §` display form, ecfr.gov link), heading, snippet, score, matches — with exact-citation pinning, `"quoted phrase"` search, and Title 38 claims-acronym expansion (PTSD, SMC). Each response also carries `matchedTerms`/`unmatchedTerms`: the query's content words the returned hits did and did not answer. `title` selects the CFR title (the default is `all`, which searches every stored title), and every hit carries the title it belongs to |
+| `get_section`        | `citation` (e.g. `38 CFR 4.125`), `title?`                            | Full section text as markdown + ecfr.gov link + cross-references with availability flags. `title` names the CFR title to read within. With no title in the request or citation text, a unique match is returned across the index. Ambiguous citations require a title.                                                                                                                                                                                                                   |
+| `browse_title38`     | `chapter?`, `part?`, `subpart?`, `subject_group?`                     | Children of the requested hierarchy level (a `subject_group` holds the sections of one regulatory subject)                                                                                                                                                                                                                                                                                                                                                                               |
+| `index_status`       | —                                                                     | Issue date, last sync, row counts, staleness, drift flag, corpus receipt hash, and what the last sync amended/added/removed                                                                                                                                                                                                                                                                                                                                                              |
+| `list_parts`         | —                                                                     | Parts in the index with titles and section/appendix counts                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `health`             | —                                                                     | One-call readiness verdict: `ready`, `stale`, `degraded` (structure drift), or `empty`                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `compare_snapshots`  | `from_snapshot`, `to_snapshot`, `part?`                               | Offline comparison of two stored index snapshots: added/removed/changed provisions with both recorded issue dates, hierarchy, dated ecfr.gov permalinks, image-content flags and bounded text-change hunks                                                                                                                                                                                                                                                                               |
+| `get_section_at`     | `at_date` (YYYY-MM-DD), `citation`                                    | One provision as it stood at a date: the eCFR revision in force then, fetched from eCFR on demand (no local index; a short-lived in-memory memo may reuse a document fetched moments ago; the point-in-time archive starts 2017-01-01)                                                                                                                                                                                                                                                   |
+| `diff_issues`        | `from_date`, `to_date`                                                | Provision-level diff between two eCFR issue dates: changed/added/removed citations (capped, with a truncation flag)                                                                                                                                                                                                                                                                                                                                                                      |
+| `redline`            | `from_date`, `to_date`, `citation`                                    | Line-level redline of one provision between two eCFR issue dates: status, both sides' text, and per-line hunks                                                                                                                                                                                                                                                                                                                                                                           |
 
 All tools are **read-only**; the seven index tools query only the local index
 and never hit the network (`compare_snapshots` reads two stored SQLite
@@ -526,11 +524,11 @@ follow cross-references → paste-ready citations with source URLs.
 | `GET` / `HEAD` | `/api/v1/diff`               | `from`, `to` (both required; fetches from eCFR on demand)              |
 | `GET` / `HEAD` | `/api/v1/redline`            | `from`, `to`, `citation` (all required; fetches from eCFR on demand)   |
 
-`title` selects the CFR title a read runs in — a title number (the default is 38) or `all` for the search route, where every hit then carries the title it
-belongs to. A section read with no title in the request or citation text looks
-only in Title 38. A miss returns `404 not_found` with `title=N` guidance for any
-other stored title holding the citation. When a search query is a citation that
-names a title outside the search scope, `notice` suggests passing `title=N`.
+Search defaults to all indexed titles. Use `title=N` to narrow the query.
+Each hit includes its title. A bare section citation resolves only when it
+has one indexed match. When several titles hold that citation, include the
+title in the request or citation text. Browse and date comparisons need a
+title when the index or citation cannot identify one.
 
 `/health` and `/metrics` additionally expose `diskFree`/`diskTotal` and the
 `cfr_free_disk_free_bytes`/`cfr_free_disk_total_bytes` gauges when the platform
@@ -584,7 +582,7 @@ MCP client configs stay uniform):
 | Variable              | Default                    | Meaning                                                                                           |
 | --------------------- | -------------------------- | ------------------------------------------------------------------------------------------------- |
 | `CFR_INDEX_PATH`      | `~/.cfr-free/index.sqlite` | SQLite index location                                                                             |
-| `CFR_TITLES`          | `38`                       | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
+| `CFR_TITLES`          | `all`                      | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
 | `CFR_MAX_AGE_DAYS`    | `7`                        | Index older than this is reported stale                                                           |
 | `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when the index is empty, stale or missing a configured title                      |
 | `CFR_REFRESH_HOURS`   | `0`                        | Hours between background refreshes while serving (0 = off)                                        |

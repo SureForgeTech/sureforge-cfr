@@ -94,7 +94,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
     },
     async (uri) => {
       try {
-        return jsonContents(uri, { parts: service.listParts() });
+        return jsonContents(uri, { parts: service.listParts(DEFAULT_TITLE) });
       } catch (error) {
         logger.error('resource title38-parts failed', {
           message: error instanceof Error ? error.message : String(error),
@@ -144,9 +144,9 @@ export function registerResources(server: McpServer, service: CFRService, logger
   server.registerPrompt(
     'cfr_research',
     {
-      title: 'Research a Title 38 CFR topic',
+      title: 'Research a CFR topic',
       description:
-        'Walks a model through searching the local Title 38 index and reading the most ' +
+        'Walks a model through searching all indexed CFR titles and reading the most ' +
         'relevant sections before answering.',
       argsSchema: {
         topic: z
@@ -168,7 +168,10 @@ export function registerResources(server: McpServer, service: CFRService, logger
       },
     },
     (args) => {
-      const scope = args.part === undefined ? 'all of Title 38' : `CFR part ${args.part}`;
+      const scope =
+        args.part === undefined
+          ? 'all indexed CFR titles'
+          : `CFR part ${args.part} across indexed titles`;
       return {
         messages: [
           {
@@ -180,7 +183,7 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 `${dataArg('topic', args.topic)}\n\n` +
                 '1. Call index_status; if the index is stale, say so before concluding.\n' +
                 '2. Call search_regulations with focused keywords; check the matches on each hit.\n' +
-                '3. Read the most relevant hits with get_section. Check truncation and missing images.\n' +
+                '3. Read the most relevant hits with get_section using each hit’s title. Check truncation and missing images.\n' +
                 '4. Cite each section with its returned sourceUrlAtIndexDate (when present) and issueDate. ' +
                 'If missing or truncated text prevents verification, withhold the affected conclusion.\n' +
                 `5. ${UNTRUSTED_DATA_NOTE}`,

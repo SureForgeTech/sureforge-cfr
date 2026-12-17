@@ -5,7 +5,7 @@ import { ConfigError, loadConfig, type AppConfig } from './config.js';
 import { runMcpCommand } from './commands/mcp.js';
 import { runMcpInstallCommand } from './commands/mcp-install.js';
 import { runServeCommand } from './commands/serve.js';
-import { runSyncCommand } from './commands/sync.js';
+import { runSyncCommand, SyncBatchError } from './commands/sync.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './core/part-number.js';
 import { formatExportReport, runExportCommand } from './commands/export.js';
 import { formatSnapshotComparison, runCompareCommand } from './commands/compare.js';
@@ -34,7 +34,7 @@ import { createLogger, type Logger } from './logger.js';
 import { VERSION } from './version.js';
 
 /** CLI usage text. */
-export const USAGE = `cfr-free ${VERSION} — self-hosted Title 38 CFR data service
+export const USAGE = `cfr-free ${VERSION} — self-hosted Code of Federal Regulations research
 
 Usage:
   cfr-free [mcp]          Start the MCP server on stdio (default)
@@ -47,16 +47,16 @@ Usage:
                               ui <rating-card|search-bar|citation-badge|evaluator> [--framework react|html] [--write] [--list]
                               combine <ratings...> (38 C.F.R. § 4.25 VA math)
                               playground (launch instant visual developer sandbox)
-  cfr-free sync           Rebuild the local index from eCFR
+  cfr-free sync [--title N|all]  Rebuild the local index (all active titles by default)
   cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
-                             (to defaults to the index's issue date; title defaults to 38)
+                             (to defaults to the selected title's indexed issue date)
   cfr-free compare <from_snapshot> <to_snapshot>  Offline comparison of two stored
                              index snapshots (typically 'cfr-free export' copies)
                              Options: --part P
   cfr-free redline <from> <to> <citation> [--title N]  Line-level redline of one provision
-                                           between two eCFR issue dates (title defaults to 38)
+                                           between two eCFR issue dates
   cfr-free historical <at> <citation> [--title N]  One provision as it stood at a date
-                                     (eCFR's point-in-time archive, 2017 onward; title defaults to 38)
+                                     (eCFR's point-in-time archive, 2017 onward)
   cfr-free search <query>  Ranked provisions from the local index
                              Options: --json, --page N, --per-page N,
                              --part P, --kind section|appendix, --chapter C,
@@ -71,6 +71,7 @@ Usage:
   cfr-free version        Show the version
 
 Environment:
+  CFR_TITLES         Titles to sync (default all active titles; or comma-separated numbers)
   CFR_INDEX_PATH     SQLite index path      (default ~/.cfr-free/index.sqlite)
   CFR_MAX_AGE_DAYS   Staleness threshold    (default 7)
   CFR_AUTO_SYNC      Sync at startup: 1|0   (default 1)
@@ -291,11 +292,13 @@ export type ParsedCommand =
       readonly demo?: boolean | undefined;
       readonly semantic?: boolean | undefined;
     }
+  | { readonly command: 'sync'; readonly title?: number | 'all' }
   | { readonly command: 'help'; readonly topic?: string }
   | {
       readonly command: Exclude<
         Command,
         | 'export'
+        | 'sync'
         | 'diff'
         | 'compare'
         | 'redline'
@@ -899,8 +902,17 @@ function parseServeCommandArgs(rest: readonly string[]): ParsedCommand {
 }
 
 function parseSyncCommandArgs(rest: readonly string[]): ParsedCommand {
-  if (rest.length > 0) throw new CliError(`unexpected arguments after 'sync': ${rest.join(' ')}`);
-  return { command: 'sync' };
+  const [flag, argument] = rest;
+  if (flag === undefined) return { command: 'sync' };
+  const value =
+    flag === '--title' && rest.length === 2
+      ? argument
+      : flag.startsWith('--title=') && rest.length === 1
+        ? flag.slice('--title='.length)
+        : undefined;
+  if (value === undefined)
+    throw new CliError("unexpected arguments after 'sync': expected an optional --title N|all");
+  return { command: 'sync', title: value === 'all' ? value : parseCfrTitleNumber(value) };
 }
 
 function parseDemoCommandArgs(rest: readonly string[]): ParsedCommand {
@@ -1201,7 +1213,7 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
     logger ??= createLogger(config.logLevel);
 
     if (command === 'sync') {
-      const reports = await runSyncCommand(config, logger);
+      const reports = await runSyncCommand(config, logger, {}, parsed.title);
       // Multi-title syncs prefix each line with the title it describes; a
       // single-title sync prints exactly the line it always has.
       const multi = reports.length > 1;
@@ -1277,6 +1289,13 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
  * record the raw detail the reader used to see is simply gone.
  */
 function reportFailure(error: unknown, logger: Logger | undefined, io: MainIO): number {
+  if (error instanceof SyncBatchError) {
+    for (const report of error.reports) io.out(`${formatSyncSummary(report, true)}\n`);
+    for (const failure of error.failures) {
+      io.err(`cfr-free: Title ${failure.title}: ${failureMessage(failure.error)}\n`);
+    }
+    return EXIT.ERROR;
+  }
   const failure = upstreamFailure(error);
   if (failure !== null) {
     (logger ?? createLogger('error')).error('eCFR request failed', {

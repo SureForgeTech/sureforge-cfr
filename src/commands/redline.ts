@@ -1,3 +1,5 @@
+import { normalizeTitledCitation } from '../core/citations.js';
+import { ServiceError } from '../core/errors.js';
 import { redlineSection, type SectionRedline } from '../core/redline.js';
 import type { Logger } from '../logger.js';
 import { createEcfrApi } from './ensure-index.js';
@@ -24,7 +26,17 @@ export async function runRedlineCommand(
   citation: string,
   title?: number,
 ): Promise<SectionRedline> {
-  return await redlineSection({ ecfr: createEcfrApi(), logger }, fromDate, toDate, citation, title);
+  const selected = title ?? normalizeTitledCitation(citation)?.title;
+  if (selected === undefined) {
+    throw new ServiceError('include the title in the citation or pass --title', 'invalid_input');
+  }
+  return await redlineSection(
+    { ecfr: createEcfrApi(), logger },
+    fromDate,
+    toDate,
+    citation,
+    selected,
+  );
 }
 
 /**

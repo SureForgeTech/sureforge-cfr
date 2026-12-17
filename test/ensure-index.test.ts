@@ -154,7 +154,7 @@ describe('ensureIndex', () => {
   it('fails with guidance when the index is empty and auto-sync is off', async () => {
     const temp = openTempStore({ seed: false });
     try {
-      const config = loadConfig({ CFR_AUTO_SYNC: '0' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '0', CFR_TITLES: '38' });
       await expect(ensureIndex(temp.store, config, createTestLogger())).rejects.toThrow(
         CommandError,
       );
@@ -324,7 +324,7 @@ describe('ensureIndex', () => {
     // failed, and the raw message is developer-facing.
     const temp = openTempStore({ seed: false });
     try {
-      const config = loadConfig({ CFR_AUTO_SYNC: '1' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38' });
       const logger = createTestLogger();
       const failure = ensureIndex(temp.store, config, logger, { createEcfr: offlineEcfr });
       await expect(failure).rejects.toThrow(/could not build the index from eCFR/);
@@ -351,7 +351,7 @@ describe('ensureIndex', () => {
   it('performs the initial sync when the index is empty', async () => {
     const temp = openTempStore({ seed: false });
     try {
-      const config = loadConfig({ CFR_AUTO_SYNC: '1' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38' });
       const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
         createEcfr: workingEcfr,
       });
@@ -365,7 +365,7 @@ describe('ensureIndex', () => {
   it('leaves a fresh index alone', async () => {
     const temp = openTempStore();
     try {
-      const config = loadConfig({ CFR_AUTO_SYNC: '1' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38' });
       // A failing client proves no sync attempt happens on the fresh path.
       const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
         createEcfr: offlineEcfr,
@@ -381,7 +381,7 @@ describe('ensureIndex', () => {
     const temp = openTempStore();
     try {
       seedStale(temp.store);
-      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_MAX_AGE_DAYS: '7' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_MAX_AGE_DAYS: '7', CFR_TITLES: '38' });
       const logger = createTestLogger();
       const freshness = await ensureIndex(temp.store, config, logger, { createEcfr: offlineEcfr });
       expect(freshness).toBe('stale');
@@ -401,7 +401,7 @@ describe('ensureIndex', () => {
     const temp = openTempStore();
     try {
       seedStale(temp.store);
-      const config = loadConfig({ CFR_AUTO_SYNC: '1' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38' });
       const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
         createEcfr: workingEcfr,
       });
@@ -417,7 +417,7 @@ describe('ensureIndex', () => {
     const temp = openTempStore();
     try {
       seedStale(temp.store);
-      const config = loadConfig({ CFR_AUTO_SYNC: '0' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '0', CFR_TITLES: '38' });
       const freshness = await ensureIndex(temp.store, config, createTestLogger());
       expect(freshness).toBe('fresh');
       expect(temp.store.countSections()).toBe(FIXTURE_SECTIONS.length);

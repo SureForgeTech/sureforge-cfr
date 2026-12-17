@@ -48,14 +48,14 @@ function shell(demoNotice: string): string {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <title>cfr-free — Title 38 CFR search</title>
+    <title>SureForge CFR — Search the Code of Federal Regulations</title>
     <link rel="stylesheet" href="/ui.css" />
   </head>
   <body>
     <a class="skip-link" id="skip-link" href="#main">Skip to the main content</a>
     <header class="site-header">
       <h1><a href="#/search">cfr-free</a></h1>
-      <p>Read-only search over the local Title 38 CFR index.</p>
+      <p>Search the local Code of Federal Regulations index.</p>
       <nav class="site-tabs" aria-label="Views">
         <a id="tab-search" href="#/search">Search</a>
         <a id="tab-browse" href="#/browse">Browse</a>
@@ -69,10 +69,13 @@ function shell(demoNotice: string): string {
       ${demoNotice}
       <p id="view-announcer" class="visually-hidden" role="status" aria-live="polite"></p>
       <section id="search-view">
-        <h2 id="search-heading" tabindex="-1">Search Title 38</h2>
+        <h2 id="search-heading" tabindex="-1">Search CFR</h2>
         <form id="search-form">
           <label for="q">Search</label>
           <input id="q" name="q" type="search" autocomplete="off" />
+          <label for="search-title">CFR title</label>
+          <input id="search-title" name="title" type="number" min="1" max="50"
+                 placeholder="All indexed titles" />
           <label for="kind">Kind</label>
           <select id="kind" name="kind">
             <option value="">any</option>
@@ -116,6 +119,11 @@ function shell(demoNotice: string): string {
         <ul id="section-citedby"></ul>
       </section>
       <section id="browse-view" hidden>
+        <form id="browse-form">
+          <label for="browse-title">CFR title to browse</label>
+          <input id="browse-title" name="title" type="number" min="1" max="50" required />
+          <button type="submit">Browse title</button>
+        </form>
         <p id="browse-error" role="status"></p>
         <nav id="browse-crumbs" class="breadcrumb" aria-label="Breadcrumb"></nav>
         <h2 id="browse-heading" tabindex="-1"></h2>
@@ -128,7 +136,7 @@ function shell(demoNotice: string): string {
           <label for="redline-to">To date</label>
           <input id="redline-to" name="to" type="text" inputmode="numeric" autocomplete="off" placeholder="2026-06-01" />
           <label for="redline-citation">Citation</label>
-          <input id="redline-citation" name="citation" type="text" autocomplete="off" placeholder="4.130" />
+          <input id="redline-citation" name="citation" type="text" autocomplete="off" placeholder="e.g. 32 CFR 70.1" />
           <button type="submit">Show redline</button>
         </form>
         <p id="redline-error" role="status"></p>

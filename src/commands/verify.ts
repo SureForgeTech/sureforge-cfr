@@ -117,11 +117,11 @@ export function runVerifyCommand(
   try {
     const reports = store.readSnapshot(() => {
       let titles: number[];
-      if (title === 'all') {
+      if (title === 'all' || title === undefined) {
         titles = store.storeSummary().titles;
         if (titles.length === 0) titles = [DEFAULT_TITLE];
       } else {
-        titles = [title ?? DEFAULT_TITLE];
+        titles = [title];
       }
       return titles.map((t) => verifyOneTitle(store, resolved, t));
     });

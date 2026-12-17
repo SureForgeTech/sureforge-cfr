@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import type { AppConfig } from '../config.js';
 import { CHANGE_LIST_CAP } from '../core/changes.js';
 import { diffIssues, type IssueDiff } from '../core/diff.js';
-import { Store } from '../core/store.js';
+import { DEFAULT_TITLE, Store } from '../core/store.js';
+import { ServiceError } from '../core/errors.js';
 import { CommandError, EXIT } from '../exit-codes.js';
 import type { Logger } from '../logger.js';
 import { createEcfrApi } from './ensure-index.js';
@@ -43,7 +44,14 @@ export async function runDiffCommand(
     // must not adopt an index sync itself would refuse to keep.
     const store = Store.open(config.indexPath);
     try {
-      resolvedTo = store.getMeta('issue_date') ?? undefined;
+      const [only, second] = store.storeSummary().titles;
+      if (title === undefined && second === undefined) title = only;
+      if (title === undefined && second !== undefined) {
+        throw new ServiceError('specify --title for a multi-title index', 'invalid_input');
+      }
+      const key =
+        title === undefined || title === DEFAULT_TITLE ? 'issue_date' : `title.${title}.issue_date`;
+      resolvedTo = store.getMeta(key) ?? undefined;
     } finally {
       store.close();
     }
@@ -54,7 +62,9 @@ export async function runDiffCommand(
       );
     }
   }
-  return await diffIssues({ ecfr: createEcfrApi(), logger }, fromDate, resolvedTo, title);
+  const selected = title ?? (config.titles.length === 1 ? config.titles[0] : undefined);
+  if (selected === undefined) throw new ServiceError('specify --title for diff', 'invalid_input');
+  return await diffIssues({ ecfr: createEcfrApi(), logger }, fromDate, resolvedTo, selected);
 }
 
 /**

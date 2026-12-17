@@ -90,7 +90,7 @@ describe('CFRService.search', () => {
     });
     try {
       const service = new CFRService(temp.store, 7);
-      const result = service.search({ query: 'smc' });
+      const result = service.search({ query: 'smc', title: 38 });
       // The section never spells "smc" — it spells the phrase the synonym
       // stands for, so the term still answered.
       expect(result.hits[0]?.matches).toContain('smc');
@@ -454,7 +454,7 @@ describe('CFRService.browse', () => {
         'part',
       ]);
       // Title 38 browsing is unchanged, and listParts scopes by title.
-      expect(service.browse().node.identifier).toBe('38');
+      expect(service.browse({ title: 38 }).node.identifier).toBe('38');
       expect(service.listParts(12)).toEqual([
         { part: '1026', title: 'Real Estate Settlement Procedures', sections: 1, appendices: 0 },
       ]);
@@ -524,7 +524,7 @@ describe('CFRService.browse', () => {
     const temp = openTempStore({ seed: false });
     try {
       const service = new CFRService(temp.store, 7);
-      expect(() => service.browse()).toThrow(/no structure data/);
+      expect(() => service.browse({ title: 38 })).toThrow(/no structure data/);
     } finally {
       temp.cleanup();
     }
@@ -971,8 +971,8 @@ describe('CFRService phrase and acronym search', () => {
     });
     try {
       const service = new CFRService(temp.store, 7);
-      expect(service.search({ query: 'ptsd' }).hits[0]?.citation).toBe('4.131');
-      expect(service.search({ query: 'ptsd criteria' }).hits[0]?.citation).toBe('4.131');
+      expect(service.search({ query: 'ptsd', title: 38 }).hits[0]?.citation).toBe('4.131');
+      expect(service.search({ query: 'ptsd criteria', title: 38 }).hits[0]?.citation).toBe('4.131');
     } finally {
       temp.cleanup();
     }
@@ -1330,9 +1330,9 @@ describe('CFRService vanished-citation guidance', () => {
     });
     try {
       const service = new CFRService(temp.store, 7);
-      expect(() => service.getSection('4.151')).toThrow(/reserved, removed, or outside Title 38/);
+      expect(() => service.getSection('4.151', 38)).toThrow(/no indexed content.*Title 38/);
       try {
-        service.getSection('4.151');
+        service.getSection('4.151', 38);
       } catch (error) {
         const message = error instanceof Error ? error.message : '';
         expect(message).toContain('ecfr.gov/current/title-38/section-4.151');
@@ -1367,7 +1367,7 @@ describe('CFRService historical-version guidance', () => {
       );
       const search = new CFRService(temp.store, 7).search({ query: 'mental disorder' });
       expect(search.notice).toContain('point-in-time');
-      expect(search.notice).toContain('/on/<YYYY-MM-DD>/title-38/section-<citation>');
+      expect(search.notice).toContain('/on/<YYYY-MM-DD>/title-<title>/section-<citation>');
     } finally {
       temp.cleanup();
     }
@@ -1555,7 +1555,7 @@ describe('CFRService claims shorthand and the title scope', () => {
     const temp = openTwoTitles();
     try {
       const service = new CFRService(temp.store, 7);
-      const in38 = service.search({ query: 'dic' });
+      const in38 = service.search({ query: 'dic', title: 38 });
       expect(in38.hits.map((hit) => hit.citation)).toEqual(['3.5']);
       expect(in38.matchedTerms).toEqual(['dic']);
 

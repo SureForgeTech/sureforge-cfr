@@ -94,7 +94,8 @@ jobs:
             if curl -fsS http://127.0.0.1:8787/health >/dev/null; then break; fi
             sleep 1
           done
-          curl -fsS http://127.0.0.1:8787/health | grep '"status":"ok"'
+          curl -fsS http://127.0.0.1:8787/health \
+            | jq -e '.status == "ready" and .missingTitles == [] and (.indexedTitles | length) == 49'
           curl -fsS http://127.0.0.1:8787/metrics | grep -E '^cfr_free_sections [1-9]'
           curl -fsS 'http://127.0.0.1:8787/api/v1/search?q=mental+disorder&per_page=1' | grep '"citation"'
           # The UI assets are read from disk at startup: a container that
@@ -111,7 +112,7 @@ jobs:
           reply="$(printf '%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"release-smoke","version":"1.0.0"}}}' \
             '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_parts","arguments":{}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_parts","arguments":{"title":38}}}' \
             | timeout 30 docker run --rm -i -v cfr-release-vol:/data cfr-free:release mcp)"
           grep 'Schedule for Rating Disabilities' <<<"$reply" >/dev/null ||
             { printf 'unexpected reply:\n%s\n' "$reply"; exit 1; }
@@ -208,9 +209,9 @@ jobs:
             NOTES="$(git log -1 --pretty='- %s (%h)' "${GITHUB_REF_NAME}")"
           fi
           {
-            echo "## Title 38 CFR (38 C.F.R.) as a local, offline, self-hosted service"
+            echo "## SureForge CFR — all active CFR titles"
             echo
-            echo "Install the packed tarball — no registry, no compiler, no build step:"
+            echo "Install the packed tarball with npm. Dependencies are resolved from the npm registry."
             echo
             echo '```bash'
             echo "npm install -g https://github.com/SureForgeTech/sureforge-cfr/releases/download/${GITHUB_REF_NAME}/cfr-free-${PKG}.tgz"

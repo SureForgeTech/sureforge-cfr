@@ -50,7 +50,7 @@ export async function runSearchCommand(
     }
     let effectiveQuery = query;
     let semanticNotice: string | undefined;
-    if (options.semantic && !readsClaimsShorthand(options.title)) {
+    if (options.semantic && !readsClaimsShorthand(options.title ?? 'all')) {
       // The clinical map names Title 38 diagnostic codes: in another title
       // (or across all of them) its terms would rewrite the query into
       // veterans-benefits language the reader did not ask for.

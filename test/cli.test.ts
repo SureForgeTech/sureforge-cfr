@@ -288,6 +288,12 @@ describe('parseArgs', () => {
     expect(parseArgs(argv)).toEqual({ command: expected });
   });
 
+  it('selects an individual title or the active catalog for sync', () => {
+    expect(parseArgs(['sync', '--title=32'])).toEqual({ command: 'sync', title: 32 });
+    expect(parseArgs(['sync', '--title', 'all'])).toEqual({ command: 'sync', title: 'all' });
+    expect(() => parseArgs(['sync', '--title=0'])).toThrow(/title/);
+  });
+
   it('parses export with its target path', () => {
     expect(parseArgs(['export', './backup.sqlite'])).toEqual({
       command: 'export',
@@ -547,7 +553,7 @@ describe('main', () => {
     const global = commandUsage('diff');
     expect(global).toContain('cfr-free diff <from> [to] [--title N]');
     // The entry's continuation line belongs to the entry.
-    expect(global).toContain("(to defaults to the index's issue date; title defaults to 38)");
+    expect(global).toContain("(to defaults to the selected title's indexed issue date)");
     expect(commandUsage('compare')).toContain('cfr-free compare <from_snapshot> <to_snapshot>');
   });
 
@@ -946,7 +952,7 @@ describe('main', () => {
     // malformed citation is a usage mistake: it is refused before any
     // fetch, so nothing here touches the network.
     const { err, io } = makeIo({ CFR_LOG_LEVEL: 'error' });
-    const code = await main(['historical', '2026-01-01', 'not a citation'], io);
+    const code = await main(['historical', '2026-01-01', 'not a citation', '--title', '38'], io);
     expect(code).toBe(2);
     expect(err.join('')).toContain('not a citation');
   });
@@ -1009,7 +1015,7 @@ describe('main', () => {
       logger,
     );
     try {
-      const code = await main(['diff', '2026-01-01', '2026-06-01'], io);
+      const code = await main(['diff', '2026-01-01', '2026-06-01', '--title', '38'], io);
       expect(code).toBe(1);
       // The reader's line says what happened, and no endpoint.
       expect(err.join('')).toContain('eCFR answered HTTP 400');
@@ -1044,7 +1050,7 @@ describe('main', () => {
       createTestLogger(),
     );
     try {
-      const code = await main(['historical', '2016-06-01', '4.130'], io);
+      const code = await main(['historical', '2016-06-01', '38 CFR 4.130'], io);
       expect(code).toBe(2);
       expect(err.join('')).toContain('its point-in-time archive starts at');
       // No upstream status and no endpoint on the reader's line.
@@ -1066,7 +1072,7 @@ describe('main', () => {
       createTestLogger(),
     );
     try {
-      const code = await main(['sync'], io);
+      const code = await main(['sync', '--title', '38'], io);
       expect(code).toBe(1);
       expect(err.join('')).toContain('could not build the index from eCFR');
       expect(err.join('')).toContain('eCFR answered HTTP 400');
@@ -1193,15 +1199,14 @@ describe('main: sync output', () => {
     try {
       expect(await main(['sync'], io)).toBe(0);
       const printed = out.join('');
-      // Title 38 leads the sync (the product's mission title), then the
-      // remaining titles ascending — the documented multi-title order.
+      // Configured titles sync in numeric order.
       expect(printed).toMatch(
         /title 38: synced 1 sections \+ 1 appendices \(issue date 2026-10-09; no provision changes; \d+ ms; corpus hash [0-9a-f]{64}\)\n/,
       );
       expect(printed).toMatch(
         /title 32: synced 1 sections \+ 0 appendices \(issue date 2026-11-06; no provision changes; \d+ ms; corpus hash [0-9a-f]{64}\)\n/,
       );
-      expect(printed.indexOf('title 38:')).toBeLessThan(printed.indexOf('title 32:'));
+      expect(printed.indexOf('title 32:')).toBeLessThan(printed.indexOf('title 38:'));
       // Both titles' rows are in the one index file, each under its own
       // authority — the Title 38 rows did not wipe the Title 32 ones.
       const store = Store.open(path.join(dir, 'index.sqlite'));
@@ -1324,7 +1329,7 @@ describe('main: diff output', () => {
       CFR_LOG_LEVEL: 'error',
     });
     try {
-      const code = await main(['diff', DIFF_FROM, DIFF_TO], io);
+      const code = await main(['diff', DIFF_FROM, DIFF_TO, '--title', '38'], io);
       expect(code).toBe(0);
       expect(out.join('')).toContain(
         `1 changed, 1 added, 0 removed between ${DIFF_FROM} and ${DIFF_TO}`,
@@ -1346,7 +1351,7 @@ describe('main: diff output', () => {
       CFR_LOG_LEVEL: 'error',
     });
     try {
-      expect(await main(['diff', DIFF_FROM, DIFF_TO], io)).toBe(0);
+      expect(await main(['diff', DIFF_FROM, DIFF_TO, '--title', '38'], io)).toBe(0);
       const text = out.join('');
       expect(text).toContain(`no provision changes between ${DIFF_FROM} and ${DIFF_TO}`);
       // The change view states the limit on what the dates mean, on the
@@ -1477,7 +1482,7 @@ describe('main: redline output', () => {
       CFR_LOG_LEVEL: 'error',
     });
     try {
-      const code = await main(['redline', DIFF_FROM, DIFF_TO, '4.125'], io);
+      const code = await main(['redline', DIFF_FROM, DIFF_TO, '38 CFR 4.125'], io);
       expect(code).toBe(0);
       expect(out.join('')).toBe(
         [
@@ -1512,7 +1517,7 @@ describe('main: redline output', () => {
       CFR_LOG_LEVEL: 'error',
     });
     try {
-      const code = await main(['redline', DIFF_FROM, DIFF_TO, '4.130'], io);
+      const code = await main(['redline', DIFF_FROM, DIFF_TO, '38 CFR 4.130'], io);
       expect(code).toBe(0);
       expect(out.join('')).toBe(
         [
@@ -1540,7 +1545,7 @@ describe('main: redline output', () => {
       CFR_LOG_LEVEL: 'error',
     });
     try {
-      const code = await main(['redline', DIFF_FROM, DIFF_TO, '4.999'], io);
+      const code = await main(['redline', DIFF_FROM, DIFF_TO, '38 CFR 4.999'], io);
       expect(code).toBe(1);
       expect(out.join('')).toBe('');
       expect(err.join('')).toContain('4.999');
@@ -1968,7 +1973,9 @@ describe('vibe coder pack cli commands', () => {
   });
 
   it('parses search --semantic and executes clinical expansion', async () => {
-    expect(parseArgs(['search', '--demo', '--semantic', 'ringing in ears'])).toEqual({
+    expect(
+      parseArgs(['search', '--demo', '--semantic', '--title', '38', 'ringing in ears']),
+    ).toEqual({
       command: 'search',
       query: 'ringing in ears',
       json: false,
@@ -1976,9 +1983,13 @@ describe('vibe coder pack cli commands', () => {
       perPage: 10,
       demo: true,
       semantic: true,
+      title: 38,
     });
     const { out, err, io } = makeIo();
-    const code = await main(['search', '--demo', '--semantic', 'ringing in ears'], io);
+    const code = await main(
+      ['search', '--demo', '--semantic', '--title', '38', 'ringing in ears'],
+      io,
+    );
     expect(code).toBe(0);
     expect(out.join('')).toContain('38 C.F.R. § 4.87');
     expect(out.join('')).toContain('clinical semantic mapping: Tinnitus');

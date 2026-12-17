@@ -195,7 +195,7 @@ describe('runVerifyCommand', () => {
       temp.store.setMeta('corpus_hash', emptyCorpusHash);
 
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-      expect(runVerifyCommand(config, createTestLogger())).toMatchObject([
+      expect(runVerifyCommand(config, createTestLogger(), undefined, 38)).toMatchObject([
         {
           title: 38,
           sections: 0,
