@@ -472,14 +472,19 @@ paths:
           schema: { type: string }
         - name: title
           in: query
+          required: false
+          description: 'CFR title number (1-50). Required when the title cannot be inferred.'
           schema: { type: integer, minimum: 1, maximum: 50 }
-          description: CFR title to browse. Required when the index contains more than one title.
         - name: subtitle
           in: query
-          schema: { type: string }
+          required: false
+          description: 'Subtitle identifier (for titles that use subtitles).'
+          schema: { type: string, minLength: 1, maxLength: 20 }
         - name: subchapter
           in: query
-          schema: { type: string }
+          required: false
+          description: 'Subchapter identifier (for chapters that use subchapters).'
+          schema: { type: string, minLength: 1, maxLength: 20 }
         - name: chapter
           in: query
           description: Chapter identifier (1–20 chars).
@@ -516,14 +521,19 @@ paths:
           schema: { type: string }
         - name: title
           in: query
+          required: false
+          description: 'CFR title number (1-50). Required when the title cannot be inferred.'
           schema: { type: integer, minimum: 1, maximum: 50 }
-          description: CFR title to browse. Required when the index contains more than one title.
         - name: subtitle
           in: query
-          schema: { type: string }
+          required: false
+          description: 'Subtitle identifier (for titles that use subtitles).'
+          schema: { type: string, minLength: 1, maxLength: 20 }
         - name: subchapter
           in: query
-          schema: { type: string }
+          required: false
+          description: 'Subchapter identifier (for chapters that use subchapters).'
+          schema: { type: string, minLength: 1, maxLength: 20 }
         - name: chapter
           in: query
           description: Chapter identifier (1–20 chars).
@@ -570,7 +580,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'CFR title number (1-50). Omit for Title 38.'
+          description: 'CFR title number (1-50). Required when the title cannot be inferred.'
           schema: { type: integer, minimum: 1, maximum: 50 }
     head:
       summary: Headers-only diff probe
@@ -597,7 +607,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'CFR title number (1-50). Omit for Title 38.'
+          description: 'CFR title number (1-50). Required when the title cannot be inferred.'
           schema: { type: integer, minimum: 1, maximum: 50 }
   /api/v1/redline:
     # source: src/titan/http-server.ts#dispatch
@@ -635,7 +645,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'CFR title number (1-50). Omit for Title 38.'
+          description: 'CFR title number (1-50). Required when the title cannot be inferred.'
           schema: { type: integer, minimum: 1, maximum: 50 }
     head:
       summary: Headers-only redline probe
@@ -668,7 +678,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'CFR title number (1-50). Omit for Title 38.'
+          description: 'CFR title number (1-50). Required when the title cannot be inferred.'
           schema: { type: integer, minimum: 1, maximum: 50 }
   /api/v1/vibe/combine:
     # source: src/titan/http-server.ts#dispatch (router), handleVibeCombine
@@ -812,7 +822,6 @@ components:
       required:
         - status
         - summaryTitle
-        - indexedTitles
         - missingTitles
         - issueDate
         - syncedAt
@@ -824,6 +833,7 @@ components:
         - structureDrift
         - lastChanges
         - corpusHash
+        - titles
       properties:
         status:
           {
@@ -833,7 +843,6 @@ components:
           }
         summaryTitle:
           { type: integer, description: Title described by the freshness and receipt fields. }
-        indexedTitles: { type: array, items: { type: integer } }
         missingTitles:
           {
             type: array,
@@ -861,6 +870,23 @@ components:
           oneOf:
             - $ref: '#/components/schemas/SyncChanges'
             - type: 'null'
+        titles:
+          type: array
+          description: 'Per-title freshness/count breakdown (additive).'
+          items:
+            type: object
+            required:
+              [title, issueDate, syncedAt, sections, appendices, stale, structureDrift, corpusHash]
+            properties:
+              title: { type: integer }
+              issueDate: { type: [string, 'null'] }
+              syncedAt: { type: [string, 'null'] }
+              sections: { type: integer }
+              appendices: { type: integer }
+              stale: { type: boolean }
+              structureDrift: { type: [boolean, 'null'] }
+              corpusHash: { type: [string, 'null'] }
+            additionalProperties: false
       additionalProperties: false
     SyncChanges:
       type: object

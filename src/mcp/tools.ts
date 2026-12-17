@@ -195,9 +195,19 @@ const browseOutputSchema = z.object({
   children: z.array(structureEntrySchema),
 });
 
+const titleStatusSchema = z.object({
+  title: z.number(),
+  issueDate: z.string().nullable(),
+  syncedAt: z.string().nullable(),
+  sections: z.number(),
+  appendices: z.number(),
+  stale: z.boolean(),
+  structureDrift: z.boolean().nullable(),
+  corpusHash: z.string().nullable(),
+});
+
 const statusOutputSchema = z.object({
   summaryTitle: z.number(),
-  indexedTitles: z.array(z.number()),
   missingTitles: z.array(z.number()),
   issueDate: z.string().nullable(),
   syncedAt: z.string().nullable(),
@@ -223,6 +233,7 @@ const statusOutputSchema = z.object({
       recordedAt: z.string(),
     })
     .nullable(),
+  titles: z.array(titleStatusSchema).optional(),
 });
 
 const listPartsOutputSchema = z.object({
@@ -241,6 +252,17 @@ const healthOutputSchema = z.object({
   issueDate: z.string().nullable(),
   syncedAt: z.string().nullable(),
   stale: z.boolean(),
+  titles: z
+    .array(
+      z.object({
+        title: z.number(),
+        status: z.enum(['empty', 'degraded', 'stale', 'ready']),
+        issueDate: z.string().nullable(),
+        syncedAt: z.string().nullable(),
+        stale: z.boolean(),
+      }),
+    )
+    .optional(),
 });
 
 const dateArgSchema = z
@@ -588,53 +610,86 @@ export function registerTools(
       }),
   );
 
-  server.registerTool(
-    'browse_title38',
-    {
-      title: 'Browse the CFR structure',
-      description:
-        'Navigate a CFR title hierarchy and list what exists at a level. The legacy tool name selects Title 38 when no title is supplied. ' +
-        'With no arguments, returns the chapters. Use this to discover valid parts/subparts before searching. ' +
-        'Most sections live inside a subject group: pass the subject_group identifier you saw in a ' +
-        'previous response to list the sections it holds. ' +
-        UNTRUSTED_DATA_NOTE,
-      inputSchema: {
-        title: z.number().int().min(1).max(50).optional(),
-        subtitle: z.string().max(20).optional(),
-        subchapter: z.string().max(20).optional(),
-        chapter: z.string().max(20).optional().describe('chapter identifier, e.g. "I"'),
-        part: z.string().max(20).optional().describe('part number, e.g. "4"'),
-        subpart: z.string().max(20).optional().describe('subpart letter, e.g. "B" (requires part)'),
-        subject_group: z
-          .string()
-          .max(40)
-          .optional()
-          .describe('subject-group identifier, e.g. "ECFRd158704dcab040e" (requires part)'),
-      },
-      outputSchema: browseOutputSchema,
-      annotations: READ_ONLY_ANNOTATIONS,
+  const browseTool = {
+    title: 'Browse the CFR structure',
+    description:
+      'Navigate a CFR title hierarchy (title → subtitle/chapter → subchapter/part → subpart → subject group) and list what exists at a level. ' +
+      'Select the title when the index contains more than one title. ' +
+      'Use this to discover valid parts/subparts before searching. ' +
+      'Most sections live inside a subject group: pass the subject_group identifier you saw in a ' +
+      'previous response to list the sections it holds. ' +
+      UNTRUSTED_DATA_NOTE,
+    inputSchema: {
+      title: z
+        .number()
+        .int()
+        .min(1)
+        .max(50)
+        .optional()
+        .describe('CFR title number (1-50). Select a title if the index has more than one.'),
+      subtitle: z
+        .string()
+        .max(20)
+        .optional()
+        .describe('subtitle identifier (when the title uses subtitles)'),
+      subchapter: z
+        .string()
+        .max(20)
+        .optional()
+        .describe('subchapter identifier (when the chapter uses subchapters)'),
+      chapter: z.string().max(20).optional().describe('chapter identifier, e.g. "I"'),
+      part: z.string().max(20).optional().describe('part number, e.g. "4"'),
+      subpart: z.string().max(20).optional().describe('subpart letter, e.g. "B" (requires part)'),
+      subject_group: z
+        .string()
+        .max(40)
+        .optional()
+        .describe('subject-group identifier, e.g. "ECFRd158704dcab040e" (requires part)'),
     },
-    async (args) =>
-      runTool(logger, 'browse_title38', async () => {
-        const response = service.browse({
-          title: args.title ?? 38,
-          subtitle: args.subtitle,
-          subchapter: args.subchapter,
-          chapter: args.chapter,
-          part: args.part,
-          subpart: args.subpart,
-          subjgrp: args.subject_group,
-        });
-        const structuredContent: BrowseOutput = {
-          node: response.node,
-          path: [...response.path],
-          children: [...response.children],
-        };
-        return {
-          content: [{ type: 'text', text: renderToolText(structuredContent) }],
-          structuredContent,
-        };
-      }),
+    outputSchema: browseOutputSchema,
+    annotations: READ_ONLY_ANNOTATIONS,
+  } as const;
+
+  const browseHandler = async (
+    name: string,
+    args: {
+      title?: number | undefined;
+      subtitle?: string | undefined;
+      subchapter?: string | undefined;
+      chapter?: string | undefined;
+      part?: string | undefined;
+      subpart?: string | undefined;
+      subject_group?: string | undefined;
+    },
+  ) =>
+    runTool(logger, name, async () => {
+      const response = service.browse({
+        title: args.title ?? (name === 'browse_title38' ? 38 : undefined),
+        ...(args.subtitle === undefined ? {} : { subtitle: args.subtitle }),
+        ...(args.subchapter === undefined ? {} : { subchapter: args.subchapter }),
+        ...(args.chapter === undefined ? {} : { chapter: args.chapter }),
+        ...(args.part === undefined ? {} : { part: args.part }),
+        ...(args.subpart === undefined ? {} : { subpart: args.subpart }),
+        ...(args.subject_group === undefined ? {} : { subjgrp: args.subject_group }),
+      });
+      const structuredContent: BrowseOutput = {
+        node: response.node,
+        path: [...response.path],
+        children: [...response.children],
+      };
+      return {
+        content: [{ type: 'text', text: renderToolText(structuredContent) }],
+        structuredContent,
+      };
+    });
+
+  server.registerTool('browse_title38', browseTool, (args) =>
+    browseHandler('browse_title38', args),
+  );
+  server.registerTool(
+    'browse_cfr',
+    { ...browseTool, title: 'Browse the CFR structure (multi-title)' },
+    (args) => browseHandler('browse_cfr', args),
   );
 
   server.registerTool(
@@ -656,6 +711,7 @@ export function registerTools(
         const status = service.status();
         const result: StatusOutput = {
           ...status,
+          titles: status.titles?.map((t) => ({ ...t })),
           lastChanges:
             status.lastChanges === null
               ? null
@@ -678,16 +734,24 @@ export function registerTools(
     {
       title: 'List CFR parts in the local index',
       description:
-        'Enumerate parts for a CFR title present in the local index, with each part’s structure-tree title ' +
+        'Enumerate every CFR part present in the local index for a selected CFR title, with its structure-tree title ' +
         'and section/appendix counts. Use this to discover which parts are searchable. ' +
         UNTRUSTED_DATA_NOTE,
-      inputSchema: { title: z.number().int().min(1).max(50).optional() },
+      inputSchema: {
+        title: z
+          .number()
+          .int()
+          .min(1)
+          .max(50)
+          .optional()
+          .describe('CFR title number (1-50). Select a title if the index has more than one.'),
+      },
       outputSchema: listPartsOutputSchema,
       annotations: READ_ONLY_ANNOTATIONS,
     },
-    async ({ title }) =>
+    async (args) =>
       runTool(logger, 'list_parts', async () => {
-        const parts = service.listParts(title);
+        const parts = service.listParts(args.title);
         const structuredContent: ListPartsOutput = {
           parts: parts.map((row) => ({ ...row })),
         };
@@ -712,7 +776,11 @@ export function registerTools(
     },
     async () =>
       runTool(logger, 'health', async () => {
-        const structuredContent: HealthOutput = service.health();
+        const health = service.health();
+        const structuredContent: HealthOutput = {
+          ...health,
+          titles: health.titles?.map((t) => ({ ...t })),
+        };
         return {
           content: [{ type: 'text', text: renderToolText(structuredContent) }],
           structuredContent,

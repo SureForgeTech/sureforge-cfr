@@ -427,8 +427,9 @@ function handleBrowse(
   res: http.ServerResponse,
   url: URL,
 ): void {
+  const titleParam = url.searchParams.get('title');
   const result = service.browse({
-    title: parseOptionalInt(url.searchParams.get('title')),
+    title: titleParam === null || titleParam === '' ? undefined : Number(titleParam),
     subtitle: url.searchParams.get('subtitle') ?? undefined,
     subchapter: url.searchParams.get('subchapter') ?? undefined,
     chapter: url.searchParams.get('chapter') ?? undefined,
@@ -616,6 +617,17 @@ function renderMetrics(service: CFRService, disk?: () => DiskSnapshot | null): s
       '1 when parsed counts differ from the structure tree, else 0.',
       status.structureDrift ? 1 : 0,
     );
+  }
+  for (const t of status.titles ?? []) {
+    const labels = `{title="${t.title}"}`;
+    out += `# HELP cfr_free_title_sections Indexed sections in the local index for a CFR title.\n# TYPE cfr_free_title_sections gauge\ncfr_free_title_sections${labels} ${t.sections}\n`;
+    out += `# HELP cfr_free_title_appendices Indexed appendices in the local index for a CFR title.\n# TYPE cfr_free_title_appendices gauge\ncfr_free_title_appendices${labels} ${t.appendices}\n`;
+    out += `# HELP cfr_free_title_stale 1 when the title index is older than cfr_free_max_age_days, else 0.\n# TYPE cfr_free_title_stale gauge\ncfr_free_title_stale${labels} ${t.stale ? 1 : 0}\n`;
+    out += `# HELP cfr_free_title_issue_date_timestamp_seconds eCFR issue date of the indexed title as Unix seconds (0 when unknown).\n# TYPE cfr_free_title_issue_date_timestamp_seconds gauge\ncfr_free_title_issue_date_timestamp_seconds${labels} ${toEpochSeconds(t.issueDate)}\n`;
+    out += `# HELP cfr_free_title_synced_at_timestamp_seconds Last successful sync for the title as Unix seconds (0 when unknown).\n# TYPE cfr_free_title_synced_at_timestamp_seconds gauge\ncfr_free_title_synced_at_timestamp_seconds${labels} ${toEpochSeconds(t.syncedAt)}\n`;
+    if (t.structureDrift !== null) {
+      out += `# HELP cfr_free_title_structure_drift 1 when parsed counts differ from the structure tree, else 0.\n# TYPE cfr_free_title_structure_drift gauge\ncfr_free_title_structure_drift${labels} ${t.structureDrift ? 1 : 0}\n`;
+    }
   }
   const diskSnapshot = disk?.() ?? null;
   if (diskSnapshot !== null) {

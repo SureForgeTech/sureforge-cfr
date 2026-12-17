@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { ProtocolError, ProtocolErrorCode, type McpServer } from '@modelcontextprotocol/server';
+import {
+  ProtocolError,
+  ProtocolErrorCode,
+  ResourceTemplate,
+  type McpServer,
+} from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import type { Logger } from '../logger.js';
 import { CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
@@ -134,6 +139,29 @@ export function registerResources(server: McpServer, service: CFRService, logger
         return jsonContents(uri, section);
       } catch (error) {
         logger.error('resource title38-definitions failed', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+        throw new ProtocolError(ProtocolErrorCode.InternalError, clientSafeMessage(error));
+      }
+    },
+  );
+
+  server.registerResource(
+    'title-parts',
+    new ResourceTemplate('cfr://title/{title}/parts', { list: undefined }),
+    {
+      title: 'Parts in a CFR title',
+      description:
+        'JSON list of every CFR part present in the local index for a title, with structure titles and section/appendix counts.',
+      mimeType: 'application/json',
+    },
+    async (uri, variables) => {
+      try {
+        const raw = Array.isArray(variables.title) ? variables.title[0] : variables.title;
+        const title = Number(raw);
+        return jsonContents(uri, { title, parts: service.listParts(title) });
+      } catch (error) {
+        logger.error('resource title-parts failed', {
           message: error instanceof Error ? error.message : String(error),
         });
         throw new ProtocolError(ProtocolErrorCode.InternalError, clientSafeMessage(error));

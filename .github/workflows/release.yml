@@ -95,7 +95,7 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:8787/health \
-            | jq -e '.status == "ready" and .missingTitles == [] and (.indexedTitles | length) == 49'
+            | jq -e '.status == "ready" and .missingTitles == [] and (.titles | length) == 49'
           curl -fsS http://127.0.0.1:8787/metrics | grep -E '^cfr_free_sections [1-9]'
           curl -fsS 'http://127.0.0.1:8787/api/v1/search?q=mental+disorder&per_page=1' | grep '"citation"'
           # The UI assets are read from disk at startup: a container that

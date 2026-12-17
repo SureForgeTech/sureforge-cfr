@@ -307,9 +307,19 @@ export interface SectionDetail {
   readonly demo: boolean;
 }
 
+export interface TitleIndexStatus {
+  readonly title: number;
+  readonly issueDate: string | null;
+  readonly syncedAt: string | null;
+  readonly sections: number;
+  readonly appendices: number;
+  readonly stale: boolean;
+  readonly structureDrift: boolean | null;
+  readonly corpusHash: string | null;
+}
+
 export interface IndexStatus {
   readonly summaryTitle: number;
-  readonly indexedTitles: number[];
   readonly missingTitles: number[];
   readonly issueDate: string | null;
   readonly syncedAt: string | null;
@@ -328,6 +338,8 @@ export interface IndexStatus {
    * before the receipt existed.
    */
   readonly corpusHash: string | null;
+  /** Per-title freshness/count breakdown (additive; includes the default title). */
+  readonly titles?: readonly TitleIndexStatus[];
 }
 
 /** Coarse readiness enum for MCP clients gating queries on one call. */
@@ -336,6 +348,14 @@ export interface HealthReport {
   readonly issueDate: string | null;
   readonly syncedAt: string | null;
   readonly stale: boolean;
+  /** Per-title readiness/freshness breakdown (additive). */
+  readonly titles?: readonly {
+    readonly title: number;
+    readonly status: 'empty' | 'degraded' | 'stale' | 'ready';
+    readonly issueDate: string | null;
+    readonly syncedAt: string | null;
+    readonly stale: boolean;
+  }[];
 }
 
 /** One part present in the local index. */
@@ -1145,24 +1165,42 @@ export class CFRService {
     // a concurrent sync (store.ts names this hazard where storeSummary
     // documents it) or health reports spurious structure drift.
     return this.store.readSnapshot(() => {
-      const { titles } = this.store.storeSummary();
-      const title = titles.includes(this.statusTitle)
+      const indexed = this.store.storeSummary().titles;
+      const title = indexed.includes(this.statusTitle)
         ? this.statusTitle
-        : (titles[0] ?? this.statusTitle);
+        : (indexed[0] ?? this.statusTitle);
       const prefix = title === DEFAULT_TITLE ? '' : `title.${title}.`;
       const sections = this.store.countSections(title);
+      const titles = indexed.map((title) => {
+        const counts = this.store.countProvisions(title);
+        const titleSections = counts.sections;
+        const titleAppendices = counts.appendices;
+        const freshness = this.indexFreshness(title);
+        return {
+          title,
+          issueDate: freshness.issueDate,
+          syncedAt: freshness.syncedAt,
+          sections: titleSections,
+          appendices: titleAppendices,
+          stale: freshness.stale,
+          structureDrift: this.structureDrift(titleSections + titleAppendices, title),
+          corpusHash:
+            this.store.getMeta(`title.${title}.corpus_hash`) ??
+            (title === DEFAULT_TITLE ? this.store.getMeta('corpus_hash') : null),
+        };
+      });
       return {
         summaryTitle: title,
-        indexedTitles: titles,
         missingTitles:
-          this.configuredTitles?.filter((configured) => !titles.includes(configured)) ?? [],
+          this.configuredTitles?.filter((configured) => !indexed.includes(configured)) ?? [],
         ...this.indexFreshness(title),
         sections,
         appendices: Number(this.store.getMeta(prefix + 'appendices_count') ?? '0'),
         parserVersion: this.store.getMeta(prefix + 'parser_version'),
-        structureDrift: this.structureDrift(sections, prefix),
+        structureDrift: this.structureDrift(sections, title),
         lastChanges: this.lastChanges(prefix),
         corpusHash: this.store.getMeta(prefix + 'corpus_hash'),
+        titles,
       };
     });
   }
@@ -1239,20 +1277,38 @@ export class CFRService {
    */
   health(): HealthReport {
     const status = this.status();
+    const titles = status.titles ?? [];
     const incomplete = status.missingTitles.length > 0;
+    const stale = status.stale || titles.some((item) => item.stale);
     const state: HealthReport['status'] =
-      status.indexedTitles.length === 0
+      titles.length === 0
         ? 'empty'
-        : incomplete || status.structureDrift === true
+        : incomplete ||
+            status.structureDrift === true ||
+            titles.some((item) => item.structureDrift === true)
           ? 'degraded'
-          : status.stale
+          : stale
             ? 'stale'
             : 'ready';
     return {
       status: state,
       issueDate: status.issueDate,
       syncedAt: status.syncedAt,
-      stale: status.stale,
+      stale,
+      titles: titles.map((t) => ({
+        title: t.title,
+        status:
+          t.sections + t.appendices === 0
+            ? 'empty'
+            : t.structureDrift === true
+              ? 'degraded'
+              : t.stale
+                ? 'stale'
+                : 'ready',
+        issueDate: t.issueDate,
+        syncedAt: t.syncedAt,
+        stale: t.stale,
+      })),
     };
   }
 
@@ -1261,9 +1317,13 @@ export class CFRService {
    * recorded at sync time. Null when an old index predates the expectation
    * meta. Catches both parse drift (warned at sync) and vanished rows.
    */
-  private structureDrift(sections: number, prefix: string): boolean | null {
-    const expectedSectionsRaw = this.store.getMeta(prefix + 'structure_expected_sections');
-    const expectedAppendicesRaw = this.store.getMeta(prefix + 'structure_expected_appendices');
+  private structureDrift(sections: number, title: number = DEFAULT_TITLE): boolean | null {
+    const expectedSectionsRaw =
+      this.store.getMeta(`title.${title}.structure_expected_sections`) ??
+      (title === DEFAULT_TITLE ? this.store.getMeta('structure_expected_sections') : null);
+    const expectedAppendicesRaw =
+      this.store.getMeta(`title.${title}.structure_expected_appendices`) ??
+      (title === DEFAULT_TITLE ? this.store.getMeta('structure_expected_appendices') : null);
     if (expectedSectionsRaw === null || expectedAppendicesRaw === null) return null;
     const expectedSections = Number(expectedSectionsRaw);
     const expectedAppendices = Number(expectedAppendicesRaw);
