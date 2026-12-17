@@ -718,8 +718,12 @@ describe('MCP server (in-memory transport)', () => {
     });
     const text = (result.messages[0]?.content as { text?: string }).text ?? '';
     expect(text).toContain('PTSD rating criteria');
-    expect(text).toContain('CFR part 4');
+    expect(text).toContain('CFR part 4 of Title 38');
     expect(text).toContain('4.130');
+    expect(text).toContain('pass title: 38 to the applicable section tool');
+    expect(text).toContain('search_regulations using title: 38');
+    expect(text).toContain('get_section and title: 38');
+    expect(text).toContain('get_section_at with title: 38');
     expect(text).toContain('verbatim');
     expect(text).toContain('references[]');
     expect(text).toContain('sourceUrlAtIndexDate (when present) and issueDate');

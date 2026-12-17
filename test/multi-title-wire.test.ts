@@ -1024,6 +1024,51 @@ describe('part-scoped records (round trip, candidates, verification gap)', () =>
     });
   }
 
+  it('follows part-scoped browse identifiers to the index records they select', async () => {
+    const temp = partScopedStore();
+    temp.store.setMeta(
+      'title.14.structure_json',
+      JSON.stringify({
+        type: 'title',
+        identifier: '14',
+        label: 'Title 14',
+        children: [
+          {
+            type: 'chapter',
+            identifier: 'I',
+            label: 'Chapter I',
+            children: ['91', '92'].map((identifier) => ({
+              type: 'part',
+              identifier,
+              label: `Part ${identifier}`,
+              children: [
+                { type: 'appendix', identifier: 'SFAR No. 97', label: 'SFAR No. 97', children: [] },
+              ],
+            })),
+          },
+        ],
+      }),
+    );
+    const server = await serve(temp);
+    try {
+      for (const part of ['91', '92']) {
+        const response = await fetch(`${server.url}/api/v1/browse?title=14&chapter=I&part=${part}`);
+        expect(response.status).toBe(200);
+        const browse = (await response.json()) as { children: Array<{ identifier: string }> };
+        const identifier = browse.children[0]?.identifier;
+        expect(identifier).toBe(`SFAR No. 97 (part ${part})`);
+        const section = await fetch(
+          `${server.url}/api/v1/sections/${encodeURIComponent(`14 CFR ${identifier}`)}`,
+        );
+        expect(section.status).toBe(200);
+        expect(await section.json()).toMatchObject({ title: 14, part, citation: identifier });
+      }
+    } finally {
+      await server.close();
+      temp.cleanup();
+    }
+  });
+
   /** The code and message a read threw, so a test can assert both. */
   function readError(run: () => unknown): { code: string; message: string } {
     try {

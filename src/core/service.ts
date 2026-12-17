@@ -1135,7 +1135,7 @@ export class CFRService {
     } catch {
       throw new ServiceError('stored structure is unreadable — run `cfr-free sync`', 'not_found');
     }
-    return browseStructure(structure, {
+    const result = browseStructure(structure, {
       subtitle: parsed.data.subtitle,
       subchapter: parsed.data.subchapter,
       chapter: parsed.data.chapter,
@@ -1143,6 +1143,16 @@ export class CFRService {
       subpart: parsed.data.subpart,
       subjgrp: parsed.data.subjgrp,
     });
+    const part = parsed.data.part;
+    if (part === undefined) return result;
+    return {
+      ...result,
+      children: result.children.map((entry) => {
+        if (entry.type !== 'section' && entry.type !== 'appendix') return entry;
+        const scoped = `${entry.identifier} (part ${part})`;
+        return this.store.hasSection(scoped, title) ? { ...entry, identifier: scoped } : entry;
+      }),
+    };
   }
 
   /** Resolve a single-title operation without silently preferring one authority. */

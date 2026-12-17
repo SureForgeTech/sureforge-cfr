@@ -148,9 +148,14 @@ function parseTitles(raw: string | undefined): readonly number[] {
   return [...new Set(titles)].sort((a, b) => a - b);
 }
 
-/** Run enabled titles in catalog order. */
-export function titleSyncOrder(titles: readonly number[]): readonly number[] {
-  return [...titles].sort((a, b) => a - b);
+/** Keep the legacy Title 38 priority for explicit lists. */
+export function titleSyncOrder(
+  titles: readonly number[],
+  useCatalogOrder = false,
+): readonly number[] {
+  const sorted = [...titles].sort((a, b) => a - b);
+  if (useCatalogOrder || !sorted.includes(DEFAULT_TITLE)) return sorted;
+  return [DEFAULT_TITLE, ...sorted.filter((title) => title !== DEFAULT_TITLE)];
 }
 
 /**

@@ -1199,14 +1199,14 @@ describe('main: sync output', () => {
     try {
       expect(await main(['sync'], io)).toBe(0);
       const printed = out.join('');
-      // Configured titles sync in numeric order.
+      // Explicit lists keep the original Title 38 priority.
       expect(printed).toMatch(
         /title 38: synced 1 sections \+ 1 appendices \(issue date 2026-10-09; no provision changes; \d+ ms; corpus hash [0-9a-f]{64}\)\n/,
       );
       expect(printed).toMatch(
         /title 32: synced 1 sections \+ 0 appendices \(issue date 2026-11-06; no provision changes; \d+ ms; corpus hash [0-9a-f]{64}\)\n/,
       );
-      expect(printed.indexOf('title 32:')).toBeLessThan(printed.indexOf('title 38:'));
+      expect(printed.indexOf('title 38:')).toBeLessThan(printed.indexOf('title 32:'));
       // Both titles' rows are in the one index file, each under its own
       // authority — the Title 38 rows did not wipe the Title 32 ones.
       const store = Store.open(path.join(dir, 'index.sqlite'));

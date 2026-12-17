@@ -54,14 +54,14 @@ export async function runSyncCommand(
     if (selected === 'all') store.saveActiveTitleCatalog(titles);
     const reports: SyncReport[] = [];
     const failures: TitleSyncFailure[] = [];
-    for (const title of titleSyncOrder(titles)) {
+    for (const title of titleSyncOrder(titles, selected === 'all')) {
       // No next step: the reader IS `cfr-free sync`, so telling them to run
       // `cfr-free sync` again would be circular. The advice that comes with
       // the failure says what to do instead.
       try {
         reports.push(await syncWithGuidance({ ecfr, store, logger, title }, logger, ''));
       } catch (error) {
-        if (selected !== 'all') throw error;
+        if (selected !== 'all' && titles.length === 1) throw error;
         failures.push({ title, error });
       }
     }

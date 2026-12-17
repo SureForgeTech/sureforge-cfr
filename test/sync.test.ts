@@ -1014,6 +1014,21 @@ describe('sync command title selection', () => {
     }
   });
 
+  it('reports partial progress for an explicit multi-title list', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '32,38' });
+      await expect(
+        runSyncCommand(config, createTestLogger(), {
+          createEcfr: () => makeEcfr(makeTitleFetch({ failTitle32Full: true })),
+        }),
+      ).rejects.toMatchObject({ reports: [{ title: 38 }], failures: [{ title: 32 }] });
+      expect(temp.store.storeSummary().titles).toEqual([38]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('skips reserved titles and reports failures with completed titles', async () => {
     const temp = openTempStore({ seed: false });
     try {

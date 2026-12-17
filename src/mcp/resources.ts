@@ -256,12 +256,15 @@ export function registerResources(server: McpServer, service: CFRService, logger
       },
     },
     (args) => {
-      const scope = args.part === undefined ? 'all of Title 38' : `CFR part ${args.part}`;
+      const scope =
+        args.part === undefined
+          ? `all of Title ${DEFAULT_TITLE}`
+          : `CFR part ${args.part} of Title ${DEFAULT_TITLE}`;
       const anchor =
         args.citation === undefined
           ? ''
           : `${dataArg('citation', args.citation)}\n` +
-            '0. Start with the known governing citation above.\n';
+            `0. Start with the known governing citation above. For this claim workflow, pass title: ${DEFAULT_TITLE} to the applicable section tool.\n`;
       return {
         messages: [
           {
@@ -273,15 +276,15 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 `${dataArg('issue', args.issue)}\n\n` +
                 anchor +
                 '1. Call health; if the status is not "ready", say so before concluding anything.\n' +
-                '2. Locate the governing criteria with search_regulations — try both the office ' +
+                `2. Locate the governing criteria with search_regulations using title: ${DEFAULT_TITLE}. Try both the office ` +
                 'shorthand (acronyms like PTSD/TDIU/SMC) and the spelled-out regulatory language; ' +
                 'wrap exact regulatory language in "quotes" to search it as a phrase.\n' +
-                '3. For current-text questions, read the candidates with get_section. Follow ' +
+                `3. For current-text questions, read the candidates with get_section and title: ${DEFAULT_TITLE}. Follow ` +
                 'references[] that bear on the issue and cite each provision with its returned ' +
                 'sourceUrlAtIndexDate (when present) and issueDate.\n' +
                 '4. For date-sensitive questions, ask for the applicable date if it is missing. ' +
                 'Use the index only to find candidate citations. Read each relevant provision ' +
-                'using get_section_at and quote and cite only from a successful dated read ' +
+                `using get_section_at with title: ${DEFAULT_TITLE} and quote and cite only from a successful dated read ` +
                 'with its returned sourceUrlAtRequestedDate. A requested date selects a revision; ' +
                 'it does not establish an amendment effective date. If a dated read is ' +
                 'unavailable or the dated response omits the operative text, say the requested ' +

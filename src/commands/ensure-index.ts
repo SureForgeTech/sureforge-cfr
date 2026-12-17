@@ -123,7 +123,7 @@ async function syncAllTitles(
         .map((entry) => entry.title);
     }
   }
-  const ordered = titleSyncOrder(selected);
+  const ordered = titleSyncOrder(selected, config.syncAllTitles === true);
   const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
   const failures: unknown[] = [];
   for (const title of titles) {
@@ -134,7 +134,7 @@ async function syncAllTitles(
         'Run `cfr-free sync` to build the index.',
       );
     } catch (error) {
-      if (config.syncAllTitles !== true) throw error;
+      if (config.syncAllTitles !== true && titles.length === 1) throw error;
       failures.push(error);
       logger.warn('could not sync configured CFR title', { title });
     }
