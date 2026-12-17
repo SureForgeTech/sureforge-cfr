@@ -6,6 +6,7 @@ import { extractReferences } from './references.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './part-number.js';
 import { syncChangesSchema, type SyncChanges } from './changes.js';
 import { diffIssues, type IssueDiff } from './diff.js';
+import { historicalSection, type HistoricalSection } from './historical.js';
 import { redlineSection, type SectionRedline } from './redline.js';
 import type { EcfrApi } from './ecfr.js';
 import type { Logger } from '../logger.js';
@@ -1421,6 +1422,23 @@ export class CFRService {
    *   `SemaphoreOverflowError` when the upstream fetch queue is full (the
    *   HTTP layer maps that to `503 upstream_busy`).
    */
+  /** Facade over `historicalSection`, mirroring `diffBetween`: resolves the single title and fails closed without an injected eCFR client. */
+  async getSectionAt(atDate: string, citation: string, title?: number): Promise<HistoricalSection> {
+    const { ecfr, logger } = this;
+    if (ecfr === undefined || logger === undefined) {
+      throw new ServiceError(
+        'historical read unavailable — no eCFR client injected',
+        'unavailable',
+      );
+    }
+    return historicalSection(
+      { ecfr, logger },
+      atDate,
+      citation,
+      this.singleIndexedTitle(title, citation),
+    );
+  }
+
   async diffBetween(fromDate: string, toDate: string, title?: number): Promise<IssueDiff> {
     const { ecfr, logger } = this;
     if (ecfr === undefined || logger === undefined) {
