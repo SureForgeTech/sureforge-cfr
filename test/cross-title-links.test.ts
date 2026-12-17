@@ -8,7 +8,8 @@ import { makeSection, openTempStore } from './helpers.js';
  * See docs/research/cross-title-citation-links-2026-12-17.md.
  *
  * No network, no model calls. Every row is dated with FIXTURE_ISSUE_DATE so
- * dated URLs and historical-vs-current distinctions are checked explicitly.
+ * local-index dated URLs (versus historical selector semantics, documented
+ * in the design doc) are checked explicitly.
  */
 const FIXTURE_ISSUE_DATE = '2026-01-01';
 
@@ -21,7 +22,7 @@ const temp = openTempStore({
       citation: '1026.17',
       path: '/title:12/chapter:I/part:1026',
       heading: 'Boundary requirements.',
-      text: 'For subcontracting see 48 CFR 52.219-9, and see 48 CFR 2635.101 (absent). Also see § 52.219-9.',
+      text: 'For subcontracting see 48 CFR 52.219-9, and see 5 CFR 2635.101 (unindexed title), plus 48 CFR 2635.101 (missing in indexed Title 48), and 48 CFR 4.1 (part-scoped). Also see § 52.219-9.',
     }),
     // Same citation number exists locally in Title 12 (citing title) AND in Title 48.
     makeSection({
@@ -29,8 +30,8 @@ const temp = openTempStore({
       part: '1026',
       citation: '52.219-9',
       path: '/title:12/chapter:I/part:1026',
-      heading: 'Local lookalike in Title 12.',
-      text: 'This Title 12 section must not satisfy a bare § 52.219-9 or 48 CFR 52.219-9 in another title.',
+      heading: 'Local counterpart in Title 12.',
+      text: 'This Title 12 counterpart holds the same section number as a FAR provision.',
     }),
     makeSection({
       title: 48,
@@ -39,6 +40,23 @@ const temp = openTempStore({
       path: '/title:48/chapter:I/part:52',
       heading: 'Small business subcontracting program.',
       text: 'The actual FAR provision in Title 48.',
+    }),
+    // Part-disambiguated keys minted by resolveDuplicateCitations (sync.ts).
+    makeSection({
+      title: 48,
+      part: '4',
+      citation: '4.1 (part 4)',
+      path: '/title:48/chapter:I/part:4',
+      heading: 'Part 4 version.',
+      text: 'Duplicate 4.1 text in part four.',
+    }),
+    makeSection({
+      title: 48,
+      part: '5',
+      citation: '4.1 (part 5)',
+      path: '/title:48/chapter:I/part:5',
+      heading: 'Part 5 version.',
+      text: 'Duplicate 4.1 text in part five.',
     }),
     // Cross-title duplicate citation for untitled-read ambiguity.
     makeSection({
@@ -88,14 +106,38 @@ describe('cross-title citation links (issue #359 design fixture)', () => {
     );
   });
 
+  it('keeps bare § references title-local in references and citedBy', () => {
+    const citing = service.getSection('1026.17', 12);
+    expect(citing.references).toContainEqual({ citation: '52.219-9', available: true });
+    expect(service.getSection('52.219-9', 12).citedBy).toEqual(['1026.17']);
+    expect(service.getSection('52.219-9', 48).citedBy).toEqual([]);
+  });
+
   it('never falls back to the citing title for an explicit foreign title', () => {
     // Title 12 has a 52.219-9 row, but Title 5 does not exist in the index at all.
     expect(() => service.getSection('5 CFR 52.219-9')).toThrow(/Title 5/);
     expect(() => service.getSection('52.219-9', 5)).toThrow(/Title 5/);
+    // Missing section in an indexed title (Title 48 has no 2635.101).
+    expect(() => service.getSection('48 CFR 2635.101')).toThrow(/Title 48/);
     // The same number inside Title 12 stays a Title 12 read only when asked as Title 12.
     const local = service.getSection('12 CFR 52.219-9');
     expect(local.title).toBe(12);
-    expect(local.heading).toBe('Local lookalike in Title 12.');
+    expect(local.heading).toBe('Local counterpart in Title 12.');
+  });
+
+  it('distinguishes part-disambiguated targets from absent citations', () => {
+    // Exact-key hasSection misses part-disambiguated rows; partScopedSiblings finds them.
+    expect(temp.store.hasSection('4.1', 48)).toBe(false);
+    expect(
+      temp.store
+        .partScopedSiblings('4.1')
+        .filter((row) => row.title === 48)
+        .map((row) => row.citation),
+    ).toEqual(['4.1 (part 4)', '4.1 (part 5)']);
+    expect(() => service.getSection('48 CFR 4.1')).toThrow(
+      /stored part-scoped as 4\.1 \(part 4\), 4\.1 \(part 5\)/,
+    );
+    expect(service.getSection('48 CFR 4.1 (part 4)').heading).toBe('Part 4 version.');
   });
 
   it('refuses an untitled citation held in multiple titles and names the title choices', () => {

@@ -29,7 +29,7 @@ Goals:
 Non-goals (kept out of this packet):
 
 - No schema migration or persistent cross-title citation graph. The materialized
-  `reference_edges` table stays same-title (citing-title scoped); reverse `citedBy` and
+  `section_references` table stays same-title (citing-title scoped); reverse `citedBy` and
   `citationSupport` keep their current meaning.
 - No change to search ranking or candidate sets.
 - No live eCFR fetching on section read; local index only.
@@ -51,13 +51,20 @@ Non-goals (kept out of this packet):
    `(\d{1,2})\s+C\.?F\.?R\.?\s*(?:§\s*)?(${SECTION_ITEM})` pairs where `namedTitle !== citingTitle`,
    returning `{ title, citation }[]` deduplicated and capped alongside the existing 50-item cap.
    Use the same flat bounded regex style (no runtime-built RegExp) to stay ReDoS-safe.
-2. **Availability check:** reuse `store.hasSection(citation, targetTitle)` — no SQL change.
+2. **Availability check (three-way, reusing existing store reads):**
+   - Exact key present (`store.hasSection(citation, targetTitle)`) → `available: true`.
+   - No exact key, but `store.partScopedSiblings(citation)` has rows in `targetTitle`
+     (the keys `resolveDuplicateCitations` mints, e.g. `4.1 (part 4)`) →
+     `available: false`, `candidates: [...]` so the UI offers the part choices rather
+     than a false "not in the local index". (An exact-only `hasSection` check would
+     misclassify part-disambiguated rows as absent.)
+   - Neither exact nor part-scoped rows in `targetTitle` → `available: false` (missing).
 3. **Open action:** reuse `service.getSection(citation, targetTitle)` (or
    `getSection(`${targetTitle} CFR ${citation}`)`), which already enforces
    title-vs-argument conflict checks and unique-title resolution.
-4. **Presentation:** extend `SectionDetail.references` (or a sibling `crossReferences[]`
-   field) with `{ citation, title, available }` so existing same-title `references[]`
-   consumers remain backward compatible.
+4. **Presentation:** add a sibling `crossReferences[]` field on `SectionDetail` with
+   `{ citation, title, available, candidates? }` so existing same-title `references[]`
+   (`{ citation, available }`) consumers remain backward compatible.
 
 ## 5. Current vs. historical provisions
 
@@ -65,11 +72,15 @@ Non-goals (kept out of this packet):
   current rows. Its verification link is `sourceUrlAtIndexDate`
   (`…/on/<row.issueDate>/title-<T>/section-<cite>`), which is the local index's issue date,
   not a live fetch.
-- **Historical provision read (`get_section_at` / `historical`):** eCFR point-in-time reads
-  serve the revision in force on the requested date, and the local index has no per-date
-  snapshot of other titles. A cross-title link from a historical read must therefore be
-  labeled as a **current local-index link** (or a dated eCFR selector URL for the requested
-  date, labeled as a selector, not a verified stamp). It must never imply that the locally
+- **Historical provision read (`get_section_at` / `historical`):** today
+  `historicalSection` receives only `{ ecfr, logger }` (no `Store`) and returns no
+  `references[]` at all. If cross-title links are later added to that surface, they must
+  be computed at the presentation layer from the already-fetched text using the same pure
+  extractor (or by injecting a read-only store into the presentation path). eCFR
+  point-in-time reads serve the revision in force on the requested date, and the local
+  index has no per-date snapshot of other titles, so any such link must be labeled as a
+  **current local-index link** (or a dated eCFR selector URL for the requested date,
+  labeled as a selector, not a verified stamp). It must never imply that the locally
   indexed target text was the revision in force on the historical date.
 
 ## 6. Offline fixture pin
@@ -78,8 +89,13 @@ Non-goals (kept out of this packet):
 `extractReferences` using a fixed fixture issue date (`2026-01-01`):
 
 - available foreign target opens with its own title and dated URL;
-- explicit foreign title never resolves to the citing title;
-- bare `§` reference stays title-local;
+- explicit foreign title never resolves to the citing title (both an unindexed title,
+  `5 CFR 2635.101`, and a missing section in an indexed title, `48 CFR 2635.101`);
+- bare `§` reference stays title-local (`citing.references` marks `52.219-9` available in
+  Title 12, and Title 12's `52.219-9` records `citedBy: ["1026.17"]`, while Title 48's
+  `52.219-9` records no inbound edge);
+- part-disambiguated target (`48 CFR 4.1` vs stored `4.1 (part 4)` / `4.1 (part 5)`) is
+  pinned as `hasSection === false`, `partScopedSiblings` naming both parts, and
+  `getSection("48 CFR 4.1")` refusing with the part-scoped guidance;
 - untitled ambiguous citation across titles is refused with explicit title choices;
-- `references[]` remains same-title-scoped (current contract), and
-  `sourceUrlAtIndexDate` carries the fixture issue date.
+- `sourceUrlAtIndexDate` carries the fixture issue date.
