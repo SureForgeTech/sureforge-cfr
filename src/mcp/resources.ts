@@ -158,7 +158,16 @@ export function registerResources(server: McpServer, service: CFRService, logger
     async (uri, variables) => {
       try {
         const raw = Array.isArray(variables.title) ? variables.title[0] : variables.title;
+        if (typeof raw !== 'string' || !/^[0-9]+$/.test(raw)) {
+          throw new ServiceError(
+            `invalid CFR title number (1-50): ${String(raw)}`,
+            'invalid_input',
+          );
+        }
         const title = Number(raw);
+        if (!Number.isInteger(title) || title < 1 || title > 50) {
+          throw new ServiceError(`invalid CFR title number (1-50): ${raw}`, 'invalid_input');
+        }
         return jsonContents(uri, { title, parts: service.listParts(title) });
       } catch (error) {
         logger.error('resource title-parts failed', {

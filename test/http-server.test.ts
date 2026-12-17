@@ -1969,3 +1969,60 @@ describe('Titan HTTP point-in-time title parameter (issue #303 wire)', () => {
     expect(bad.status).toBe(400);
   });
 });
+
+describe('P2 follow-ups: per-title metrics metadata and strict HTTP title parsing', () => {
+  it('emits per-title Prometheus HELP/TYPE headers once per metric family', async () => {
+    const temp = openTempStore({
+      sections: [
+        makeSection({ title: 38, citation: '4.125' }),
+        makeSection({ title: 12, citation: '1026.17', part: '1026' }),
+      ],
+    });
+    temp.store.setMeta('title.12.issue_date', '2026-01-01');
+    temp.store.setMeta('title.12.synced_at', new Date().toISOString());
+    const server = createHttpServer(new CFRService(temp.store, 7), createTestLogger());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/metrics`);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      for (const family of [
+        'cfr_free_title_sections',
+        'cfr_free_title_appendices',
+        'cfr_free_title_stale',
+        'cfr_free_title_issue_date_timestamp_seconds',
+        'cfr_free_title_synced_at_timestamp_seconds',
+      ]) {
+        expect(text.split(`# HELP ${family} `).length - 1, `${family} HELP`).toBe(1);
+        expect(text.split(`# TYPE ${family} `).length - 1, `${family} TYPE`).toBe(1);
+      }
+      expect(text).toContain('cfr_free_title_sections{title="38"}');
+      expect(text).toContain('cfr_free_title_sections{title="12"}');
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      temp.cleanup();
+    }
+  });
+
+  it('rejects non-decimal title query forms (0x10, 1e1) on browse, diff, and redline', async () => {
+    const temp = openTempStore();
+    const server = createHttpServer(new CFRService(temp.store, 7), createTestLogger());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    try {
+      for (const path of [
+        '/api/v1/browse?title=0x10',
+        '/api/v1/browse?title=1e1',
+        '/api/v1/diff?from=2026-01-01&to=2026-06-01&title=0x10',
+        '/api/v1/redline?from=2026-01-01&to=2026-06-01&citation=4.125&title=1e1',
+      ]) {
+        const res = await fetch(`http://127.0.0.1:${port}${path}`);
+        expect(res.status, path).toBe(400);
+      }
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      temp.cleanup();
+    }
+  });
+});
