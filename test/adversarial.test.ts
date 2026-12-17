@@ -158,9 +158,9 @@ describe('search under adversarial input', () => {
       const svc = new CFRService(temp2.store, 7);
       const hit = svc.search({ query: 'digit-leading', page: 1, perPage: 10 }).hits[0];
       expect(hit?.citation).toBe('1-2 Special Appendix');
-      // Title 38 appendices keep their bare published form; the lexical
+      // Appendices are authority-qualified; the lexical
       // guess would have produced "38 C.F.R. § 1-2 Special Appendix".
-      expect(hit?.citationDisplay).toBe('1-2 Special Appendix');
+      expect(hit?.citationDisplay).toBe('38 CFR 1-2 Special Appendix');
       expect(hit?.citationDisplay).not.toContain('§');
     } finally {
       temp2.cleanup();

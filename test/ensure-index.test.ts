@@ -154,7 +154,7 @@ describe('ensureIndex', () => {
   it('fails with guidance when the index is empty and auto-sync is off', async () => {
     const temp = openTempStore({ seed: false });
     try {
-      const config = loadConfig({ CFR_AUTO_SYNC: '0' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '0', CFR_TITLES: '38' });
       await expect(ensureIndex(temp.store, config, createTestLogger())).rejects.toThrow(
         CommandError,
       );
@@ -209,6 +209,42 @@ describe('ensureIndex', () => {
       expect(freshness).toBe('fresh');
       expect(clients).toBe(0);
       expect(temp.store.countSections(32)).toBe(1);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('refreshes a legacy index using the live active catalog and keeps catalog scope offline', async () => {
+    const temp = openTempStore();
+    try {
+      const config = { ...loadConfig({ CFR_TITLES: 'all' }), titles: [35, 38] };
+      const fetched: string[] = [];
+      const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
+        createEcfr: () => multiTitleEcfr({ fetched }),
+      });
+      expect(freshness).toBe('synced');
+      expect(fetched).toContain('/api/versioner/v1/titles.json');
+      expect(fetched.some((url) => url.includes('title-32'))).toBe(true);
+      expect(fetched.some((url) => url.includes('title-35') || url.includes('title-38'))).toBe(
+        false,
+      );
+      expect(temp.store.activeTitleCatalog()).toEqual([32, 38]);
+      const service = new CFRService(temp.store, 7, undefined, undefined, {
+        configuredTitles: config.titles,
+        followActiveCatalog: true,
+      });
+      expect(service.status().missingTitles).toEqual([]);
+      const offline = await ensureIndex(
+        temp.store,
+        { ...config, autoSync: false },
+        createTestLogger(),
+        {
+          createEcfr: () => {
+            throw new Error('unexpected network refresh');
+          },
+        },
+      );
+      expect(offline).toBe('fresh');
     } finally {
       temp.cleanup();
     }
@@ -317,6 +353,20 @@ describe('ensureIndex', () => {
     }
   });
 
+  it('keeps preparing the active corpus when the first title fails at startup', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const config = loadConfig({});
+      const state = await ensureIndex(temp.store, config, createTestLogger(), {
+        createEcfr: () => multiTitleEcfr({ failTitle: 32 }),
+      });
+      expect(state).toBe('stale');
+      expect(temp.store.storeSummary().titles).toEqual([38]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('fails loudly when the initial sync cannot run', async () => {
     // The error a first-time user is most likely to hit: no network, no
     // index yet. It must say what happened and what to do, and it must not
@@ -324,7 +374,7 @@ describe('ensureIndex', () => {
     // failed, and the raw message is developer-facing.
     const temp = openTempStore({ seed: false });
     try {
-      const config = loadConfig({ CFR_AUTO_SYNC: '1' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38' });
       const logger = createTestLogger();
       const failure = ensureIndex(temp.store, config, logger, { createEcfr: offlineEcfr });
       await expect(failure).rejects.toThrow(/could not build the index from eCFR/);
@@ -351,7 +401,7 @@ describe('ensureIndex', () => {
   it('performs the initial sync when the index is empty', async () => {
     const temp = openTempStore({ seed: false });
     try {
-      const config = loadConfig({ CFR_AUTO_SYNC: '1' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38' });
       const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
         createEcfr: workingEcfr,
       });
@@ -365,7 +415,7 @@ describe('ensureIndex', () => {
   it('leaves a fresh index alone', async () => {
     const temp = openTempStore();
     try {
-      const config = loadConfig({ CFR_AUTO_SYNC: '1' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38' });
       // A failing client proves no sync attempt happens on the fresh path.
       const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
         createEcfr: offlineEcfr,
@@ -381,7 +431,7 @@ describe('ensureIndex', () => {
     const temp = openTempStore();
     try {
       seedStale(temp.store);
-      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_MAX_AGE_DAYS: '7' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_MAX_AGE_DAYS: '7', CFR_TITLES: '38' });
       const logger = createTestLogger();
       const freshness = await ensureIndex(temp.store, config, logger, { createEcfr: offlineEcfr });
       expect(freshness).toBe('stale');
@@ -401,7 +451,7 @@ describe('ensureIndex', () => {
     const temp = openTempStore();
     try {
       seedStale(temp.store);
-      const config = loadConfig({ CFR_AUTO_SYNC: '1' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38' });
       const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
         createEcfr: workingEcfr,
       });
@@ -417,7 +467,7 @@ describe('ensureIndex', () => {
     const temp = openTempStore();
     try {
       seedStale(temp.store);
-      const config = loadConfig({ CFR_AUTO_SYNC: '0' });
+      const config = loadConfig({ CFR_AUTO_SYNC: '0', CFR_TITLES: '38' });
       const freshness = await ensureIndex(temp.store, config, createTestLogger());
       expect(freshness).toBe('fresh');
       expect(temp.store.countSections()).toBe(FIXTURE_SECTIONS.length);

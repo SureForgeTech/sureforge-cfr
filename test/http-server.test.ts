@@ -1160,7 +1160,7 @@ describe('Titan web UI routes', () => {
     expect(uiJs).toContain("if (level.subjgrp !== '') params.set('subjgrp', level.subjgrp);");
     expect(uiJs).toContain("return '/api/v1/browse' + (query === '' ? '' : '?' + query);");
     // Leaf links go through the section reader route — never raw hrefs.
-    expect(uiJs).toContain('leaf.href = sectionHref(String(entry.identifier));');
+    expect(uiJs).toContain("level.title + ' CFR ' + String(entry.identifier)");
   });
 
   it('keeps 404 for anything that is not an exact UI route', async () => {
@@ -1864,8 +1864,8 @@ describe('Titan HTTP conditional requests (ETag / 304)', () => {
     expect((JSON.parse(bad.text) as { error: string }).error).toBe('invalid_input');
   });
 
-  it('expands clinical queries when semantic=1 on /api/v1/search', async () => {
-    const res = await request('/api/v1/search?q=ringing%20in%20ears&semantic=1');
+  it('expands clinical queries when semantic=1&title=38 on /api/v1/search', async () => {
+    const res = await request('/api/v1/search?q=ringing%20in%20ears&semantic=1&title=38');
     expect(res.status).toBe(200);
     const body = JSON.parse(res.text) as {
       semanticMatches?: Array<{ canonicalName: string; diagnosticCode: string }>;

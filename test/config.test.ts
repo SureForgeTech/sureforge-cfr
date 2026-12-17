@@ -89,8 +89,11 @@ describe('loadConfig', () => {
     expect(() => loadConfig(null as never)).toThrow(/env:/);
   });
 
-  it('defaults the enabled titles to [38]', () => {
-    expect(loadConfig({}).titles).toEqual([38]);
+  it('defaults to all 49 active titles and skips reserved Title 35', () => {
+    const config = loadConfig({});
+    expect(config.titles).toHaveLength(49);
+    expect(config.titles).not.toContain(35);
+    expect(config.syncAllTitles).toBe(true);
   });
 
   it('parses CFR_TITLES sorted, deduplicated, blanks dropped', () => {
@@ -101,8 +104,9 @@ describe('loadConfig', () => {
   });
 
   it('treats a blank CFR_TITLES as the default (compose ${X:-} case)', () => {
-    expect(loadConfig({ CFR_TITLES: '' }).titles).toEqual([38]);
-    expect(loadConfig({ CFR_TITLES: ' , ,' }).titles).toEqual([38]);
+    expect(loadConfig({ CFR_TITLES: '' }).titles).toEqual(loadConfig({}).titles);
+    expect(loadConfig({ CFR_TITLES: ' , ,' }).titles).toEqual(loadConfig({}).titles);
+    expect(loadConfig({ CFR_TITLES: 'all' }).titles).toEqual(loadConfig({}).titles);
   });
 
   it.each([

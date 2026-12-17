@@ -349,10 +349,9 @@ function handleSearch(
       }[]
     | undefined;
   // The clinical map is Title 38's (`readsClaimsShorthand`): it applies when
-  // the search names no title or names 38. Any other value is another title,
-  // `all`, or a value the service refuses below.
+  // the search explicitly names Title 38.
   const titleParam = url.searchParams.get('title');
-  const inTitle38 = titleParam === null || titleParam === String(DEFAULT_TITLE);
+  const inTitle38 = titleParam === String(DEFAULT_TITLE);
   if (semantic && inTitle38 && rawQ.trim().length >= 3) {
     const expansion = expandSemanticQuery(rawQ);
     if (expansion.matches.length > 0) {
@@ -418,7 +417,6 @@ function handleSection(
     sendJson(req, res, 400, errorBody('invalid_input', 'malformed URL encoding'));
     return;
   }
-  // Untitled reads are scoped to Title 38.
   const section = service.getSection(citation, url.searchParams.get('title') ?? undefined);
   sendJson(req, res, 200, { ...section }, 'public, max-age=3600', REVALIDATABLE);
 }

@@ -86,10 +86,10 @@ export interface EnsureIndexDeps {
 }
 
 /**
- * Sync configured titles sequentially (38 first, then ascending) with one
- * shared eCFR client. A failure in any title propagates to the caller;
- * the earlier titles' commits are already durable, and the failure names
- * the title through the structured log's fields.
+ * Sync configured titles sequentially with one shared eCFR client. The full
+ * catalog runs in ascending order. Explicit lists put Title 38 first when
+ * included. A multi-title run attempts the remaining titles after a failure,
+ * then throws the first error. Successful titles stay committed.
  *
  * `options.only` narrows the run to a subset — the startup readiness path
  * syncs exactly the titles that are missing or stale, so a fresh Title 38
@@ -111,19 +111,35 @@ async function syncAllTitles(
   deps: EnsureIndexDeps = {},
   options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
-  const only = options.only;
-  const ordered = titleSyncOrder(config.titles);
-  const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
-  if (titles.length === 0) return;
-  const createEcfr = deps.createEcfr ?? createEcfrApi;
-  const ecfr = createEcfr();
-  for (const title of titles) {
-    await syncWithGuidance(
-      { ecfr, store, logger, title },
-      logger,
-      'Run `cfr-free sync` to build the index.',
-    );
+  let only = options.only;
+  const ecfr = (deps.createEcfr ?? createEcfrApi)();
+  let selected = config.titles;
+  if (config.syncAllTitles === true) {
+    selected = (await ecfr.getSyncTitles()).active;
+    store.saveActiveTitleCatalog(selected);
+    if (only !== undefined) {
+      only = titleReadiness(store, config)
+        .filter((entry) => entry.needsSync)
+        .map((entry) => entry.title);
+    }
   }
+  const ordered = titleSyncOrder(selected, config.syncAllTitles === true);
+  const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
+  const failures: unknown[] = [];
+  for (const title of titles) {
+    try {
+      await syncWithGuidance(
+        { ecfr, store, logger, title },
+        logger,
+        'Run `cfr-free sync` to build the index.',
+      );
+    } catch (error) {
+      if (config.syncAllTitles !== true && titles.length === 1) throw error;
+      failures.push(error);
+      logger.warn('could not sync configured CFR title', { title });
+    }
+  }
+  if (failures.length > 0) throw failures[0];
 }
 
 /**
@@ -147,7 +163,7 @@ export function syncInWorker(
     const worker = new Worker(options.workerUrl ?? new URL('./sync-worker.js', import.meta.url), {
       workerData: {
         indexPath: config.indexPath,
-        titles: config.titles.join(','),
+        titles: config.syncAllTitles === true ? 'all' : config.titles.join(','),
         logLevel: config.logLevel,
       },
       // Pipe the worker's stderr into the parent's structured log: the
@@ -193,7 +209,9 @@ interface TitleReadiness {
  */
 function titleReadiness(store: Store, config: AppConfig, now = Date.now()): TitleReadiness[] {
   const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
-  return config.titles.map((title) => {
+  const titles =
+    config.syncAllTitles === true ? (store.activeTitleCatalog() ?? config.titles) : config.titles;
+  return titles.map((title) => {
     const rows = store.countSections(title);
     const syncedAt = store.getMeta(
       (title === DEFAULT_TITLE ? '' : `title.${title}.`) + 'synced_at',
@@ -240,8 +258,16 @@ export async function ensureIndex(
       );
     }
     logger.info('index empty, running initial sync', { index: config.indexPath });
-    await syncAllTitles(store, config, logger, deps);
-    return 'synced';
+    try {
+      await syncAllTitles(store, config, logger, deps);
+      return 'synced';
+    } catch (error) {
+      if (store.storeSummary().provisions === 0) throw error;
+      logger.warn('initial sync incomplete, serving indexed titles', {
+        message: error instanceof Error ? error.message : String(error),
+      });
+      return 'stale';
+    }
   }
 
   // Per-configured-title readiness (issue #314): the serving title's own

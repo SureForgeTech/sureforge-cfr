@@ -61,6 +61,8 @@ export async function runServeCommand(
     }
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
       statusTitle: servingTitle(config.titles),
+      configuredTitles: config.titles,
+      followActiveCatalog: config.syncAllTitles === true,
       demo: options.demo === true,
     });
 

@@ -260,10 +260,13 @@ describe('the CI scanning jobs', () => {
     }
   });
 
-  it('makes every release publisher wait for the scan gate to pass', () => {
+  it('makes every release publisher wait for the scan and live container gates', () => {
     for (const publisher of ['publish', 'github-release', 'publish-npm']) {
       const job = jobOf(release, publisher);
       expect(job?.needs, `release job ${publisher} must depend on the scan gate`).toContain('ci');
+      expect(job?.needs, `release job ${publisher} must depend on the live gate`).toContain(
+        'container-e2e',
+      );
       expect(job?.if ?? '').not.toMatch(/\b(?:always|failure|cancelled)\s*\(/i);
     }
   });

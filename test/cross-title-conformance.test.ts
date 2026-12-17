@@ -95,9 +95,7 @@ describe('cross-title citation conformance (offline fixtures)', () => {
     expect(section.sourceUrlAtIndexDate).toContain(
       `/on/${FIXTURE_ISSUE_DATE}/title-12/section-1026.17`,
     );
-    // Without the title it is outside the default Title 38 scope: a typed
-    // failure, never a silent wrong-title answer.
-    expect(() => service.getSection('1026.17')).toThrowError(/outside Title 38|no indexed content/);
+    expect(service.getSection('1026.17')).toMatchObject({ title: 12, citation: '1026.17' });
   });
 
   it('reads a hyphenated FAR citation in bare and long forms', () => {
@@ -115,8 +113,8 @@ describe('cross-title citation conformance (offline fixtures)', () => {
   it('resolves a duplicate citation by the requested title', () => {
     expect(service.getSection('1.1', 12).text).toContain('title twelve');
     expect(service.getSection('1.1', 12).title).toBe(12);
-    expect(service.getSection('1.1').text).toContain('thirty-eight');
-    expect(service.getSection('1.1').title).toBe(38);
+    expect(service.getSection('1.1', 38).text).toContain('thirty-eight');
+    expect(() => service.getSection('1.1')).toThrow(/ambiguous citation/);
   });
 
   it('searches within a title scope only', () => {

@@ -1198,6 +1198,22 @@ export class Store {
     }
   }
 
+  /** The latest active title list learned from eCFR, if one was saved. */
+  activeTitleCatalog(): readonly number[] | undefined {
+    const saved = this.getMeta('active_title_catalog');
+    if (saved === null) return undefined;
+    const entries = saved.split(',');
+    if (entries.some((entry) => !/^[1-9][0-9]?$/.test(entry))) return undefined;
+    const titles = entries.map(Number);
+    return titles.some((title) => title > 50) ? undefined : titles;
+  }
+
+  /** Record catalog scope before a full sync so failed titles remain visible. */
+  saveActiveTitleCatalog(titles: readonly number[]): void {
+    const sorted = [...new Set(titles)].sort((left, right) => left - right);
+    this.stmt(UPSERT_META_SQL).run('active_title_catalog', sorted.join(','));
+  }
+
   getMeta(key: string): string | null {
     const row = this.stmt('SELECT value FROM meta WHERE key = ?').get(key) as
       Record<string, unknown> | undefined;

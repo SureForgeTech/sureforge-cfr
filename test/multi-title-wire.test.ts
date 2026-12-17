@@ -122,12 +122,12 @@ function serviceOver(temp: TempStore): CFRService {
 }
 
 describe('the title-scoped search', () => {
-  it('answers in Title 38 when no title is named', () => {
+  it('searches both titles when no title is named', () => {
     const temp = openMultiTitleStore();
     try {
       const result = serviceOver(temp).search({ query: 'discharge procedures' });
       expect(result.hits.length).toBeGreaterThan(0);
-      expect(result.hits.every((hit) => hit.title === 38)).toBe(true);
+      expect(new Set(result.hits.map((hit) => hit.title))).toEqual(new Set([32, 38]));
     } finally {
       temp.cleanup();
     }
@@ -297,7 +297,7 @@ describe('the title-scoped search', () => {
   });
 
   it.each([
-    { query: '32 CFR 70.1', title: undefined, citedTitle: 32 },
+    { query: '32 CFR 70.1', title: 38, citedTitle: 32 },
     { query: '38 CFR 70.1', title: 32, citedTitle: 38 },
   ])(
     'suggests the cited title without pinning $query in scope $title',
@@ -317,7 +317,7 @@ describe('the title-scoped search', () => {
     const temp = openMultiTitleStore();
     try {
       temp.store.setMeta('synced_at', '2020-01-01T00:00:00.000Z');
-      const { notice } = serviceOver(temp).search({ query: '32 CFR 70.1' });
+      const { notice } = serviceOver(temp).search({ query: '32 CFR 70.1', title: 38 });
       expect(notice).toContain('local index is stale');
       expect(notice).toContain('Pass title=32');
     } finally {
@@ -325,7 +325,7 @@ describe('the title-scoped search', () => {
     }
   });
 
-  it.each([32, 'all'] as const)('pins only the cited title in scope %s', (title) => {
+  it.each([32, 'all', undefined] as const)('pins only the cited title in scope %s', (title) => {
     const temp = openMultiTitleStore();
     try {
       const { hits, notice } = serviceOver(temp).search({ query: '32 CFR 70.1', title });
@@ -408,19 +408,16 @@ describe('the title-scoped search', () => {
 });
 
 describe('the title-scoped section read', () => {
-  it('reads Title 38 for an untitled citation held by both titles', () => {
+  it('does not choose between titles for an ambiguous citation', () => {
     const temp = openMultiTitleStore();
     try {
-      expect(serviceOver(temp).getSection('70.1')).toMatchObject({
-        title: 38,
-        heading: 'Veteran discharge procedures.',
-      });
+      expect(() => serviceOver(temp).getSection('70.1')).toThrow(/ambiguous citation.*32.*38/);
     } finally {
       temp.cleanup();
     }
   });
 
-  it('returns not_found with hints for every other title holding an untitled citation', () => {
+  it('lists the choices when several non-38 titles hold an untitled citation', () => {
     const temp = openMultiTitleStore();
     try {
       temp.store.replaceTitleWithBaseline(
@@ -432,10 +429,8 @@ describe('the title-scoped section read', () => {
       );
       expect(() => serviceOver(temp).getSection('3.12')).toThrow(
         expect.objectContaining({
-          code: 'not_found',
-          message: expect.stringMatching(
-            /Title 32 holds 3\.12; pass title=32.*Title 33 holds 3\.12; pass title=33/,
-          ),
+          code: 'invalid_input',
+          message: expect.stringMatching(/32 CFR.*3\.12.*33 CFR.*3\.12/),
         }),
       );
     } finally {
@@ -473,17 +468,10 @@ describe('the title-scoped section read', () => {
     }
   });
 
-  it('requires an explicit title to read a citation held only in Title 32', () => {
+  it('reads a unique bare citation held only in Title 32', () => {
     const temp = openMultiTitleStore();
     try {
-      const service = serviceOver(temp);
-      expect(() => service.getSection('70.2')).toThrow(
-        expect.objectContaining({
-          code: 'not_found',
-          message: expect.stringContaining('Title 32 holds 70.2; pass title=32'),
-        }),
-      );
-      expect(service.getSection('70.2', 32)).toMatchObject({ citation: '70.2', title: 32 });
+      expect(serviceOver(temp).getSection('70.2')).toMatchObject({ title: 32, citation: '70.2' });
     } finally {
       temp.cleanup();
     }
@@ -696,7 +684,7 @@ describe('the MCP surface', () => {
     }
   });
 
-  it('prefers Title 38 for an untitled read', async () => {
+  it('reports ambiguity for an untitled read', async () => {
     const temp = openMultiTitleStore();
     const server = buildMcpServer(serviceOver(temp), createTestLogger());
     const client = new Client({ name: 'multi-title-test', version: '1.0.0' });
@@ -707,11 +695,8 @@ describe('the MCP surface', () => {
         name: 'get_section',
         arguments: { citation: '70.1' },
       })) as { isError?: boolean; structuredContent?: Record<string, unknown> };
-      expect(result.isError).toBeFalsy();
-      expect(result.structuredContent).toMatchObject({
-        title: 38,
-        heading: 'Veteran discharge procedures.',
-      });
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain('ambiguous citation');
     } finally {
       await client.close();
       await server.close();
@@ -766,15 +751,15 @@ describe('the HTTP surface', () => {
     }
   });
 
-  it('prefers Title 38 for an untitled read', async () => {
+  it('reports ambiguity for an untitled read', async () => {
     const temp = openMultiTitleStore();
     const server = await serve(temp);
     try {
       const response = await fetch(`${server.url}/api/v1/sections/70.1`);
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(400);
       expect(await response.json()).toMatchObject({
-        title: 38,
-        heading: 'Veteran discharge procedures.',
+        error: 'invalid_input',
+        message: expect.stringContaining('ambiguous citation'),
       });
     } finally {
       await server.close();
@@ -782,16 +767,39 @@ describe('the HTTP surface', () => {
     }
   });
 
-  it('returns HTTP 404 with title guidance for an untitled citation missing from Title 38', async () => {
+  it('reads a unique bare citation over HTTP', async () => {
     const temp = openMultiTitleStore();
     const server = await serve(temp);
     try {
       const response = await fetch(`${server.url}/api/v1/sections/70.2`);
-      expect(response.status).toBe(404);
-      expect(await response.json()).toMatchObject({
-        error: 'not_found',
-        message: expect.stringContaining('Title 32 holds 70.2; pass title=32'),
-      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ title: 32, citation: '70.2' });
+    } finally {
+      await server.close();
+      temp.cleanup();
+    }
+  });
+
+  it('browses an explicitly selected title and resolves its search hit', async () => {
+    const temp = openMultiTitleStore();
+    const server = await serve(temp);
+    try {
+      const browse = await fetch(`${server.url}/api/v1/browse?title=32`);
+      expect(browse.status).toBe(200);
+      expect(await browse.json()).toMatchObject({ node: { identifier: '32' } });
+      const search = await fetch(`${server.url}/api/v1/search?q=70.1`);
+      const { hits } = (await search.json()) as {
+        hits: { title: number; citationDisplay: string; direct: boolean }[];
+      };
+      const exact = hits.filter(({ direct }) => direct);
+      expect(exact.map(({ title }) => title).sort()).toEqual([32, 38]);
+      for (const hit of exact) {
+        const read = await fetch(
+          `${server.url}/api/v1/sections/${encodeURIComponent(hit.citationDisplay)}`,
+        );
+        expect(read.status).toBe(200);
+        expect(await read.json()).toMatchObject({ title: hit.title, citation: '70.1' });
+      }
     } finally {
       await server.close();
       temp.cleanup();
@@ -841,9 +849,7 @@ describe('reads by stored citation shapes', () => {
       expect(service.getSection('12 CFR Supplement I to Part 226').text).toContain(
         'Official interpretations.',
       );
-      // Untitled read of a name another title holds: the contract's
-      // not-found with title=N guidance.
-      expect(() => service.getSection('Supplement I to Part 226')).toThrow(/Title 12 holds/);
+      expect(service.getSection('Supplement I to Part 226').title).toBe(12);
       // A name no title holds: the strict contract's invalid_input, same as
       // any other unrecognized citation.
       expect(() => service.getSection('No Such Provision', 14)).toThrow(/unrecognized citation/);
@@ -1017,6 +1023,65 @@ describe('part-scoped records (round trip, candidates, verification gap)', () =>
       ],
     });
   }
+
+  it('follows part-scoped browse identifiers to the index records they select', async () => {
+    const temp = partScopedStore();
+    temp.store.setMeta(
+      'title.14.structure_json',
+      JSON.stringify({
+        type: 'title',
+        identifier: '14',
+        label: 'Title 14',
+        children: [
+          {
+            type: 'chapter',
+            identifier: 'I',
+            label: 'Chapter I',
+            children: [
+              {
+                type: 'subchapter',
+                identifier: 'F',
+                label: 'Subchapter F',
+                children: ['91', '92'].map((identifier) => ({
+                  type: 'part',
+                  identifier,
+                  label: `Part ${identifier}`,
+                  children: [
+                    {
+                      type: 'appendix',
+                      identifier: 'SFAR No. 97',
+                      label: 'SFAR No. 97',
+                      children: [],
+                    },
+                  ],
+                })),
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    const server = await serve(temp);
+    try {
+      for (const part of ['91', '92']) {
+        const response = await fetch(
+          `${server.url}/api/v1/browse?title=14&chapter=I&subchapter=F&part=${part}`,
+        );
+        expect(response.status).toBe(200);
+        const browse = (await response.json()) as { children: Array<{ identifier: string }> };
+        const identifier = browse.children[0]?.identifier;
+        expect(identifier).toBe(`SFAR No. 97 (part ${part})`);
+        const section = await fetch(
+          `${server.url}/api/v1/sections/${encodeURIComponent(`14 CFR ${identifier}`)}`,
+        );
+        expect(section.status).toBe(200);
+        expect(await section.json()).toMatchObject({ title: 14, part, citation: identifier });
+      }
+    } finally {
+      await server.close();
+      temp.cleanup();
+    }
+  });
 
   /** The code and message a read threw, so a test can assert both. */
   function readError(run: () => unknown): { code: string; message: string } {
@@ -1228,7 +1293,7 @@ describe('part-scoped records (round trip, candidates, verification gap)', () =>
     const temp = partScopedStore();
     try {
       const service = serviceOver(temp);
-      const failure = readError(() => service.getSection('Appendix Z to Part 9 (part 9)'));
+      const failure = readError(() => service.getSection('Appendix Z to Part 9 (part 9)', 38));
       expect(failure.code).toBe('not_found');
       // The link names the upstream appendix, not the synthetic scope.
       expect(failure.message).toContain('searchTerm=Appendix%20Z%20to%20Part%209');

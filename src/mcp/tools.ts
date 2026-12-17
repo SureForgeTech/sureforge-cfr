@@ -13,7 +13,6 @@ import {
   SNAPSHOT_RESPONSE_CHAR_BUDGET,
   SUMMARY_MAX_LINES,
 } from '../core/snapshot-compare.js';
-import { DEFAULT_TITLE } from '../core/titles.js';
 import {
   SEARCH_QUERY_MAX_LENGTH,
   SEARCH_QUERY_MIN_LENGTH,
@@ -208,6 +207,8 @@ const titleStatusSchema = z.object({
 });
 
 const statusOutputSchema = z.object({
+  summaryTitle: z.number(),
+  missingTitles: z.array(z.number()),
   issueDate: z.string().nullable(),
   syncedAt: z.string().nullable(),
   sections: z.number(),
@@ -457,7 +458,7 @@ export function registerTools(
       title: 'Search CFR regulations',
       description:
         'Full-text search across the local CFR index using ranked keyword matching. ' +
-        'The search runs in Title 38 (VA) by default; `title` selects another title ' +
+        'The search covers all indexed titles by default; `title` restricts it to one title ' +
         '(e.g. 32 for National Defense) or `all` for every stored title — every hit carries ' +
         'the title it belongs to, so two authorities are never blended into one unlabeled list. ' +
         'Returns section citations, headings, relevance snippets, bm25 scores (lower is better) ' +
@@ -482,7 +483,7 @@ export function registerTools(
         "Read each hit's heading and fetch its full text with get_section before you cite it. " +
         "Each response also carries matchedTerms and unmatchedTerms: the query's content words (stopwords, single characters and bare numerals removed), split into those the returned hits answered and those they did not. " +
         'A non-empty unmatchedTerms means the returned text does not speak to that part of your question — the governing provision may be a later hit, may be reachable only under different wording, or may not be in this index. ' +
-        'Never cite a provision you have not read in full, and never state that Title 38 does not address a question on the basis of this response alone. ' +
+        'Never cite a provision you have not read in full, and never state that the CFR does not address a question on the basis of this response alone. ' +
         UNTRUSTED_DATA_NOTE,
       inputSchema: {
         query: z
@@ -524,7 +525,7 @@ export function registerTools(
           .union([z.number().int().min(1).max(50), z.literal('all')])
           .optional()
           .describe(
-            `the CFR title to search in (default ${DEFAULT_TITLE} — Veterans Benefits); "all" ` +
+            'the CFR title to search in; "all" (default) ' +
               'searches every stored title and labels every hit with its own title',
           ),
       },
@@ -564,7 +565,7 @@ export function registerTools(
         '"4.125", "§ 4.125", "38 CFR 4.125", or appendix names like "Appendix A to Part 4". ' +
         'Returns heading, hierarchy path, issue date, the CFR title the provision belongs to, ' +
         'and an ecfr.gov permalink — or null plus `sourceUrlGap` when no exact official link exists. ' +
-        'A read without a title in the request or citation checks Title 38 only. ' +
+        'A bare citation must resolve uniquely across the local index. ' +
         'A miss returns not_found with title hints for any other stored matches. ' +
         `Also returns \`citationSupport\` — Structural Citation Support diagnostics: how many distinct ` +
         'sections in this title cite this one, overall and narrowed to the same part and subject group. ' +
@@ -583,7 +584,7 @@ export function registerTools(
           .optional()
           .describe(
             'the CFR title to read within. If omitted, a citation that names a title reads that title. ' +
-              'An untitled citation reads Title 38 only.',
+              'An untitled citation must identify a unique provision.',
           ),
       },
       outputSchema: sectionOutputSchema,
@@ -613,7 +614,7 @@ export function registerTools(
     title: 'Browse the CFR structure',
     description:
       'Navigate a CFR title hierarchy (title → subtitle/chapter → subchapter/part → subpart → subject group) and list what exists at a level. ' +
-      'With no arguments, returns Title 38 chapters (backward compatible). Pass `title` for another title. ' +
+      'Select the title when the index contains more than one title. ' +
       'Use this to discover valid parts/subparts before searching. ' +
       'Most sections live inside a subject group: pass the subject_group identifier you saw in a ' +
       'previous response to list the sections it holds. ' +
@@ -625,7 +626,7 @@ export function registerTools(
         .min(1)
         .max(50)
         .optional()
-        .describe('CFR title number (1-50). Omit for Title 38.'),
+        .describe('CFR title number (1-50). Select a title if the index has more than one.'),
       subtitle: z
         .string()
         .max(20)
@@ -663,7 +664,7 @@ export function registerTools(
   ) =>
     runTool(logger, name, async () => {
       const response = service.browse({
-        ...(args.title === undefined ? {} : { title: args.title }),
+        title: args.title ?? (name === 'browse_title38' ? 38 : undefined),
         ...(args.subtitle === undefined ? {} : { subtitle: args.subtitle }),
         ...(args.subchapter === undefined ? {} : { subchapter: args.subchapter }),
         ...(args.chapter === undefined ? {} : { chapter: args.chapter }),
@@ -696,7 +697,7 @@ export function registerTools(
     {
       title: 'Local index freshness',
       description:
-        'Report how current the local Title 38 index is: eCFR issue date, last sync time, row counts, the ' +
+        'Report which titles are indexed or missing, plus freshness, counts, and the ' +
         'corpus receipt hash (a sha256 over the sorted per-provision (citation, text+heading) pairs at ' +
         'rebuild time, null on older indexes — ' +
         CORPUS_RECEIPT_LIMIT +
@@ -733,7 +734,7 @@ export function registerTools(
     {
       title: 'List CFR parts in the local index',
       description:
-        'Enumerate every CFR part present in the local index for a title (default Title 38), with its structure-tree title ' +
+        'Enumerate every CFR part present in the local index for a selected CFR title, with its structure-tree title ' +
         'and section/appendix counts. Use this to discover which parts are searchable. ' +
         UNTRUSTED_DATA_NOTE,
       inputSchema: {
@@ -743,7 +744,7 @@ export function registerTools(
           .min(1)
           .max(50)
           .optional()
-          .describe('CFR title number (1-50). Omit for Title 38.'),
+          .describe('CFR title number (1-50). Select a title if the index has more than one.'),
       },
       outputSchema: listPartsOutputSchema,
       annotations: READ_ONLY_ANNOTATIONS,
@@ -792,7 +793,7 @@ export function registerTools(
     {
       title: 'Compare two stored snapshots of the index',
       description:
-        'Offline comparison of two STORED snapshots of a CFR title index (default Title 38) (SQLite files, typically ' +
+        'Offline comparison of two STORED snapshots of a CFR title index (SQLite files, typically ' +
         'copies kept with `cfr-free export <path>`): which provisions were added, removed or changed ' +
         'between the revision the `from_snapshot` file holds and the revision the `to_snapshot` file ' +
         'holds. The comparison reads the two files and never contacts eCFR or fetches anything — ' +
@@ -845,7 +846,9 @@ export function registerTools(
           .min(1)
           .max(50)
           .optional()
-          .describe('CFR title number to compare (1-50). Omit for Title 38.'),
+          .describe(
+            'CFR title number to compare (1-50). Optional when the snapshots share exactly one title.',
+          ),
       },
       outputSchema: snapshotComparisonOutputSchema,
       annotations: READ_ONLY_ANNOTATIONS,
@@ -919,7 +922,7 @@ export function registerTools(
             .min(1)
             .max(50)
             .optional()
-            .describe('CFR title number (1-50). Omit for Title 38 (Veterans Benefits).'),
+            .describe('CFR title number (1-50). Required when the title cannot be inferred.'),
         },
         outputSchema: historicalOutputSchema,
         annotations: DIFF_ANNOTATIONS,
@@ -930,7 +933,7 @@ export function registerTools(
             { ecfr, logger },
             args.at_date,
             args.citation,
-            args.title,
+            service.singleIndexedTitle(args.title, args.citation),
           );
           const text = capProvision(section.text);
           const markdown = capProvision(section.markdown);
@@ -964,7 +967,7 @@ export function registerTools(
       {
         title: 'Diff two eCFR issue dates',
         description:
-          'Provision-level diff of a CFR title (default 38) between two eCFR issue dates: which citations changed, ' +
+          'Provision-level diff of a CFR title between two eCFR issue dates: which citations changed, ' +
           'which were added, and which were removed between `from_date` and `to_date` ' +
           '(both YYYY-MM-DD, both required — this tool has no default-to; for ' +
           '"what changed since my index was built" run `cfr-free diff <from>` locally, ' +
@@ -986,14 +989,19 @@ export function registerTools(
             .min(1)
             .max(50)
             .optional()
-            .describe('CFR title number (1-50). Omit for Title 38 (Veterans Benefits).'),
+            .describe('CFR title number (1-50). Required when the title cannot be inferred.'),
         },
         outputSchema: changeReportOutputSchema,
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
         runTool(logger, 'diff_issues', async () => {
-          const diff = await diffIssues({ ecfr, logger }, args.from_date, args.to_date, args.title);
+          const diff = await diffIssues(
+            { ecfr, logger },
+            args.from_date,
+            args.to_date,
+            service.singleIndexedTitle(args.title),
+          );
           const structuredContent: ChangeReportOutput = {
             title: diff.title,
             fromIssueDate: diff.fromIssueDate,
@@ -1019,9 +1027,9 @@ export function registerTools(
       {
         title: 'Line redline of one provision between two eCFR issue dates',
         description:
-          'Line-level redline of one CFR provision (default title 38) between two eCFR issue dates: which lines of ' +
+          'Line-level redline of one CFR provision between two eCFR issue dates: which lines of ' +
           '`citation` changed, were added, or were removed between `from_date` and `to_date` (both ' +
-          'YYYY-MM-DD, both required — this tool has no default-to). Pass `title` for a title other than 38. ' +
+          'YYYY-MM-DD, both required — this tool has no default-to). Specify the title when the citation does not name one. ' +
           'The dates are SELECTORS — eCFR ' +
           'serves the revision in force on the requested date; they are not a verified stamp of which ' +
           "issue date was served. Returns the status (changed/added/removed/unchanged), both sides' raw " +
@@ -1049,7 +1057,7 @@ export function registerTools(
             .min(1)
             .max(50)
             .optional()
-            .describe('CFR title number (1-50). Omit for Title 38 (Veterans Benefits).'),
+            .describe('CFR title number (1-50). Required when the title cannot be inferred.'),
         },
         outputSchema: redlineOutputSchema,
         annotations: DIFF_ANNOTATIONS,
@@ -1061,7 +1069,7 @@ export function registerTools(
             args.from_date,
             args.to_date,
             args.citation,
-            args.title,
+            service.singleIndexedTitle(args.title, args.citation),
           );
           // Passthrough verbatim: the core's SectionRedline IS the wire contract —
           // no wire-layer caps (the core's coarse fallback at MAX_REDLINE_LINES is

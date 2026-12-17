@@ -75,6 +75,29 @@ function standardFixture(dir: string): { from: string; to: string } {
 }
 
 describe('compareSnapshots', () => {
+  it('infers the one title shared by legacy and expanded snapshots', () => {
+    const { dir, cleanup } = snapshotDir();
+    try {
+      const from = path.join(dir, 'legacy.sqlite');
+      const to = path.join(dir, 'expanded.sqlite');
+      writeSnapshot(from, [makeSection({ citation: '4.1', text: 'Original.' })], FROM_DATE);
+      writeSnapshot(
+        to,
+        [
+          makeSection({ citation: '4.1', text: 'Amended.' }),
+          makeSection({ title: 48, citation: '52.219-9', text: 'New authority.' }),
+        ],
+        TO_DATE,
+      );
+      const report = compareSnapshots({ logger: createTestLogger() }, from, to);
+      expect(report.title).toBe(38);
+      expect(report.changed.map((change) => change.citation)).toEqual(['4.1']);
+      expect(report.added).toEqual([]);
+    } finally {
+      cleanup();
+    }
+  });
+
   it('reports added, removed and changed provisions with dates, hierarchy, sources and text hunks', () => {
     const fixture = snapshotDir();
     try {

@@ -26,10 +26,11 @@ export interface AppConfig {
   readonly refreshHours: number;
   /**
    * The enabled CFR titles, sorted ascending, deduplicated. Sync refreshes
-   * these titles (38 first, then ascending); every read surface defaults to
-   * Title 38. Parsed from `CFR_TITLES`; defaults to [38].
+   * these titles in ascending order. The default is the active eCFR corpus.
    */
   readonly titles: readonly number[];
+  /** Expand the catalog on an explicit sync. */
+  readonly syncAllTitles?: boolean;
   /** Bind address for the HTTP API. */
   readonly host: string;
   /** Bind port for the HTTP API. */
@@ -80,9 +81,11 @@ const envSchema = z.object({
   CFR_TITLES: z
     .string()
     .max(200)
-    .refine((value) => value.split(',').every((entry) => /^\s*\d{0,2}\s*$/.test(entry)), {
-      message: 'must be comma-separated CFR title numbers (1-50)',
-    })
+    .refine(
+      (value) =>
+        value.trim() === 'all' || value.split(',').every((entry) => /^\s*\d{0,2}\s*$/.test(entry)),
+      { message: 'must be all or comma-separated CFR title numbers (1-50)' },
+    )
     .optional(),
   CFR_ALLOWED_HOSTS: z
     .string()
@@ -118,10 +121,16 @@ function hostNames(list: string): string[] {
  * a compose `${X:-}` expansion means "no title there"), each parsed and
  * bounds-checked against the live eCFR's 1-50 range, deduplicated, sorted
  * ascending. A variable that names no titles — unset or blank — means the
- * default [38]; a title number outside 1-50 is a startup failure.
+ * active eCFR catalog; a title number outside 1-50 is a startup failure.
  */
+// Offline startup uses the published catalog set. Explicit and background sync
+// refresh their selection from eCFR. Title 35 is currently reserved.
+const ACTIVE_TITLES = Array.from({ length: 50 }, (_, index) => index + 1).filter(
+  (title) => title !== 35,
+);
+
 function parseTitles(raw: string | undefined): readonly number[] {
-  if (raw === undefined) return [DEFAULT_TITLE];
+  if (raw === undefined || raw.trim() === 'all') return ACTIVE_TITLES;
   const titles = raw
     .split(',')
     .map((entry) => entry.trim())
@@ -135,24 +144,18 @@ function parseTitles(raw: string | undefined): readonly number[] {
       }
       return title;
     });
-  if (titles.length === 0) return [DEFAULT_TITLE];
+  if (titles.length === 0) return ACTIVE_TITLES;
   return [...new Set(titles)].sort((a, b) => a - b);
 }
 
-/**
- * The order a multi-title sync runs in: Title 38 first, then the remaining
- * titles ascending.
- *
- * The CONFIGURED list is sorted ascending (that is the config's own
- * contract), but the sync order is a different thing and is stated in both
- * this file's doc comment and the multi-title design: the product's mission
- * title leads, so a failure in another title never costs the reader their
- * Title 38 index. The order is therefore derived here, once, rather than
- * left to each caller's loop.
- */
-export function titleSyncOrder(titles: readonly number[]): readonly number[] {
-  const rest = titles.filter((title) => title !== DEFAULT_TITLE).sort((a, b) => a - b);
-  return titles.includes(DEFAULT_TITLE) ? [DEFAULT_TITLE, ...rest] : rest;
+/** Keep the legacy Title 38 priority for explicit lists. */
+export function titleSyncOrder(
+  titles: readonly number[],
+  useCatalogOrder = false,
+): readonly number[] {
+  const sorted = [...titles].sort((a, b) => a - b);
+  if (useCatalogOrder || !sorted.includes(DEFAULT_TITLE)) return sorted;
+  return [DEFAULT_TITLE, ...sorted.filter((title) => title !== DEFAULT_TITLE)];
 }
 
 /**
@@ -205,6 +208,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       `CFR_HOST=${host} is not loopback; set CFR_ALLOW_REMOTE=1 to expose the unauthenticated HTTP API`,
     );
   }
+  const titles = parseTitles(e.CFR_TITLES);
   return {
     indexPath: e.CFR_INDEX_PATH ?? path.join(defaultIndexDirectory(), 'index.sqlite'),
     maxAgeDays: parseBoundedInt(
@@ -216,7 +220,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ),
     autoSync: e.CFR_AUTO_SYNC !== '0',
     refreshHours: parseBoundedInt(e.CFR_REFRESH_HOURS, 0, 0, 168, 'CFR_REFRESH_HOURS'),
-    titles: parseTitles(e.CFR_TITLES),
+    titles,
+    ...(titles === ACTIVE_TITLES ? { syncAllTitles: true } : {}),
     host,
     port: parseBoundedInt(e.CFR_PORT, DEFAULT_PORT, 1, 65_535, 'CFR_PORT'),
     allowedHosts: hostNames(e.CFR_ALLOWED_HOSTS ?? '').map((name) => name.toLowerCase()),

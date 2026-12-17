@@ -96,7 +96,7 @@ describe('MCP server (in-memory transport)', () => {
     ];
     expect(description).toMatchObject({
       description: expect.stringMatching(
-        /a citation that names a title reads that title.*Title 38 only/,
+        /a citation that names a title reads that title.*unique provision/,
       ),
     });
   });
@@ -677,7 +677,7 @@ describe('MCP server (in-memory transport)', () => {
     const text = (result.messages[0]?.content as { text?: string }).text ?? '';
     expect(text).toContain('traumatic brain injury');
     expect(text).toContain('sourceUrlAtIndexDate (when present) and issueDate');
-    expect(text).toContain('CFR part 4');
+    expect(text).toContain('CFR part 4 across indexed titles');
     expect(text).toContain('search_regulations');
 
     const unscoped = await client.getPrompt({
@@ -685,7 +685,7 @@ describe('MCP server (in-memory transport)', () => {
       arguments: { topic: 'prosthetics' },
     });
     expect((unscoped.messages[0]?.content as { text?: string }).text ?? '').toContain(
-      'all of Title 38',
+      'all indexed CFR titles',
     );
 
     // A part spelled with leading zeros names the same part: the scope the
@@ -695,7 +695,7 @@ describe('MCP server (in-memory transport)', () => {
       arguments: { topic: 'prosthetics', part: '04' },
     });
     const paddedText = (padded.messages[0]?.content as { text?: string }).text ?? '';
-    expect(paddedText).toContain('CFR part 4');
+    expect(paddedText).toContain('CFR part 4 across indexed titles');
     expect(paddedText).not.toContain('CFR part 04');
 
     await expect(client.getPrompt({ name: 'cfr_research', arguments: {} })).rejects.toThrow();
@@ -718,8 +718,12 @@ describe('MCP server (in-memory transport)', () => {
     });
     const text = (result.messages[0]?.content as { text?: string }).text ?? '';
     expect(text).toContain('PTSD rating criteria');
-    expect(text).toContain('CFR part 4');
+    expect(text).toContain('CFR part 4 of Title 38');
     expect(text).toContain('4.130');
+    expect(text).toContain('pass title: 38 to the applicable section tool');
+    expect(text).toContain('search_regulations using title: 38');
+    expect(text).toContain('get_section and title: 38');
+    expect(text).toContain('get_section_at with title: 38');
     expect(text).toContain('verbatim');
     expect(text).toContain('references[]');
     expect(text).toContain('sourceUrlAtIndexDate (when present) and issueDate');

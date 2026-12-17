@@ -26,6 +26,7 @@ const titlesSchema = z.object({
     z.object({
       number: z.number(),
       name: z.string(),
+      reserved: z.boolean().optional(),
       // Reserved titles (e.g. 35) legitimately report null dates; only the
       // title we act on needs real values, checked at extraction time.
       latest_issue_date: z.string().nullable(),
@@ -149,13 +150,11 @@ export class EcfrApi {
     this.fullTitleXmlMemoCap = Math.max(1, options.fullTitleXmlMemoCap ?? FULL_TITLE_XML_MEMO_CAP);
   }
 
-  /** Resolve a title's current issue date (eCFR rejects dates past it). */
-  async getTitleSchedule(title: number = TITLE_38): Promise<TitleSchedule> {
-    const titleNumber = assertTitle(title);
+  private async titleCatalog(): Promise<z.infer<typeof titlesSchema>['titles']> {
     const url = new URL('/api/versioner/v1/titles.json', this.baseUrl);
-    let data: z.infer<typeof titlesSchema>;
     try {
-      data = await this.http.getJson(url, (raw) => titlesSchema.parse(raw));
+      const data = await this.http.getJson(url, (raw) => titlesSchema.parse(raw));
+      return data.titles;
     } catch (error) {
       // eCFR answered with a body that is not its contract. A bare schema
       // fault would read as OUR bug and collapse into a generic 500 (the
@@ -169,7 +168,33 @@ export class EcfrApi {
       }
       throw error;
     }
-    const entry = data.titles.find((candidate) => candidate.number === titleNumber);
+  }
+
+  /** Active titles are catalog entries for which eCFR publishes a revision date. */
+  async getSyncTitles(): Promise<{ active: readonly number[]; reserved: readonly number[] }> {
+    const active = new Set<number>();
+    const reserved = new Set<number>();
+    for (const entry of await this.titleCatalog()) {
+      const title = assertTitle(entry.number);
+      if (
+        entry.reserved === true ||
+        (entry.reserved === undefined &&
+          entry.up_to_date_as_of === null &&
+          entry.latest_issue_date === null)
+      ) {
+        reserved.add(title);
+      } else {
+        active.add(title);
+      }
+    }
+    if (active.size === 0) throw new UpstreamFormatError('eCFR lists no active CFR titles');
+    return { active: [...active], reserved: [...reserved].filter((title) => !active.has(title)) };
+  }
+
+  /** Resolve a title's current issue date (eCFR rejects dates past it). */
+  async getTitleSchedule(title: number = TITLE_38): Promise<TitleSchedule> {
+    const titleNumber = assertTitle(title);
+    const entry = (await this.titleCatalog()).find((candidate) => candidate.number === titleNumber);
     if (!entry) {
       throw new UpstreamFormatError(`eCFR titles.json does not include title ${titleNumber}`);
     }

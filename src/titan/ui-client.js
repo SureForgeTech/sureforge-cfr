@@ -30,6 +30,7 @@
   const searchForm = byId('search-form');
   const qInput = byId('q');
   const kindSelect = byId('kind');
+  const titleInput = byId('search-title');
   const partInput = byId('part');
   const chapterInput = byId('chapter');
   const perPageSelect = byId('per-page');
@@ -65,6 +66,8 @@
   let lastView = null;
   const browseView = byId('browse-view');
   const browseError = byId('browse-error');
+  const browseForm = byId('browse-form');
+  const browseTitle = byId('browse-title');
   const browseCrumbs = byId('browse-crumbs');
   const browseHeading = byId('browse-heading');
   const browseList = byId('browse-list');
@@ -157,6 +160,7 @@
     return {
       view: 'search',
       q: params.get('q') === null ? '' : params.get('q'),
+      title: params.get('title') || '',
       kind: params.get('kind') === null ? '' : params.get('kind'),
       part: params.get('part') === null ? '' : params.get('part'),
       chapter: params.get('chapter') === null ? '' : params.get('chapter'),
@@ -168,6 +172,7 @@
   function hashForSearch(state) {
     const params = new URLSearchParams();
     if (state.q !== '') params.set('q', state.q);
+    if (state.title) params.set('title', state.title);
     if (state.kind === 'section' || state.kind === 'appendix') params.set('kind', state.kind);
     if (state.part !== '') params.set('part', state.part);
     if (state.chapter !== '') params.set('chapter', state.chapter);
@@ -181,6 +186,7 @@
     return {
       view: 'search',
       q: state.q,
+      title: state.title,
       kind: state.kind,
       part: state.part,
       chapter: state.chapter,
@@ -192,6 +198,7 @@
   function searchUrlFromState(state) {
     const params = new URLSearchParams();
     params.set('q', state.q);
+    if (state.title) params.set('title', state.title);
     if (state.kind === 'section' || state.kind === 'appendix') params.set('kind', state.kind);
     if (state.part !== '') params.set('part', state.part);
     if (state.chapter !== '') params.set('chapter', state.chapter);
@@ -270,7 +277,7 @@
     // the results were an h1 -> h3 jump).
     const heading = document.createElement('h2');
     const link = document.createElement('a');
-    link.href = sectionHref(String(hit.citation));
+    link.href = sectionHref(String(hit.title) + ' CFR ' + String(hit.citation));
     const label =
       hit.citationDisplay === undefined ||
       hit.citationDisplay === null ||
@@ -516,6 +523,7 @@
     browseView.hidden = true;
     clearRedline();
     qInput.value = state.q;
+    if (titleInput !== null) titleInput.value = state.title;
     kindSelect.value = state.kind === 'section' || state.kind === 'appendix' ? state.kind : '';
     partInput.value = state.part;
     chapterInput.value = state.chapter;
@@ -811,7 +819,7 @@
     const authority = title + ' CFR';
     let display;
     if (section.kind === 'appendix') {
-      display = title === TITLE_38 ? citation : authority + ' ' + citation;
+      display = authority + ' ' + citation;
     } else {
       display = (title === TITLE_38 ? TITLE_38 + ' C.F.R.' : authority) + ' § ' + citation;
     }
@@ -920,6 +928,9 @@
   /** URL for one browse level; omitted levels mean "stop here". */
   function browseUrl(level) {
     const params = new URLSearchParams();
+    if (level.title) params.set('title', level.title);
+    if (level.subtitle) params.set('subtitle', level.subtitle);
+    if (level.subchapter) params.set('subchapter', level.subchapter);
     if (level.chapter !== '') params.set('chapter', level.chapter);
     if (level.part !== '') params.set('part', level.part);
     if (level.subpart !== '') params.set('subpart', level.subpart);
@@ -932,12 +943,17 @@
   function childLevel(parent, entry) {
     const type = String(entry.type);
     const next = {
+      title: parent.title,
+      subtitle: parent.subtitle,
+      subchapter: parent.subchapter,
       chapter: parent.chapter,
       part: parent.part,
       subpart: parent.subpart,
       subjgrp: parent.subjgrp,
     };
-    if (type === 'chapter') next.chapter = String(entry.identifier);
+    if (type === 'subtitle') next.subtitle = String(entry.identifier);
+    else if (type === 'subchapter') next.subchapter = String(entry.identifier);
+    else if (type === 'chapter') next.chapter = String(entry.identifier);
     else if (type === 'part') next.part = String(entry.identifier);
     else if (type === 'subpart') next.subpart = String(entry.identifier);
     else if (type === 'subject_group') next.subjgrp = String(entry.identifier);
@@ -952,7 +968,9 @@
       // accepts — appendix identifiers are full citations ("Appendix A to
       // Part 4"), section identifiers bare citations ("18.1").
       const leaf = document.createElement('a');
-      leaf.href = sectionHref(String(entry.identifier));
+      leaf.href = sectionHref(
+        level.title ? level.title + ' CFR ' + String(entry.identifier) : String(entry.identifier),
+      );
       leaf.textContent = text;
       item.appendChild(leaf);
       return;
@@ -960,7 +978,7 @@
     // A subject group is a DESCENDABLE level: its sections are the ones the
     // flat tree could not reach (1,910 of the corpus's 2,953 sections), so the
     // row opens them instead of rendering as inert text.
-    if (type === 'chapter' || type === 'part' || type === 'subpart' || type === 'subject_group') {
+    if (['subtitle', 'subchapter', 'chapter', 'part', 'subpart', 'subject_group'].includes(type)) {
       const nav = document.createElement('button');
       nav.type = 'button';
       nav.textContent = text;
@@ -1056,13 +1074,7 @@
           );
           return;
         }
-        browseLevels.push({
-          chapter: level.chapter,
-          part: level.part,
-          subpart: level.subpart,
-          subjgrp: level.subjgrp,
-          result: result.body,
-        });
+        browseLevels.push({ ...level, result: result.body });
         renderBrowseLevel();
       })
       .catch(function (error) {
@@ -1085,11 +1097,24 @@
     loadBrowseLevel({ chapter: '', part: '', subpart: '', subjgrp: '' }, generation);
   }
 
+  if (browseForm !== null && browseTitle !== null) {
+    browseForm.addEventListener('submit', function (event) {
+      event.preventDefault();
+      browseLevels = [];
+      routeGeneration += 1;
+      loadBrowseLevel(
+        { title: browseTitle.value, chapter: '', part: '', subpart: '', subjgrp: '' },
+        routeGeneration,
+      );
+    });
+  }
+
   searchForm.addEventListener('submit', function (event) {
     event.preventDefault();
     window.location.hash = hashForSearch({
       view: 'search',
       q: qInput.value.trim(),
+      title: titleInput === null ? '' : titleInput.value,
       kind: kindSelect.value,
       part: partInput.value.trim(),
       chapter: chapterInput.value.trim(),

@@ -35,6 +35,8 @@ export async function runMcpCommand(config: AppConfig, logger: Logger): Promise<
     const freshness = await ensureIndex(store, config, logger, { createEcfr: () => ecfr });
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
       statusTitle: servingTitle(config.titles),
+      configuredTitles: config.titles,
+      followActiveCatalog: config.syncAllTitles === true,
     });
     const server = buildMcpServer(service, logger, { ecfr });
 

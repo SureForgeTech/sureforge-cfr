@@ -584,6 +584,43 @@ describe('UI route ownership (P1-02)', () => {
     expect(harness.element('section-citedby').allText).toBe('');
   });
 
+  it('keeps the selected title and hierarchy while browsing and opening a provision', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/browse');
+    harness.calls[0]?.respond(false, { error: 'invalid_input', message: 'Choose a CFR title' });
+    await harness.flush();
+    harness.element('browse-title').value = '48';
+    harness.element('browse-form').dispatch('submit');
+    await harness.flush();
+    expect(harness.calls[1]?.url).toBe('/api/v1/browse?title=48');
+    harness.calls[1]?.respond(true, {
+      node: { type: 'title', identifier: '48', label: 'Title 48' },
+      path: [],
+      children: [{ type: 'subtitle', identifier: 'A', label: 'Subtitle A' }],
+    });
+    await harness.flush();
+    harness.element('browse-list').childNodes[0]?.childNodes[0]?.dispatch('click');
+    await harness.flush();
+    expect(harness.calls[2]?.url).toBe('/api/v1/browse?title=48&subtitle=A');
+    harness.calls[2]?.respond(true, {
+      node: { type: 'subtitle', identifier: 'A', label: 'Subtitle A' },
+      path: [{ type: 'subtitle', identifier: 'A', label: 'Subtitle A' }],
+      children: [{ type: 'subchapter', identifier: 'C', label: 'Subchapter C' }],
+    });
+    await harness.flush();
+    harness.element('browse-list').childNodes[0]?.childNodes[0]?.dispatch('click');
+    await harness.flush();
+    expect(harness.calls[3]?.url).toBe('/api/v1/browse?title=48&subtitle=A&subchapter=C');
+    harness.calls[3]?.respond(true, {
+      node: { type: 'subchapter', identifier: 'C', label: 'Subchapter C' },
+      path: [],
+      children: [{ type: 'section', identifier: '52.219-9', label: '§ 52.219-9' }],
+    });
+    await harness.flush();
+    const link = harness.element('browse-list').childNodes[0]?.childNodes[0];
+    expect(link?.href).toBe('#/section/48%20CFR%2052.219-9');
+  });
+
   it('descends into a subject group from the browse tree', async () => {
     const harness = makeHarness();
     await harness.navigate('#/browse');

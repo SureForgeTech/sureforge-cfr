@@ -89,7 +89,7 @@ export interface SearchInput {
   readonly chapter?: string | undefined;
   /**
    * The CFR title the search runs in: a title number, or the literal `all`
-   * (every stored title — a search-only scope). Absent means Title 38, the
+   * (every stored title — a search-only scope). Absent means all, the
    * wire-compatible default.
    */
   readonly title?: number | string | undefined;
@@ -319,6 +319,8 @@ export interface TitleIndexStatus {
 }
 
 export interface IndexStatus {
+  readonly summaryTitle: number;
+  readonly missingTitles: number[];
   readonly issueDate: string | null;
   readonly syncedAt: string | null;
   readonly sections: number;
@@ -545,7 +547,7 @@ function kindForCitation(citation: string): 'section' | 'appendix' {
  * bare names. Other appendices carry their title prefix.
  */
 function displayCitation(kind: 'section' | 'appendix', citation: string, title: number): string {
-  if (kind === 'appendix') return title === DEFAULT_TITLE ? citation : `${title} CFR ${citation}`;
+  if (kind === 'appendix') return `${title} CFR ${citation}`;
   if (title === DEFAULT_TITLE) return `38 C.F.R. § ${citation}`;
   return `${title} CFR § ${citation}`;
 }
@@ -654,6 +656,8 @@ export class CFRService {
   private readonly maxAgeDays: number;
   /** The authority the freshness/status surface describes. */
   private readonly statusTitle: number;
+  private readonly configuredTitles: readonly number[] | undefined;
+  private readonly followActiveCatalog: boolean;
   /**
    * True when this service serves the curated demo store (`serve --demo`).
    * Public because the HTTP layer serves the demo browser shell from it —
@@ -679,7 +683,12 @@ export class CFRService {
     maxAgeDays: number,
     ecfr?: EcfrApi,
     logger?: Logger,
-    options: { readonly statusTitle?: number; readonly demo?: boolean } = {},
+    options: {
+      readonly statusTitle?: number;
+      readonly demo?: boolean;
+      readonly configuredTitles?: readonly number[];
+      readonly followActiveCatalog?: boolean;
+    } = {},
   ) {
     this.store = store;
     this.maxAgeDays = maxAgeDays;
@@ -691,6 +700,8 @@ export class CFRService {
     // un-indexed Title 38 there made a healthy store look empty (review
     // finding F3).
     this.statusTitle = options.statusTitle ?? DEFAULT_TITLE;
+    this.configuredTitles = options.configuredTitles;
+    this.followActiveCatalog = options.followActiveCatalog === true;
     // `serve --demo` (and `search --demo`) serve the curated demo store;
     // every response that returns text then carries `demo: true` so a
     // client can tell an abbreviated excerpt from indexed source text.
@@ -703,9 +714,7 @@ export class CFRService {
 
   private searchIndexed(input: SearchInput): SearchResponse {
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
-    // The scope is the SERVICE's decision: an absent title means Title 38
-    // (the wire-compatible default), `all` means every stored title.
-    const scope: TitleScope = title ?? DEFAULT_TITLE;
+    const scope: TitleScope = title ?? 'all';
     const now = Date.now();
     const outcome = this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
     const citation = parseCitation(stripParagraphSuffix(query));
@@ -861,34 +870,32 @@ export class CFRService {
    * caller can choose — silently returning one of them would be returning a
    * different provision than the one asked for.
    *
-   * The title it names is the one the read asked for; a read that named
-   * none keeps the Title-38 wording, which is the published guidance for
-   * the mission title.
    */
   private notFoundMessage(citation: string, title: number | undefined): string {
-    // Phrase, not tokenized: `"4 150"` matches sections that actually
-    // reference the citation, while bare tokens (`"4"* AND "150"*`) rank
-    // unrelated sections that merely contain both fragments.
     const mentions = this.store
-      .search({ query: `"${citation}"`, page: 1, perPage: 5, title: title ?? DEFAULT_TITLE })
-      .hits.map((hit) => hit.citation)
-      .filter((found) => found.toLowerCase() !== citation.toLowerCase());
-    const base =
-      title === undefined
-        ? `no indexed content for citation ${citation} — it may be reserved, removed, ` +
-          'or outside Title 38 as of the local issue date'
-        : `no indexed content for citation ${citation} in Title ${title} — it may be reserved, ` +
-          `removed, or outside Title ${title} as of the local issue date`;
-    const verify = `verify it on eCFR: ${sourceUrlFor(
-      citation,
-      kindForCitation(citation),
-      title ?? DEFAULT_TITLE,
-    )}`;
+      .search({ query: `"${citation}"`, page: 1, perPage: 5, title: title ?? 'all' })
+      .hits.filter((hit) => hit.citation.toLowerCase() !== citation.toLowerCase())
+      .map((hit) => displayCitation(hit.kind, hit.citation, hit.title));
+    const parts = [`no indexed content for citation ${citation}`];
+    if (title !== undefined) {
+      parts[0] += ` in Title ${title}`;
+      parts.push(`verify it on eCFR: ${sourceUrlFor(citation, kindForCitation(citation), title)}`);
+    }
     const candidates = this.partScopedCandidates(citation, title);
-    const parts = [`${base}; ${verify}`];
     if (candidates !== '') parts.push(candidates);
     if (mentions.length > 0) parts.push(`Indexed sections that mention it: ${mentions.join(', ')}`);
     return parts.join('. ');
+  }
+
+  private uniqueSection(citation: string, rows: readonly SectionRow[]): SectionRow | undefined {
+    if (rows.length > 1) {
+      const choices = rows.map((row) => displayCitation(row.kind, row.citation, row.title));
+      throw new ServiceError(
+        `ambiguous citation ${citation}; specify a CFR title: ${choices.join(', ')}`,
+        'invalid_input',
+      );
+    }
+    return rows[0];
   }
 
   /**
@@ -909,17 +916,13 @@ export class CFRService {
    *   part-scoped record under this citation.
    */
   private partScopedCandidates(citation: string, title: number | undefined): string {
-    const scope = title ?? DEFAULT_TITLE;
+    const scope = title;
     const siblings = this.store.partScopedSiblings(citation);
     const inScope = siblings.filter((row) => row.title === scope);
     const messages: string[] = [];
     if (inScope.length > 0) {
       const names = inScope.map((row) => row.citation).join(', ');
-      messages.push(
-        title === undefined
-          ? `Title ${scope} holds it part-scoped as ${names} — read one of those`
-          : `${citation} is stored part-scoped as ${names} — read one of those`,
-      );
+      messages.push(`${citation} is stored part-scoped as ${names} — read one of those`);
     }
     for (const row of siblings) {
       if (row.title === scope) continue;
@@ -943,8 +946,7 @@ export class CFRService {
    * The provision a citation names, resolved against the titles the store
    * holds.
    *
-   * A read searches exactly one title, defaulting to Title 38. On an untitled
-   * miss, other stored titles can supply hints for a more specific request.
+   * A read names one provision. An untitled citation must resolve uniquely.
    *
    * `all` is refused: a read answers with ONE provision, and "every
    * stored title" would be a search scope, not an answer.
@@ -961,18 +963,12 @@ export class CFRService {
         'invalid_input',
       );
     }
-    const row = this.store.getSection(citation, kind, title ?? DEFAULT_TITLE);
-    if (row !== null) return row;
-    let message = this.notFoundMessage(citation, title);
-    if (title === undefined) {
-      const titles = new Set(
-        this.store.sectionsForCitation(citation, kind).map((row) => row.title),
-      );
-      for (const otherTitle of titles) {
-        message += `. Title ${otherTitle} holds ${citation}; pass title=${otherTitle}`;
-      }
-    }
-    throw new ServiceError(message, 'not_found');
+    const row =
+      title === undefined
+        ? this.uniqueSection(citation, this.store.sectionsForCitation(citation, kind))
+        : this.store.getSection(citation, kind, title);
+    if (row !== null && row !== undefined) return row;
+    throw new ServiceError(this.notFoundMessage(citation, title), 'not_found');
   }
 
   /**
@@ -980,7 +976,7 @@ export class CFRService {
    *
    * The authority is settled by PRECEDENCE: the title the caller names
    * wins; a citation that names its own title (`32 CFR § 70.1`) settles it
-   * next; and an untitled citation reads within Title 38 only.
+   * next. An untitled citation must resolve uniquely in the local index.
    */
   getSection(citationInput: string, titleInput?: number | string | undefined): SectionDetail {
     return this.store.readSnapshot(() => this.readIndexedSection(citationInput, titleInput));
@@ -1025,8 +1021,7 @@ export class CFRService {
   /**
    * Read by exact stored citation, for shapes the strict grammar rejects.
    * Scope rules mirror the grammar path: a `title=N` argument or an
-   * explicit `N CFR` prefix settles the authority; an untitled name reads
-   * within Title 38 only, and a miss names every other title that holds it.
+   * explicit `N CFR` prefix settles the authority. An untitled name must be unique.
    */
   private readLooseSection(raw: string, titleInput: number | string | undefined): SectionDetail {
     const titled = /^(\d{1,2})\s+c\.?f\.?r\.?\.?\s+(.+)$/i.exec(raw);
@@ -1058,10 +1053,8 @@ export class CFRService {
     }
     const scope = requested === undefined ? namedTitle : requested;
     const all = this.store.rowsForCitation(name);
-    const rows = all.filter((row) =>
-      scope === undefined ? row.title === DEFAULT_TITLE : row.title === scope,
-    );
-    const row = rows[0];
+    const rows = all.filter((row) => scope === undefined || row.title === scope);
+    const row = this.uniqueSection(name, rows);
     if (row !== undefined) return this.sectionDetail(row);
     if (all.length === 0) {
       // Nothing anywhere carries this name, so it is not a citation this
@@ -1078,13 +1071,7 @@ export class CFRService {
       }
       throw new ServiceError(this.notFoundMessage(name, scope), 'not_found');
     }
-    let message = this.notFoundMessage(name, scope);
-    if (scope === undefined) {
-      for (const other of all) {
-        message += `. Title ${other.title} holds ${name}; pass title=${other.title}`;
-      }
-    }
-    throw new ServiceError(message, 'not_found');
+    throw new ServiceError(this.notFoundMessage(name, scope), 'not_found');
   }
 
   private sectionDetail(row: SectionRow): SectionDetail {
@@ -1135,7 +1122,7 @@ export class CFRService {
     if (parsed.data.subjgrp !== undefined && parsed.data.part === undefined) {
       throw new ServiceError("subject-group navigation requires 'part'", 'invalid_input');
     }
-    const title = parsed.data.title ?? DEFAULT_TITLE;
+    const title = this.singleIndexedTitle(parsed.data.title);
     const structureJson =
       this.store.getMeta(`title.${title}.structure_json`) ??
       (title === DEFAULT_TITLE ? this.store.getMeta('structure_json') : null);
@@ -1148,7 +1135,7 @@ export class CFRService {
     } catch {
       throw new ServiceError('stored structure is unreadable — run `cfr-free sync`', 'not_found');
     }
-    return browseStructure(structure, {
+    const result = browseStructure(structure, {
       subtitle: parsed.data.subtitle,
       subchapter: parsed.data.subchapter,
       chapter: parsed.data.chapter,
@@ -1156,6 +1143,26 @@ export class CFRService {
       subpart: parsed.data.subpart,
       subjgrp: parsed.data.subjgrp,
     });
+    const part = parsed.data.part;
+    if (part === undefined) return result;
+    return {
+      ...result,
+      children: result.children.map((entry) => {
+        if (entry.type !== 'section' && entry.type !== 'appendix') return entry;
+        const scoped = `${entry.identifier} (part ${part})`;
+        return this.store.hasSection(scoped, title) ? { ...entry, identifier: scoped } : entry;
+      }),
+    };
+  }
+
+  /** Resolve a single-title operation without silently preferring one authority. */
+  singleIndexedTitle(title?: number, citation?: string): number {
+    if (title !== undefined) return title;
+    const named = citation === undefined ? undefined : parseCitation(citation)?.title;
+    if (named !== undefined) return named;
+    const [only, second] = this.store.storeSummary().titles;
+    if (only !== undefined && second === undefined) return only;
+    throw new ServiceError('specify a CFR title for this operation', 'invalid_input');
   }
 
   /**
@@ -1171,8 +1178,13 @@ export class CFRService {
     // a concurrent sync (store.ts names this hazard where storeSummary
     // documents it) or health reports spurious structure drift.
     return this.store.readSnapshot(() => {
-      const sections = this.store.countSections(this.statusTitle);
-      const titles = this.store.storeSummary().titles.map((title) => {
+      const indexed = this.store.storeSummary().titles;
+      const title = indexed.includes(this.statusTitle)
+        ? this.statusTitle
+        : (indexed[0] ?? this.statusTitle);
+      const prefix = title === DEFAULT_TITLE ? '' : `title.${title}.`;
+      const sections = this.store.countSections(title);
+      const titles = indexed.map((title) => {
         const counts = this.store.countProvisions(title);
         const titleSections = counts.sections;
         const titleAppendices = counts.appendices;
@@ -1191,13 +1203,16 @@ export class CFRService {
         };
       });
       return {
-        ...this.indexFreshness(this.statusTitle),
+        summaryTitle: title,
+        missingTitles:
+          this.expectedTitles()?.filter((configured) => !indexed.includes(configured)) ?? [],
+        ...this.indexFreshness(title),
         sections,
-        appendices: Number(this.store.getMeta('appendices_count') ?? '0'),
-        parserVersion: this.store.getMeta('parser_version'),
-        structureDrift: this.structureDrift(sections, this.statusTitle),
-        lastChanges: this.lastChanges(),
-        corpusHash: this.store.getMeta('corpus_hash'),
+        appendices: Number(this.store.getMeta(prefix + 'appendices_count') ?? '0'),
+        parserVersion: this.store.getMeta(prefix + 'parser_version'),
+        structureDrift: this.structureDrift(sections, title),
+        lastChanges: this.lastChanges(prefix),
+        corpusHash: this.store.getMeta(prefix + 'corpus_hash'),
         titles,
       };
     });
@@ -1227,10 +1242,16 @@ export class CFRService {
       notice: indexStale
         ? 'local index is stale for returned CFR title(s): ' +
           staleTitles.join(', ') +
-          '. Verify against the current eCFR before relying on this text. For a past date use ' +
+          '. Verify against the current eCFR before relying on this text. For a point-in-time view use ' +
           '/on/<YYYY-MM-DD>/title-<title>/section-<citation>'
         : null,
     };
+  }
+
+  private expectedTitles(): readonly number[] | undefined {
+    return this.followActiveCatalog
+      ? (this.store.activeTitleCatalog() ?? this.configuredTitles)
+      : this.configuredTitles;
   }
 
   private indexFreshness(
@@ -1250,8 +1271,8 @@ export class CFRService {
   }
 
   /** Parsed sync-change record; corrupted meta degrades to null, never throws. */
-  private lastChanges(): SyncChanges | null {
-    const raw = this.store.getMeta('last_changes');
+  private lastChanges(prefix: string): SyncChanges | null {
+    const raw = this.store.getMeta(prefix + 'last_changes');
     if (raw === null) return null;
     let parsed: unknown;
     try {
@@ -1275,20 +1296,25 @@ export class CFRService {
    */
   health(): HealthReport {
     const status = this.status();
+    const titles = status.titles ?? [];
+    const incomplete = status.missingTitles.length > 0;
+    const stale = status.stale || titles.some((item) => item.stale);
     const state: HealthReport['status'] =
-      status.sections === 0
+      titles.length === 0
         ? 'empty'
-        : status.structureDrift === true
+        : incomplete ||
+            status.structureDrift === true ||
+            titles.some((item) => item.structureDrift === true)
           ? 'degraded'
-          : status.stale
+          : stale
             ? 'stale'
             : 'ready';
     return {
       status: state,
       issueDate: status.issueDate,
       syncedAt: status.syncedAt,
-      stale: status.stale,
-      titles: (status.titles ?? []).map((t) => ({
+      stale,
+      titles: titles.map((t) => ({
         title: t.title,
         status:
           t.sections + t.appendices === 0
@@ -1363,7 +1389,8 @@ export class CFRService {
   }
 
   /** Parts present in the index, joined with titles from the structure tree. */
-  listParts(title: number = DEFAULT_TITLE): PartSummary[] {
+  listParts(title?: number): PartSummary[] {
+    title = this.singleIndexedTitle(title);
     const titles = this.partTitleMap(title);
     return this.store.listParts(title).map((row) => ({
       part: row.part,
@@ -1399,7 +1426,7 @@ export class CFRService {
     if (ecfr === undefined || logger === undefined) {
       throw new ServiceError('diff unavailable — no eCFR client injected', 'unavailable');
     }
-    return diffIssues({ ecfr, logger }, fromDate, toDate, title);
+    return diffIssues({ ecfr, logger }, fromDate, toDate, this.singleIndexedTitle(title));
   }
 
   /**
@@ -1437,6 +1464,12 @@ export class CFRService {
     if (ecfr === undefined || logger === undefined) {
       throw new ServiceError('redline unavailable — no eCFR client injected', 'unavailable');
     }
-    return redlineSection({ ecfr, logger }, fromDate, toDate, citation, title);
+    return redlineSection(
+      { ecfr, logger },
+      fromDate,
+      toDate,
+      citation,
+      this.singleIndexedTitle(title, citation),
+    );
   }
 }
