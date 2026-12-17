@@ -119,13 +119,21 @@ async function syncAllTitles(
       : config.titles;
   const ordered = titleSyncOrder(selected);
   const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
+  const failures: unknown[] = [];
   for (const title of titles) {
-    await syncWithGuidance(
-      { ecfr, store, logger, title },
-      logger,
-      'Run `cfr-free sync` to build the index.',
-    );
+    try {
+      await syncWithGuidance(
+        { ecfr, store, logger, title },
+        logger,
+        'Run `cfr-free sync` to build the index.',
+      );
+    } catch (error) {
+      if (config.syncAllTitles !== true) throw error;
+      failures.push(error);
+      logger.warn('could not sync configured CFR title', { title });
+    }
   }
+  if (failures.length > 0) throw failures[0];
 }
 
 /**

@@ -317,6 +317,20 @@ describe('ensureIndex', () => {
     }
   });
 
+  it('keeps preparing the active corpus when the first title fails at startup', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const config = loadConfig({});
+      const state = await ensureIndex(temp.store, config, createTestLogger(), {
+        createEcfr: () => multiTitleEcfr({ failTitle: 32 }),
+      });
+      expect(state).toBe('stale');
+      expect(temp.store.storeSummary().titles).toEqual([38]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('fails loudly when the initial sync cannot run', async () => {
     // The error a first-time user is most likely to hit: no network, no
     // index yet. It must say what happened and what to do, and it must not

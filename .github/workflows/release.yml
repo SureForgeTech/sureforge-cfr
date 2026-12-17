@@ -247,7 +247,7 @@ jobs:
 
   # Preserved invariants for publish-npm (HIGH-risk release infra; do not remove):
   # - activation gate: `if: vars.NPM_TRUSTED_PUBLISHING == 'true'` (publishing stays disabled until operator sets it)
-  # - dependency: `needs: [ci]`
+  # - dependency: `needs: [ci, container-e2e]`
   # - permissions block: contents: read, id-token: write
   # - tag/package version match in the `ci` job that produces the tarball
   # - `--provenance` on both the dry-run and the real publish
@@ -256,7 +256,7 @@ jobs:
   # -> SureForgeTech/sureforge-cfr -> release.yml (one-time; first publish must land within 2 days).
   publish-npm:
     name: publish to npm (OIDC provenance)
-    needs: [ci]
+    needs: [ci, container-e2e]
     if: vars.NPM_TRUSTED_PUBLISHING == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
