@@ -1037,14 +1037,26 @@ describe('part-scoped records (round trip, candidates, verification gap)', () =>
             type: 'chapter',
             identifier: 'I',
             label: 'Chapter I',
-            children: ['91', '92'].map((identifier) => ({
-              type: 'part',
-              identifier,
-              label: `Part ${identifier}`,
-              children: [
-                { type: 'appendix', identifier: 'SFAR No. 97', label: 'SFAR No. 97', children: [] },
-              ],
-            })),
+            children: [
+              {
+                type: 'subchapter',
+                identifier: 'F',
+                label: 'Subchapter F',
+                children: ['91', '92'].map((identifier) => ({
+                  type: 'part',
+                  identifier,
+                  label: `Part ${identifier}`,
+                  children: [
+                    {
+                      type: 'appendix',
+                      identifier: 'SFAR No. 97',
+                      label: 'SFAR No. 97',
+                      children: [],
+                    },
+                  ],
+                })),
+              },
+            ],
           },
         ],
       }),
@@ -1052,7 +1064,9 @@ describe('part-scoped records (round trip, candidates, verification gap)', () =>
     const server = await serve(temp);
     try {
       for (const part of ['91', '92']) {
-        const response = await fetch(`${server.url}/api/v1/browse?title=14&chapter=I&part=${part}`);
+        const response = await fetch(
+          `${server.url}/api/v1/browse?title=14&chapter=I&subchapter=F&part=${part}`,
+        );
         expect(response.status).toBe(200);
         const browse = (await response.json()) as { children: Array<{ identifier: string }> };
         const identifier = browse.children[0]?.identifier;

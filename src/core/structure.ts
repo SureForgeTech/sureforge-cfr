@@ -82,10 +82,9 @@ function findChild(node: StructureNode, type: string, identifier: string): Struc
 /**
  * Navigate the structure and return the children at the requested level.
  *
- * Levels must be given in hierarchy order (subtitle → subchapter → chapter
- * → part → subpart → subject group); omitted levels stop the descent there,
- * and a level the tree does not have at that point is a StructureError
- * naming the available identifiers. With no query, returns the root's
+ * The stored tree determines the order of chapters and subchapters. Omitted
+ * levels stop the descent, and an absent level is a StructureError naming
+ * the available identifiers. With no query, returns the root's
  * children (Title 38's chapters; a subtitle title's subtitles). Titles
  * without a subtitle/subchapter level (Title 38) are unaffected: those
  * query fields simply stay unset.
@@ -113,9 +112,11 @@ export function browse(
   const steps: Array<
     ['subtitle' | 'subchapter' | 'chapter' | 'part' | 'subpart' | 'subject_group', string]
   > = [];
-  if (query.subtitle !== undefined) steps.push(['subtitle', query.subtitle]);
-  if (query.subchapter !== undefined) steps.push(['subchapter', query.subchapter]);
-  if (query.chapter !== undefined) steps.push(['chapter', query.chapter]);
+  if (query.subtitle !== undefined) {
+    node = findChild(node, 'subtitle', query.subtitle);
+    path.push(entryOf(node));
+  }
+  steps.push(...chapterSteps(node, query.chapter, query.subchapter));
   if (query.part !== undefined) steps.push(['part', query.part]);
   if (query.subpart !== undefined) {
     if (query.part === undefined) throw new StructureError("subpart navigation requires 'part'");
@@ -136,6 +137,34 @@ export function browse(
   }
 
   return { node: entryOf(node), path, children: node.children.map(entryOf) };
+}
+
+function chapterSteps(
+  parent: StructureNode,
+  chapter: string | undefined,
+  subchapter: string | undefined,
+): Array<['chapter' | 'subchapter', string]> {
+  if (chapter === undefined) return subchapter === undefined ? [] : [['subchapter', subchapter]];
+  if (subchapter === undefined) return [['chapter', chapter]];
+  const chapterFirst = parent.children.find(
+    (child) => child.type === 'chapter' && child.identifier === chapter,
+  );
+  const subchapterFirst = parent.children.find(
+    (child) => child.type === 'subchapter' && child.identifier === subchapter,
+  );
+  return chapterFirst !== undefined &&
+    (subchapterFirst === undefined ||
+      chapterFirst.children.some(
+        (child) => child.type === 'subchapter' && child.identifier === subchapter,
+      ))
+    ? [
+        ['chapter', chapter],
+        ['subchapter', subchapter],
+      ]
+    : [
+        ['subchapter', subchapter],
+        ['chapter', chapter],
+      ];
 }
 
 /** Count nodes of a given type anywhere in the tree (sync sanity checks). */
