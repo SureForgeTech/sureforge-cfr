@@ -477,11 +477,9 @@ export function compareSnapshots(
       // the filter matches no row, and the comparison answers "nothing
       // changed" for a part that did change.
       const part = options.part === undefined ? null : normalizePartNumber(options.part);
-      const indexed = new Set([
-        ...fromStore.storeSummary().titles,
-        ...toStore.storeSummary().titles,
-      ]);
-      const title = options.title ?? (indexed.size === 1 ? [...indexed][0] : undefined);
+      const toTitles = new Set(toStore.storeSummary().titles);
+      const commonTitles = fromStore.storeSummary().titles.filter((title) => toTitles.has(title));
+      const title = options.title ?? (commonTitles.length === 1 ? commonTitles[0] : undefined);
       if (title === undefined) {
         throw new ServiceError('specify a CFR title to compare these snapshots', 'invalid_input');
       }

@@ -1074,13 +1074,7 @@
           );
           return;
         }
-        browseLevels.push({
-          chapter: level.chapter,
-          part: level.part,
-          subpart: level.subpart,
-          subjgrp: level.subjgrp,
-          result: result.body,
-        });
+        browseLevels.push({ ...level, result: result.body });
         renderBrowseLevel();
       })
       .catch(function (error) {
