@@ -111,12 +111,18 @@ async function syncAllTitles(
   deps: EnsureIndexDeps = {},
   options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
-  const only = options.only;
+  let only = options.only;
   const ecfr = (deps.createEcfr ?? createEcfrApi)();
-  const selected =
-    config.syncAllTitles === true && only === undefined
-      ? (await ecfr.getSyncTitles()).active
-      : config.titles;
+  let selected = config.titles;
+  if (config.syncAllTitles === true) {
+    selected = (await ecfr.getSyncTitles()).active;
+    store.saveActiveTitleCatalog(selected);
+    if (only !== undefined) {
+      only = titleReadiness(store, config)
+        .filter((entry) => entry.needsSync)
+        .map((entry) => entry.title);
+    }
+  }
   const ordered = titleSyncOrder(selected);
   const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
   const failures: unknown[] = [];
@@ -203,7 +209,9 @@ interface TitleReadiness {
  */
 function titleReadiness(store: Store, config: AppConfig, now = Date.now()): TitleReadiness[] {
   const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
-  return config.titles.map((title) => {
+  const titles =
+    config.syncAllTitles === true ? (store.activeTitleCatalog() ?? config.titles) : config.titles;
+  return titles.map((title) => {
     const rows = store.countSections(title);
     const syncedAt = store.getMeta(
       (title === DEFAULT_TITLE ? '' : `title.${title}.`) + 'synced_at',

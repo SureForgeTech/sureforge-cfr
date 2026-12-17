@@ -657,6 +657,7 @@ export class CFRService {
   /** The authority the freshness/status surface describes. */
   private readonly statusTitle: number;
   private readonly configuredTitles: readonly number[] | undefined;
+  private readonly followActiveCatalog: boolean;
   /**
    * True when this service serves the curated demo store (`serve --demo`).
    * Public because the HTTP layer serves the demo browser shell from it —
@@ -686,6 +687,7 @@ export class CFRService {
       readonly statusTitle?: number;
       readonly demo?: boolean;
       readonly configuredTitles?: readonly number[];
+      readonly followActiveCatalog?: boolean;
     } = {},
   ) {
     this.store = store;
@@ -699,6 +701,7 @@ export class CFRService {
     // finding F3).
     this.statusTitle = options.statusTitle ?? DEFAULT_TITLE;
     this.configuredTitles = options.configuredTitles;
+    this.followActiveCatalog = options.followActiveCatalog === true;
     // `serve --demo` (and `search --demo`) serve the curated demo store;
     // every response that returns text then carries `demo: true` so a
     // client can tell an abbreviated excerpt from indexed source text.
@@ -1192,7 +1195,7 @@ export class CFRService {
       return {
         summaryTitle: title,
         missingTitles:
-          this.configuredTitles?.filter((configured) => !indexed.includes(configured)) ?? [],
+          this.expectedTitles()?.filter((configured) => !indexed.includes(configured)) ?? [],
         ...this.indexFreshness(title),
         sections,
         appendices: Number(this.store.getMeta(prefix + 'appendices_count') ?? '0'),
@@ -1233,6 +1236,12 @@ export class CFRService {
           '/on/<YYYY-MM-DD>/title-<title>/section-<citation>'
         : null,
     };
+  }
+
+  private expectedTitles(): readonly number[] | undefined {
+    return this.followActiveCatalog
+      ? (this.store.activeTitleCatalog() ?? this.configuredTitles)
+      : this.configuredTitles;
   }
 
   private indexFreshness(

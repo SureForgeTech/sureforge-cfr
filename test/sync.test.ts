@@ -1027,6 +1027,7 @@ describe('sync command title selection', () => {
         failures: [{ title: 32 }],
       });
       expect(temp.store.storeSummary().titles).toEqual([38]);
+      expect(temp.store.activeTitleCatalog()).toEqual([32, 38]);
     } finally {
       temp.cleanup();
     }

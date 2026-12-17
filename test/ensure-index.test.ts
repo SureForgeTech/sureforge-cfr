@@ -214,6 +214,42 @@ describe('ensureIndex', () => {
     }
   });
 
+  it('refreshes a legacy index using the live active catalog and keeps catalog scope offline', async () => {
+    const temp = openTempStore();
+    try {
+      const config = { ...loadConfig({ CFR_TITLES: 'all' }), titles: [35, 38] };
+      const fetched: string[] = [];
+      const freshness = await ensureIndex(temp.store, config, createTestLogger(), {
+        createEcfr: () => multiTitleEcfr({ fetched }),
+      });
+      expect(freshness).toBe('synced');
+      expect(fetched).toContain('/api/versioner/v1/titles.json');
+      expect(fetched.some((url) => url.includes('title-32'))).toBe(true);
+      expect(fetched.some((url) => url.includes('title-35') || url.includes('title-38'))).toBe(
+        false,
+      );
+      expect(temp.store.activeTitleCatalog()).toEqual([32, 38]);
+      const service = new CFRService(temp.store, 7, undefined, undefined, {
+        configuredTitles: config.titles,
+        followActiveCatalog: true,
+      });
+      expect(service.status().missingTitles).toEqual([]);
+      const offline = await ensureIndex(
+        temp.store,
+        { ...config, autoSync: false },
+        createTestLogger(),
+        {
+          createEcfr: () => {
+            throw new Error('unexpected network refresh');
+          },
+        },
+      );
+      expect(offline).toBe('fresh');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('prepares a configured Title 32 missing from a current Title 38 index', async () => {
     // Issue #314 acceptance 2: before the fix this returned 'fresh' with
     // zero clients — the fresh serving title masked the never-indexed

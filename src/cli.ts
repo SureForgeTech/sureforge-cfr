@@ -52,7 +52,7 @@ Usage:
                              (to defaults to the selected title's indexed issue date)
   cfr-free compare <from_snapshot> <to_snapshot>  Offline comparison of two stored
                              index snapshots (typically 'cfr-free export' copies)
-                             Options: --part P
+                             Options: --part P, --title N
   cfr-free redline <from> <to> <citation> [--title N]  Line-level redline of one provision
                                            between two eCFR issue dates
   cfr-free historical <at> <citation> [--title N]  One provision as it stood at a date

@@ -51,6 +51,7 @@ export async function runSyncCommand(
   // very file it exists to rebuild. Downgrades still fail inside open().
   const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
   try {
+    if (selected === 'all') store.saveActiveTitleCatalog(titles);
     const reports: SyncReport[] = [];
     const failures: TitleSyncFailure[] = [];
     for (const title of titleSyncOrder(titles)) {
