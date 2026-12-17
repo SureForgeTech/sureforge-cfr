@@ -30,6 +30,8 @@ export interface AppConfig {
    * Title 38. Parsed from `CFR_TITLES`; defaults to [38].
    */
   readonly titles: readonly number[];
+  /** Expand the catalog on an explicit sync. */
+  readonly syncAllTitles?: boolean;
   /** Bind address for the HTTP API. */
   readonly host: string;
   /** Bind port for the HTTP API. */
@@ -80,9 +82,11 @@ const envSchema = z.object({
   CFR_TITLES: z
     .string()
     .max(200)
-    .refine((value) => value.split(',').every((entry) => /^\s*\d{0,2}\s*$/.test(entry)), {
-      message: 'must be comma-separated CFR title numbers (1-50)',
-    })
+    .refine(
+      (value) =>
+        value === 'all' || value.split(',').every((entry) => /^\s*\d{0,2}\s*$/.test(entry)),
+      { message: 'must be all or comma-separated CFR title numbers (1-50)' },
+    )
     .optional(),
   CFR_ALLOWED_HOSTS: z
     .string()
@@ -216,7 +220,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ),
     autoSync: e.CFR_AUTO_SYNC !== '0',
     refreshHours: parseBoundedInt(e.CFR_REFRESH_HOURS, 0, 0, 168, 'CFR_REFRESH_HOURS'),
-    titles: parseTitles(e.CFR_TITLES),
+    titles: parseTitles(e.CFR_TITLES === 'all' ? undefined : e.CFR_TITLES),
+    ...(e.CFR_TITLES === 'all' ? { syncAllTitles: true } : {}),
     host,
     port: parseBoundedInt(e.CFR_PORT, DEFAULT_PORT, 1, 65_535, 'CFR_PORT'),
     allowedHosts: hostNames(e.CFR_ALLOWED_HOSTS ?? '').map((name) => name.toLowerCase()),

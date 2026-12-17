@@ -5,7 +5,7 @@ import { ConfigError, loadConfig, type AppConfig } from './config.js';
 import { runMcpCommand } from './commands/mcp.js';
 import { runMcpInstallCommand } from './commands/mcp-install.js';
 import { runServeCommand } from './commands/serve.js';
-import { runSyncCommand } from './commands/sync.js';
+import { runSyncCommand, SyncBatchError } from './commands/sync.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './core/part-number.js';
 import { formatExportReport, runExportCommand } from './commands/export.js';
 import { formatSnapshotComparison, runCompareCommand } from './commands/compare.js';
@@ -47,7 +47,7 @@ Usage:
                               ui <rating-card|search-bar|citation-badge|evaluator> [--framework react|html] [--write] [--list]
                               combine <ratings...> (38 C.F.R. § 4.25 VA math)
                               playground (launch instant visual developer sandbox)
-  cfr-free sync           Rebuild the local index from eCFR
+  cfr-free sync [--title N|all]  Rebuild the local index from eCFR
   cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
                              (to defaults to the index's issue date; title defaults to 38)
   cfr-free compare <from_snapshot> <to_snapshot>  Offline comparison of two stored
@@ -291,11 +291,13 @@ export type ParsedCommand =
       readonly demo?: boolean | undefined;
       readonly semantic?: boolean | undefined;
     }
+  | { readonly command: 'sync'; readonly title?: number | 'all' }
   | { readonly command: 'help'; readonly topic?: string }
   | {
       readonly command: Exclude<
         Command,
         | 'export'
+        | 'sync'
         | 'diff'
         | 'compare'
         | 'redline'
@@ -899,8 +901,21 @@ function parseServeCommandArgs(rest: readonly string[]): ParsedCommand {
 }
 
 function parseSyncCommandArgs(rest: readonly string[]): ParsedCommand {
-  if (rest.length > 0) throw new CliError(`unexpected arguments after 'sync': ${rest.join(' ')}`);
-  return { command: 'sync' };
+  if (rest.length === 0) return { command: 'sync' };
+  const [flag, value] = rest;
+  if (flag !== '--title' && !flag?.startsWith('--title=')) {
+    throw new CliError(`unexpected arguments after 'sync': ${rest.join(' ')}`);
+  }
+  const raw =
+    rest.length === 2 && flag === '--title'
+      ? value
+      : rest.length === 1 && flag?.startsWith('--title=')
+        ? flag.slice('--title='.length)
+        : undefined;
+  if (raw === undefined || raw === '' || raw.startsWith('-')) {
+    throw new CliError('expected sync [--title N|all]');
+  }
+  return { command: 'sync', title: raw === 'all' ? raw : parseCfrTitleNumber(raw) };
 }
 
 function parseDemoCommandArgs(rest: readonly string[]): ParsedCommand {
@@ -1180,6 +1195,28 @@ function runVerifyDispatch(
   return reports.some((report) => report.receipt === 'mismatch') ? EXIT.ERROR : EXIT.OK;
 }
 
+async function runSyncDispatch(
+  config: AppConfig,
+  logger: Logger,
+  io: MainIO,
+  title?: number | 'all',
+): Promise<number> {
+  try {
+    const reports = await runSyncCommand(config, logger, {}, title);
+    const multi = reports.length > 1 || title !== undefined || config.syncAllTitles === true;
+    const lines = reports.map((report) => formatSyncSummary(report, multi));
+    io.out(`${lines.join('\n')}\n`);
+    return EXIT.OK;
+  } catch (error) {
+    if (!(error instanceof SyncBatchError)) throw error;
+    for (const report of error.reports) io.out(`${formatSyncSummary(report, true)}\n`);
+    for (const failure of error.failures) {
+      io.err(`cfr-free: Title ${failure.title}: ${failureMessage(failure.error)}\n`);
+    }
+    return EXIT.ERROR;
+  }
+}
+
 /** CLI entry point. Returns the process exit code. */
 export async function main(argv: readonly string[], io: MainIO): Promise<number> {
   // The logger is created from the config, which is loaded inside the try: a
@@ -1201,13 +1238,7 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
     logger ??= createLogger(config.logLevel);
 
     if (command === 'sync') {
-      const reports = await runSyncCommand(config, logger);
-      // Multi-title syncs prefix each line with the title it describes; a
-      // single-title sync prints exactly the line it always has.
-      const multi = reports.length > 1;
-      const lines = reports.map((report) => formatSyncSummary(report, multi));
-      io.out(`${lines.join('\n')}\n`);
-      return 0;
+      return await runSyncDispatch(config, logger, io, parsed.title);
     }
     if (command === 'export') {
       const report = runExportCommand(config, parsed.exportPath, logger, parsed.exportFormat, {

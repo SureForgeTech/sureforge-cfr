@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { runSyncCommand, SyncBatchError } from '../src/commands/sync.js';
+import { loadConfig } from '../src/config.js';
 import { corpusHash, hashContent } from '../src/core/changes.js';
 import { HttpClient } from '../src/core/http-client.js';
 import { EcfrApi } from '../src/core/ecfr.js';
@@ -951,6 +953,13 @@ function makeTitleFetch(options: TitleFetchOptions = {}): FetchLike {
       return json({
         titles: [
           {
+            number: 35,
+            name: 'Reserved',
+            latest_issue_date: null,
+            up_to_date_as_of: null,
+            latest_amended_on: null,
+          },
+          {
             number: 32,
             name: 'National Defense',
             latest_issue_date: TITLE_32_ISSUE_DATE,
@@ -986,6 +995,43 @@ function makeTitleFetch(options: TitleFetchOptions = {}): FetchLike {
     return new Response('not found', { status: 404 });
   };
 }
+
+describe('sync command title selection', () => {
+  it('syncs a selected title and keeps the other authority in the index', async () => {
+    const temp = openTempStore();
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
+      const reports = await runSyncCommand(
+        config,
+        createTestLogger(),
+        { createEcfr: () => makeEcfr(makeTitleFetch()) },
+        32,
+      );
+      expect(reports.map(({ title }) => title)).toEqual([32]);
+      expect(temp.store.storeSummary().titles).toEqual([32, 38]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('skips reserved titles and reports failures with completed titles', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: 'all' });
+      const run = runSyncCommand(config, createTestLogger(), {
+        createEcfr: () => makeEcfr(makeTitleFetch({ failTitle32Full: true })),
+      });
+      await expect(run).rejects.toBeInstanceOf(SyncBatchError);
+      await expect(run).rejects.toMatchObject({
+        reports: [{ title: 38 }],
+        failures: [{ title: 32 }],
+      });
+      expect(temp.store.storeSummary().titles).toEqual([38]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+});
 
 describe('syncIndex multi-title (Title 32)', () => {
   it('stores title-32 rows and per-title meta without touching title 38 or the global keys', async () => {

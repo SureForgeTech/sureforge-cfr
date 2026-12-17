@@ -270,6 +270,13 @@ describe("the wait for the server's URL line", () => {
 });
 
 describe('parseArgs', () => {
+  it('selects an individual title or the active catalog for sync', () => {
+    expect(parseArgs(['sync', '--title=32'])).toEqual({ command: 'sync', title: 32 });
+    expect(parseArgs(['sync', '--title', 'all'])).toEqual({ command: 'sync', title: 'all' });
+    expect(() => parseArgs(['sync', '--title=0'])).toThrow(/title/);
+    expect(() => parseArgs(['sync', '--title=12', '--title=38'])).toThrow(/title/);
+  });
+
   it('defaults to mcp', () => {
     expect(parseArgs([])).toEqual({ command: 'mcp' });
   });
