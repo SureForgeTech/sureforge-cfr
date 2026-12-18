@@ -281,12 +281,37 @@
   function isCalendarDate(value) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
     if (match === null) return false;
-    const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    // setUTCFullYear, not Date.UTC: the latter maps years 0-99 onto
+    // 1900-1999, which would reject every real date in years 0000-0099.
+    const parsed = new Date(0);
+    parsed.setUTCFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
     return (
       parsed.getUTCFullYear() === Number(match[1]) &&
       parsed.getUTCMonth() === Number(match[2]) - 1 &&
       parsed.getUTCDate() === Number(match[3])
     );
+  }
+
+  /**
+   * Decode a section-route citation. A stray `%` makes decodeURIComponent
+   * throw on the WHOLE string; the historical fallback (use the raw
+   * string) double-encodes the valid escapes of a title-qualified link
+   * (`48%20CFR%20...%zz` fetched as literal `%20`). Instead, decode each
+   * maximal run of valid `%XX` escapes and leave the rest as written, so
+   * a stray `%` stays a stray `%` and everything else decodes.
+   */
+  function decodeRouteCitation(raw) {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
+        try {
+          return decodeURIComponent(run);
+        } catch {
+          return run;
+        }
+      });
+    }
   }
 
   function parseSectionRoute(hash) {
@@ -298,12 +323,7 @@
     const params = splitAt === -1 ? null : new URLSearchParams(rest.slice(splitAt + 1));
     const wanted = params === null ? null : params.get('date');
     const raw = wanted === null ? rest : rest.slice(0, splitAt);
-    let citation;
-    try {
-      citation = decodeURIComponent(raw);
-    } catch {
-      citation = raw;
-    }
+    const citation = decodeRouteCitation(raw);
     // A date-shaped but impossible calendar date (2026-13-40) is ignored
     // like any malformed date — never offered as a dated eCFR link.
     const linkDate = wanted !== null && isCalendarDate(wanted) ? wanted : null;
@@ -1014,12 +1034,19 @@
       '#/section/' +
       encodeURIComponent(String(section.title) + ' CFR ' + String(section.citation)) +
       (isCalendarDate(String(section.issueDate)) ? '?date=' + String(section.issueDate) : '');
+    // Trust only a serialized http(s) origin ("null" under an opaque
+    // origin would mint a nonsense link), and normalize the pathname to
+    // its directory so a stray `/ui.js` path never leaks into the base.
     const loc = window.location;
-    const base =
-      typeof loc.origin === 'string' && loc.origin !== ''
-        ? loc.origin + (typeof loc.pathname === 'string' ? loc.pathname : '')
-        : '';
-    sectionLink.value = base + hash;
+    const origin =
+      typeof loc.origin === 'string' && /^https?:\/\/[^/]+$/.test(loc.origin) ? loc.origin : '';
+    let basePath = '';
+    if (origin !== '' && typeof loc.pathname === 'string' && loc.pathname !== '') {
+      basePath = loc.pathname.endsWith('/')
+        ? loc.pathname
+        : loc.pathname.slice(0, loc.pathname.lastIndexOf('/') + 1);
+    }
+    sectionLink.value = origin + basePath + hash;
   }
 
   /**

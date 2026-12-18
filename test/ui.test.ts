@@ -168,7 +168,10 @@ interface Harness {
   flush(): Promise<void>;
 }
 
-function makeHarness(trackTitleRequests = false): Harness {
+function makeHarness(
+  trackTitleRequests = false,
+  locationOverrides: { origin?: string; pathname?: string } = {},
+): Harness {
   const elements = new Map<string, StubNode>();
   const calls: PendingCall[] = [];
   const hashListeners: Array<() => void> = [];
@@ -192,8 +195,8 @@ function makeHarness(trackTitleRequests = false): Harness {
 
   const location = {
     current: '',
-    origin: 'https://cfr.example',
-    pathname: '/',
+    origin: locationOverrides.origin ?? 'https://cfr.example',
+    pathname: locationOverrides.pathname ?? '/',
     get hash(): string {
       return location.current;
     },
@@ -1792,6 +1795,43 @@ describe('UI shareable provision link (issue #369)', () => {
     harness.calls[0]?.respond(false, { message: 'no such provision' });
     await harness.flush();
     expect(harness.element('section-error').textContent).toContain('4.125?foo');
+  });
+
+  it('accepts a real calendar date in years below 100', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/48%20CFR%2052.219-9?date=0099-01-01');
+    harness.calls[0]?.respond(true, farBody('2026-01-01'));
+    await harness.flush();
+    expect(harness.element('section-date-mismatch').hidden).toBe(false);
+  });
+
+  it('decodes the valid escapes of a title-qualified link with a stray %', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/48%20CFR%2052.219-9%zz?date=2026-06-01');
+    expect(harness.calls[0]?.url).toContain(encodeURIComponent('48 CFR 52.219-9%zz'));
+    harness.calls[0]?.respond(true, farBody('2026-01-01'));
+    await harness.flush();
+    expect(harness.element('section-date-mismatch').hidden).toBe(false);
+  });
+
+  it('falls back to a hash-only share link under an opaque origin', async () => {
+    const harness = makeHarness(false, { origin: 'null', pathname: '/' });
+    await harness.navigate('#/section/4.130');
+    harness.calls[0]?.respond(true, sectionBody('4.130', 'Schedule of ratings.'));
+    await harness.flush();
+    expect(harness.element('section-link').value).toBe(
+      '#/section/38%20CFR%204.130?date=2026-10-16',
+    );
+  });
+
+  it('normalizes a non-root pathname in the share link base', async () => {
+    const harness = makeHarness(false, { origin: 'https://cfr.example', pathname: '/ui.js' });
+    await harness.navigate('#/section/4.130');
+    harness.calls[0]?.respond(true, sectionBody('4.130', 'Schedule of ratings.'));
+    await harness.flush();
+    expect(harness.element('section-link').value).toBe(
+      'https://cfr.example/#/section/38%20CFR%204.130?date=2026-10-16',
+    );
   });
 
   it('reopens the same link in a fresh tab and after Back/Forward', async () => {

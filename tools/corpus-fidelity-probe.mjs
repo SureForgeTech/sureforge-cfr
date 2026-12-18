@@ -183,15 +183,21 @@ export async function fetchWithEncoding(url, accept, timeoutMs = FETCH_TIMEOUT_M
 /**
  * Plan a probe run from a titles.json catalog (shapes mirror the sync
  * catalog classification in src/core/ecfr.ts `getSyncTitles`): a title is
- * reserved when the catalog says so, or — with no reserved flag — when it
- * carries no date at all. `--title all` probes the active titles in
+ * reserved when the catalog says so, or — with no reserved flag — when
+ * both date fields are present and null (a MISSING date field is not
+ * null: the sync catalog schema requires string-or-null, and its
+ * classification treats a missing field as active, so the probe does
+ * the same and lets the runner fail that title honestly). `--title all` probes the active titles in
  * ascending order and names the reserved ones it skips; a single-title
  * selection always probes exactly that title (its date may be null, which
  * the runner records as that title's failure). A positional requested
  * date overrides every catalog date.
  */
 export function planProbeTitles(selection, catalog, requestedDate) {
-  const catalogDate = (entry) => entry?.up_to_date_as_of ?? entry?.latest_issue_date ?? null;
+  const catalogDate = (entry) => {
+    const date = entry?.up_to_date_as_of ?? entry?.latest_issue_date;
+    return date === undefined ? null : date;
+  };
   if (selection !== 'all') {
     const entry = catalog.find((candidate) => candidate.number === selection);
     return {
@@ -210,7 +216,10 @@ export function planProbeTitles(selection, catalog, requestedDate) {
       );
     }
     const isReserved =
-      entry.reserved === true || (entry.reserved === undefined && catalogDate(entry) === null);
+      entry.reserved === true ||
+      (entry.reserved === undefined &&
+        entry.up_to_date_as_of === null &&
+        entry.latest_issue_date === null);
     if (isReserved) reservedSet.add(entry.number);
     else {
       active.add(entry.number);

@@ -966,6 +966,18 @@ describe('corpus fidelity probe --title all (offline, issue #307)', () => {
     expect(plan.reserved).toEqual([2]);
   });
 
+  it('treats a missing date field as active-with-no-date, not reserved (mirrors the sync catalog)', () => {
+    const plan = planProbeTitles('all', [
+      { number: 1, up_to_date_as_of: '2026-01-01', latest_issue_date: '2026-01-01' },
+      { number: 7, up_to_date_as_of: null },
+      { number: 9 },
+    ]);
+    expect(plan.titles).toEqual([1, 7, 9]);
+    expect(plan.reserved).toEqual([]);
+    expect(plan.dates.get(7)).toBeNull();
+    expect(plan.dates.get(9)).toBeNull();
+  });
+
   it('records a missing issue date as that title failure without fetching', async () => {
     const lines: string[] = [];
     let fetched = false;
