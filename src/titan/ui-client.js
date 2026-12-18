@@ -304,14 +304,30 @@
     try {
       return decodeURIComponent(raw);
     } catch {
-      return raw.replace(/(?:%[0-9A-Fa-f]{2})+/g, (run) => {
-        try {
-          return decodeURIComponent(run);
-        } catch {
-          return run;
-        }
-      });
+      // Fall through to the manual scan below.
     }
+    const isHex = (c) => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    let out = '';
+    let i = 0;
+    while (i < raw.length) {
+      if (raw[i] === '%' && isHex(raw[i + 1]) && isHex(raw[i + 2])) {
+        let j = i;
+        while (j + 2 < raw.length && raw[j] === '%' && isHex(raw[j + 1]) && isHex(raw[j + 2])) {
+          j += 3;
+        }
+        const run = raw.slice(i, j);
+        try {
+          out += decodeURIComponent(run);
+        } catch {
+          out += run;
+        }
+        i = j;
+      } else {
+        out += raw[i];
+        i += 1;
+      }
+    }
+    return out;
   }
 
   function parseSectionRoute(hash) {
