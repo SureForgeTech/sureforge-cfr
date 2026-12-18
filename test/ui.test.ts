@@ -805,6 +805,25 @@ describe('UI copy-a-citation (M5 slice 1)', () => {
     expect(harness.element('section-meta').allText).toContain('index stale');
   });
 
+  it('orders every limitation line before the verification link (stale+demo+image)', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.85');
+    harness.calls[0]?.respond(true, {
+      ...sectionBodyWithImage('4.85'),
+      indexStale: true,
+      demo: true,
+    });
+    await harness.flush();
+    const lines = harness.element('citation-block').value.split('\n');
+    const at = (needle: string) => lines.findIndex((line) => line.includes(needle));
+    expect(lines[at('STALE COPY')]).toBe(
+      'NOTE: STALE COPY — this local index is older than its freshness window, so this text may not be the current regulation; verify against the current eCFR before relying on this citation.',
+    );
+    expect(at('STALE COPY')).toBeLessThan(at('DEMO MATERIAL'));
+    expect(at('DEMO MATERIAL')).toBeLessThan(at('graphic content'));
+    expect(at('graphic content')).toBeLessThan(at('Verify at the indexed revision:'));
+  });
+
   it('states the verification gap when the section has no exact official link', async () => {
     const harness = makeHarness();
     await harness.navigate('#/section/4.125%20(part%204)');

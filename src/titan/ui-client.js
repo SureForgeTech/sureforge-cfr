@@ -1190,18 +1190,18 @@
         'NOTE: DEMO MATERIAL — this is an abbreviated demo excerpt, not the complete provision text; verify against the current eCFR before relying on this citation.',
       );
     }
+    const body = String(section.text);
+    if (body.indexOf('[image content not included:') !== -1) {
+      lines.push(
+        'NOTE: this provision contains graphic content (rating tables) that is NOT included in this text — verify the rating table at eCFR.',
+      );
+    }
     if (typeof section.sourceUrlAtIndexDate === 'string' && section.sourceUrlAtIndexDate !== '') {
       lines.push('Verify at the indexed revision: ' + section.sourceUrlAtIndexDate);
     } else if (typeof section.sourceUrlGap === 'string' && section.sourceUrlGap !== '') {
       // No exact official link exists for this record: say why, so a copied
       // citation never silently loses its verification line without a word.
       lines.push('Verification gap: ' + section.sourceUrlGap);
-    }
-    const body = String(section.text);
-    if (body.indexOf('[image content not included:') !== -1) {
-      lines.push(
-        'NOTE: this provision contains graphic content (rating tables) that is NOT included in this text — verify the rating table at eCFR.',
-      );
     }
     citationBlock.value = lines.join('\n');
   }
