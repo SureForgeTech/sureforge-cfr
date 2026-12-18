@@ -45,10 +45,10 @@ export async function runSyncCommand(
   } else {
     titles = selected === undefined ? config.titles : [selected];
   }
-  // allowSchemaUpgrade: sync's whole job is a wholesale rebuild, so it may
-  // adopt an older on-disk schema version (syncIndex repopulates every row,
-  // including the section_references edges) instead of refusing to open the
-  // very file it exists to rebuild. Downgrades still fail inside open().
+  // allowSchemaUpgrade: sync adopts an older on-disk schema in place
+  // (transactionally, rows preserved) and then wholesale-rebuilds every
+  // row, instead of refusing to open the very file it exists to rebuild.
+  // Downgrades still fail inside open().
   const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
   try {
     if (selected === 'all') store.saveActiveTitleCatalog(titles);

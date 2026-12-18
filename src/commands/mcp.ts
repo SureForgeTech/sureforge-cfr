@@ -15,7 +15,10 @@ import { startRefreshScheduler, type RefreshScheduler } from './refresh-schedule
  * alive on the stdin handle and shuts down cleanly on SIGINT/SIGTERM.
  */
 export async function runMcpCommand(config: AppConfig, logger: Logger): Promise<void> {
-  const store = Store.open(config.indexPath);
+  // Startup open (issue #383): adopt a supported older schema in place so
+  // an upgraded install launches its documented MCP server directly — no
+  // manual repair sync first. Adoption is transactional and preserves rows.
+  const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
   let closed = false;
   const closeStore = (): void => {
     if (!closed) {
