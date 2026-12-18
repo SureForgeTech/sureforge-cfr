@@ -8,9 +8,10 @@
  *
  * The date defaults to the current issue date resolved from titles.json.
  * The title defaults to 38; `--title N` (or `--title=N`) selects another
- * CFR title. Probing every title (`--title all`, per-title summary stats,
- * reserved-title skipping) is the remaining issue #307 work — this slice
- * adds single-title selection with offline fixture tests. The
+ * CFR title; `--title all` probes every ACTIVE title from the live
+ * catalog (reserved titles such as 35 are skipped and named), continuing
+ * past per-title failures and exiting non-zero if any title failed.
+ * The
  * document's SHA-256 and byte length are printed, so every number below can
  * be tied to an exact document snapshot (the upstream document is mutable:
  * these counts are a dated snapshot, never a test expectation).
@@ -23,7 +24,8 @@
  * - The structure/titles endpoints answer fine without compression.
  *
  * The probe writes nothing: it prints a deterministic, count-only report and
- * exits non-zero on a fetch or parse failure.
+ * exits non-zero on a fetch or parse failure (in `--title all` mode: when
+ * any probed title failed).
  */
 
 import { createHash } from 'node:crypto';
@@ -35,6 +37,7 @@ const BASE_URL = 'https://www.ecfr.gov/api/versioner/v1';
 const DEFAULT_TITLE = 38;
 
 function parseTitleValue(raw) {
+  if (raw === 'all') return 'all';
   const value = Number(raw);
   if (!Number.isInteger(value) || value < 1 || value > 99) {
     throw new Error(`invalid --title ${JSON.stringify(raw)}: expected a CFR title number (1-99)`);
@@ -175,6 +178,52 @@ export async function fetchWithEncoding(url, accept, timeoutMs = FETCH_TIMEOUT_M
   // the gzip magic bytes are still present (otherwise gunzip throws).
   const stillCompressed = buffer.length > 2 && buffer[0] === 0x1f && buffer[1] === 0x8b;
   return stillCompressed ? gunzipSync(buffer) : buffer;
+}
+
+/**
+ * Plan a probe run from a titles.json catalog (shapes mirror the sync
+ * catalog classification in src/core/ecfr.ts `getSyncTitles`): a title is
+ * reserved when the catalog says so, or — with no reserved flag — when it
+ * carries no date at all. `--title all` probes the active titles in
+ * ascending order and names the reserved ones it skips; a single-title
+ * selection always probes exactly that title (its date may be null, which
+ * the runner records as that title's failure). A positional requested
+ * date overrides every catalog date.
+ */
+export function planProbeTitles(selection, catalog, requestedDate) {
+  const catalogDate = (entry) => entry?.up_to_date_as_of ?? entry?.latest_issue_date ?? null;
+  if (selection !== 'all') {
+    const entry = catalog.find((candidate) => candidate.number === selection);
+    return {
+      titles: [selection],
+      reserved: [],
+      dates: new Map([[selection, requestedDate ?? catalogDate(entry)]]),
+    };
+  }
+  const titles = [];
+  const reserved = [];
+  const dates = new Map();
+  for (const entry of catalog) {
+    if (!Number.isInteger(entry?.number)) continue;
+    const isReserved =
+      entry.reserved === true || (entry.reserved === undefined && catalogDate(entry) === null);
+    if (isReserved) {
+      reserved.push(entry.number);
+    } else {
+      titles.push(entry.number);
+      dates.set(entry.number, requestedDate ?? catalogDate(entry));
+    }
+  }
+  titles.sort((a, b) => a - b);
+  reserved.sort((a, b) => a - b);
+  return { titles, reserved, dates };
+}
+
+async function fetchTitleCatalog() {
+  const buffer = await fetchWithEncoding(`${BASE_URL}/titles.json`, 'application/json');
+  const payload = JSON.parse(buffer.toString('utf8'));
+  if (!Array.isArray(payload?.titles)) throw new Error('titles.json did not list any titles');
+  return payload.titles;
 }
 
 async function resolveIssueDate(title = DEFAULT_TITLE) {
@@ -1286,28 +1335,15 @@ function countTag(xml, tag) {
   return count;
 }
 
-async function main() {
-  // Imported lazily: the parser is a BUILD artifact, and this module is also
-  // imported by the pattern test — which must not need a build to run.
-  const { parseTitleXml } = await import('../dist/core/xml.js');
-  const { issueDate: requested, title } = parseProbeArgs(process.argv.slice(2));
-  const issueDate = requested ?? (await resolveIssueDate(title));
-  const url = titleXmlUrl(issueDate, title);
-  const buffer = await fetchWithEncoding(url, 'application/xml, text/xml;q=0.9, */*;q=0.1');
-  const xml = buffer.toString('utf8');
-  const sha256 = createHash('sha256').update(buffer).digest('hex');
-
-  const sections = parseTitleXml(xml);
+/**
+ * Per-class accounting for one title document: a provision is intact when
+ * EVERY fragment of a class survives the parser, partial when some
+ * survive, and lost when none do. Pure over (xml, parsed sections) so
+ * `--title all` orchestration is testable offline with synthetic
+ * documents and fake section lists.
+ */
+export function summarizeTitle(xml, sections) {
   const byCitation = new Map(sections.map((section) => [section.citation, section]));
-
-  // The XML version is resolved per element below (versionAt): stage 0's
-  // C0 rule is gated on the version in effect where each element was decoded,
-  // exactly as the parser applies it (XML 1.1 allows a C0 control written as
-  // an NCR, XML 1.0 does not) — one document-wide value would be wrong for
-  // any provision a version PI separates from the prolog.
-  // Per-class accounting, all at PROVISION level so the columns compare:
-  // a provision is intact when EVERY fragment of that class survives the
-  // parser, partial when some survive, and lost when none do.
   const rows = [];
   for (const entry of CLASSES) {
     let occurrences = 0;
@@ -1354,24 +1390,6 @@ async function main() {
     rows.push({ class: entry.label, occurrences, provisions, intact, partial, lost });
   }
 
-  console.log('corpus fidelity probe');
-  console.log(`  document      ${url}`);
-  console.log(`  issue date    ${issueDate}`);
-  console.log(`  bytes         ${buffer.length}`);
-  console.log(`  sha256        ${sha256}`);
-  console.log(
-    `  provisions    ${sections.length} (${sections.filter((s) => s.kind === 'appendix').length} appendices)`,
-  );
-  console.log('');
-  console.log('class                          occurrences  provisions    intact  partial    lost');
-  for (const row of rows) {
-    console.log(
-      `${row.class.padEnd(30)} ${String(row.occurrences).padStart(11)} ${String(row.provisions).padStart(11)} ${String(row.intact).padStart(8)} ${String(row.partial).padStart(9)} ${String(row.lost).padStart(6)}`,
-    );
-  }
-  console.log('');
-  console.log("intact = the provision keeps ALL of this construct's text;");
-  console.log('partial = some of it survives; lost = none of it does.');
   // Mid-token splits: a blank line whose two sides are both word/bracket
   // characters — the inventory's detection method for the inline-element
   // rendering gap (G1). This is a PROXY: it also flags legitimate block
@@ -1400,11 +1418,131 @@ async function main() {
     return false;
   });
 
-  console.log('');
-  console.log(`numeric entities  ${[...xml.matchAll(/&#(?:x[0-9a-fA-F]+|[0-9]+);/g)].length}`);
-  console.log(`named entities    ${[...xml.matchAll(/&[a-z]+;/gi)].length}`);
+  return {
+    rows,
+    provisions: sections.length,
+    appendices: sections.filter((s) => s.kind === 'appendix').length,
+    splitProvisions: splitProvisions.length,
+    numericEntities: [...xml.matchAll(/&#(?:x[0-9a-fA-F]+|[0-9]+);/g)].length,
+    namedEntities: [...xml.matchAll(/&[a-z]+;/gi)].length,
+  };
+}
+
+/**
+ * Probe a planned title list sequentially (`fetchTitle` injected, so tests
+ * run offline on fakes). One title's failure — fetch, parse, or a missing
+ * issue date — is recorded and reported, never fatal to the run: the
+ * caller exits non-zero when `failures` is non-empty.
+ */
+export async function runProbeTitles({ titles, dates, fetchTitle, log }) {
+  const results = [];
+  for (const title of titles) {
+    const issueDate = dates.get(title) ?? null;
+    if (issueDate === null) {
+      const error = `no issue date known for title ${title}`;
+      results.push({ title, status: 'failed', error });
+      log(`title ${title}: FAILED — ${error}`);
+      continue;
+    }
+    try {
+      const doc = await fetchTitle(title, issueDate);
+      const summary = summarizeTitle(doc.xml, doc.sections);
+      const sha256 = createHash('sha256').update(doc.buffer).digest('hex');
+      results.push({
+        title,
+        status: 'ok',
+        provisions: summary.provisions,
+        appendices: summary.appendices,
+        bytes: doc.buffer.length,
+        sha256,
+      });
+      log(
+        `title ${title}: ok — ${summary.provisions} provision(s), ${summary.appendices} appendices, ${doc.buffer.length} bytes, sha256 ${sha256}`,
+      );
+    } catch (error) {
+      const message = (error instanceof Error ? error.message : String(error)).split('\n')[0];
+      results.push({ title, status: 'failed', error: message });
+      log(`title ${title}: FAILED — ${message}`);
+    }
+  }
+  return { results, failures: results.filter((r) => r.status === 'failed').map((r) => r.title) };
+}
+
+async function main() {
+  // Imported lazily: the parser is a BUILD artifact, and this module is also
+  // imported by the pattern test — which must not need a build to run.
+  const { parseTitleXml } = await import('../dist/core/xml.js');
+  const { issueDate: requested, title } = parseProbeArgs(process.argv.slice(2));
+  if (title === 'all') {
+    const plan = planProbeTitles('all', await fetchTitleCatalog(), requested);
+    console.log('corpus fidelity probe — all titles');
+    console.log(
+      `  titles        ${plan.titles.length} active (${plan.reserved.length} reserved skipped: ${plan.reserved.join(', ') || 'none'})`,
+    );
+    if (requested !== undefined) {
+      console.log(`  issue date    ${requested} (requested for every title)`);
+    }
+    const { results, failures } = await runProbeTitles({
+      titles: plan.titles,
+      dates: plan.dates,
+      fetchTitle: async (oneTitle, oneDate) => {
+        const buffer = await fetchWithEncoding(
+          titleXmlUrl(oneDate, oneTitle),
+          'application/xml, text/xml;q=0.9, */*;q=0.1',
+        );
+        const xml = buffer.toString('utf8');
+        return { buffer, xml, sections: parseTitleXml(xml) };
+      },
+      log: (line) => console.log(`  ${line}`),
+    });
+    console.log('');
+    console.log(
+      `summary       ${results.length} probed, ${results.length - failures.length} ok, ${failures.length} failed${failures.length > 0 ? ` (titles: ${failures.join(', ')})` : ''}`,
+    );
+    if (failures.length > 0) process.exitCode = 1;
+    return;
+  }
+  const issueDate = requested ?? (await resolveIssueDate(title));
+  const url = titleXmlUrl(issueDate, title);
+  const buffer = await fetchWithEncoding(url, 'application/xml, text/xml;q=0.9, */*;q=0.1');
+  const xml = buffer.toString('utf8');
+  const sha256 = createHash('sha256').update(buffer).digest('hex');
+
+  const sections = parseTitleXml(xml);
+
+  // The XML version is resolved per element below (versionAt): stage 0's
+  // C0 rule is gated on the version in effect where each element was decoded,
+  // exactly as the parser applies it (XML 1.1 allows a C0 control written as
+  // an NCR, XML 1.0 does not) — one document-wide value would be wrong for
+  // any provision a version PI separates from the prolog.
+  // Per-class accounting, all at PROVISION level so the columns compare:
+  // a provision is intact when EVERY fragment of that class survives the
+  // parser, partial when some survive, and lost when none do.
+  const summary = summarizeTitle(xml, sections);
+  const rows = summary.rows;
+  console.log('corpus fidelity probe');
+  console.log(`  document      ${url}`);
+  console.log(`  issue date    ${issueDate}`);
+  console.log(`  bytes         ${buffer.length}`);
+  console.log(`  sha256        ${sha256}`);
   console.log(
-    `mid-token splits  ${splitProvisions.length} provision(s) flagged (proxy — includes legitimate block boundaries)`,
+    `  provisions    ${sections.length} (${sections.filter((s) => s.kind === 'appendix').length} appendices)`,
+  );
+  console.log('');
+  console.log('class                          occurrences  provisions    intact  partial    lost');
+  for (const row of rows) {
+    console.log(
+      `${row.class.padEnd(30)} ${String(row.occurrences).padStart(11)} ${String(row.provisions).padStart(11)} ${String(row.intact).padStart(8)} ${String(row.partial).padStart(9)} ${String(row.lost).padStart(6)}`,
+    );
+  }
+  console.log('');
+  console.log("intact = the provision keeps ALL of this construct's text;");
+  console.log('partial = some of it survives; lost = none of it does.');
+  console.log('');
+  console.log(`numeric entities  ${summary.numericEntities}`);
+  console.log(`named entities    ${summary.namedEntities}`);
+  console.log(
+    `mid-token splits  ${summary.splitProvisions} provision(s) flagged (proxy — includes legitimate block boundaries)`,
   );
   console.log('');
   console.log('note: a preserved construct is not necessarily LABELLED or ANCHORED in the');

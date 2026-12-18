@@ -27,7 +27,54 @@ interface ProbeModule {
   declaredXmlVersion: (xml: string) => number;
   versionAt: (xml: string, offset: number) => number;
   fetchWithEncoding: (url: string, accept: string, timeoutMs?: number) => Promise<Uint8Array>;
-  parseProbeArgs: (argv: string[]) => { issueDate: string | undefined; title: number };
+  parseProbeArgs: (argv: string[]) => { issueDate: string | undefined; title: number | 'all' };
+  planProbeTitles: (
+    selection: number | 'all',
+    catalog: Array<Record<string, unknown>>,
+    requestedDate?: string,
+  ) => { titles: number[]; reserved: number[]; dates: Map<number, string | null> };
+  summarizeTitle: (
+    xml: string,
+    sections: Array<{ citation: string; kind: string; text: string }>,
+  ) => {
+    rows: Array<{
+      class: string;
+      occurrences: number;
+      provisions: number;
+      intact: number;
+      partial: number;
+      lost: number;
+    }>;
+    provisions: number;
+    appendices: number;
+    splitProvisions: number;
+    numericEntities: number;
+    namedEntities: number;
+  };
+  runProbeTitles: (options: {
+    titles: readonly number[];
+    dates: ReadonlyMap<number, string | null>;
+    fetchTitle: (
+      title: number,
+      issueDate: string,
+    ) => Promise<{
+      buffer: Uint8Array;
+      xml: string;
+      sections: Array<{ citation: string; kind: string; text: string }>;
+    }>;
+    log: (line: string) => void;
+  }) => Promise<{
+    results: Array<{
+      title: number;
+      status: 'ok' | 'failed';
+      provisions?: number;
+      appendices?: number;
+      bytes?: number;
+      sha256?: string;
+      error?: string;
+    }>;
+    failures: number[];
+  }>;
   titleXmlUrl: (issueDate: string, title: number) => string;
   splitBlocks: (xml: string) => Array<{ citation: string; start: number; block: string }>;
 }
@@ -48,6 +95,9 @@ const {
   parseProbeArgs,
   titleXmlUrl,
   splitBlocks,
+  planProbeTitles,
+  summarizeTitle,
+  runProbeTitles,
 } = probe;
 
 describe('corpus fidelity probe element patterns', () => {
@@ -813,5 +863,100 @@ describe('corpus fidelity probe title selection (offline, issue #307 slice)', ()
     for (const fragment of elementText(blocks[0]?.block ?? '', 'NOTE')) {
       expect(indexed).toContain(fragment.replace(/\s+/g, ''));
     }
+  });
+});
+
+describe('corpus fidelity probe --title all (offline, issue #307)', () => {
+  const CATALOG = [
+    { number: 1, up_to_date_as_of: '2026-01-01', latest_issue_date: '2026-01-01' },
+    { number: 12, up_to_date_as_of: null, latest_issue_date: '2026-01-02' },
+    { number: 26, reserved: false, up_to_date_as_of: '2026-01-03', latest_issue_date: null },
+    { number: 35, reserved: true, up_to_date_as_of: null, latest_issue_date: null },
+    { number: 36, up_to_date_as_of: null, latest_issue_date: null },
+  ];
+
+  it('parses --title all in both forms', () => {
+    expect(parseProbeArgs(['--title', 'all'])).toEqual({ issueDate: undefined, title: 'all' });
+    expect(parseProbeArgs(['2026-01-01', '--title=all'])).toEqual({
+      issueDate: '2026-01-01',
+      title: 'all',
+    });
+  });
+
+  it('plans active titles only, with reserved titles skipped and catalog dates resolved', () => {
+    const plan = planProbeTitles('all', CATALOG);
+    expect(plan.titles).toEqual([1, 12, 26]);
+    expect(plan.reserved).toEqual([35, 36]);
+    expect(plan.dates.get(1)).toBe('2026-01-01');
+    expect(plan.dates.get(12)).toBe('2026-01-02');
+    expect(plan.dates.get(26)).toBe('2026-01-03');
+  });
+
+  it('a positional issue date overrides every catalog date in an --title all plan', () => {
+    const plan = planProbeTitles('all', CATALOG, '2025-12-01');
+    expect([...plan.dates.values()]).toEqual(['2025-12-01', '2025-12-01', '2025-12-01']);
+  });
+
+  it('a single-title plan keeps that title even when the catalog calls it reserved', () => {
+    const plan = planProbeTitles(35, CATALOG);
+    expect(plan.titles).toEqual([35]);
+    expect(plan.dates.get(35)).toBeNull();
+  });
+
+  it('summarizes one synthetic title document offline', () => {
+    const xml =
+      '<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 Scope.</HEAD><FP>note text</FP>' +
+      '<P>Body &#167; text.</P></DIV8>';
+    const summary = summarizeTitle(xml, [
+      { citation: '1.1', kind: 'section', text: '§ 1.1 Scope. note text Body § text.' },
+    ]);
+    expect(summary.provisions).toBe(1);
+    expect(summary.appendices).toBe(0);
+    expect(summary.numericEntities).toBe(1);
+    const fp = summary.rows.find((row) => row.class.startsWith('footnotes'));
+    expect(fp).toMatchObject({ occurrences: 1, provisions: 1, intact: 1, lost: 0 });
+  });
+
+  it('continues past a failed title and reports per-title outcomes', async () => {
+    const plan = planProbeTitles('all', CATALOG, '2026-01-01');
+    const lines: string[] = [];
+    const xml = '<DIV8 N="1.1" TYPE="SECTION"><HEAD>Head.</HEAD><FP>note text</FP></DIV8>';
+    const { results, failures } = await runProbeTitles({
+      titles: plan.titles,
+      dates: plan.dates,
+      fetchTitle: async (title) => {
+        if (title === 12) throw new Error('upstream HTTP 503 for title-12');
+        return {
+          buffer: new TextEncoder().encode(xml),
+          xml,
+          sections: [{ citation: '1.1', kind: 'section', text: 'Head. note text' }],
+        };
+      },
+      log: (line) => lines.push(line),
+    });
+    expect(results.map((r) => `${r.title}:${r.status}`)).toEqual(['1:ok', '12:failed', '26:ok']);
+    expect(failures).toEqual([12]);
+    expect(results[0]).toMatchObject({ provisions: 1, appendices: 0 });
+    expect(results[1]?.error).toContain('upstream HTTP 503');
+    expect(lines.some((l) => l.includes('title 1: ok'))).toBe(true);
+    expect(lines.some((l) => l.includes('title 12: FAILED'))).toBe(true);
+    expect(lines.some((l) => l.includes('title 26: ok'))).toBe(true);
+  });
+
+  it('records a missing issue date as that title failure without fetching', async () => {
+    const lines: string[] = [];
+    let fetched = false;
+    const { results, failures } = await runProbeTitles({
+      titles: [35],
+      dates: new Map([[35, null]]),
+      fetchTitle: async () => {
+        fetched = true;
+        throw new Error('must not be called');
+      },
+      log: (line) => lines.push(line),
+    });
+    expect(fetched).toBe(false);
+    expect(results[0]?.status).toBe('failed');
+    expect(failures).toEqual([35]);
   });
 });
