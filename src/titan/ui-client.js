@@ -1259,9 +1259,26 @@
     if (typeof section.heading === 'string' && section.heading !== '') {
       lines.push(section.heading);
     }
+    // The source label names what this text IS: the local index's copy of
+    // the eCFR as of its issue date — not the annual CFR edition, whose
+    // text can differ. A copied citation must not blur the two.
     lines.push(
-      'Source: ' + authority + ' ' + citation + ' (issue date ' + String(section.issueDate) + ')',
+      'Source: local eCFR copy of ' +
+        authority +
+        ' ' +
+        citation +
+        ' (local index issue date ' +
+        String(section.issueDate) +
+        ') — not the annual CFR edition.',
     );
+    if (section.indexStale === true) {
+      // Stale text is a limitation like the demo/image ones below: it
+      // goes in the copied block BEFORE the verification link, so a
+      // copied citation can never shed the warning and keep the link.
+      lines.push(
+        'NOTE: STALE COPY — this local index is older than its freshness window, so this text may not be the current regulation; verify against the current eCFR before relying on this citation.',
+      );
+    }
     // The demo limitation goes BEFORE the verification link, so a copied
     // citation cannot carry a link that makes an abbreviated excerpt read
     // like sourced verbatim text.
@@ -1270,18 +1287,18 @@
         'NOTE: DEMO MATERIAL — this is an abbreviated demo excerpt, not the complete provision text; verify against the current eCFR before relying on this citation.',
       );
     }
+    const body = String(section.text);
+    if (body.indexOf('[image content not included:') !== -1) {
+      lines.push(
+        'NOTE: this provision contains graphic content (rating tables) that is NOT included in this text — verify the rating table at eCFR.',
+      );
+    }
     if (typeof section.sourceUrlAtIndexDate === 'string' && section.sourceUrlAtIndexDate !== '') {
       lines.push('Verify at the indexed revision: ' + section.sourceUrlAtIndexDate);
     } else if (typeof section.sourceUrlGap === 'string' && section.sourceUrlGap !== '') {
       // No exact official link exists for this record: say why, so a copied
       // citation never silently loses its verification line without a word.
       lines.push('Verification gap: ' + section.sourceUrlGap);
-    }
-    const body = String(section.text);
-    if (body.indexOf('[image content not included:') !== -1) {
-      lines.push(
-        'NOTE: this provision contains graphic content (rating tables) that is NOT included in this text — verify the rating table at eCFR.',
-      );
     }
     citationBlock.value = lines.join('\n');
   }
