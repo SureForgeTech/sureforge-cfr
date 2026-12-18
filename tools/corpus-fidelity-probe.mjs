@@ -220,12 +220,25 @@ export function planProbeTitles(selection, catalog, requestedDate) {
     }
   };
   if (selection !== 'all') {
-    const entry = catalog.find((candidate) => candidate.number === selection);
-    if (entry !== undefined) assertEntryTypes(entry);
+    // Same catalog hygiene as the all-loop: every entry's number is
+    // validated (a null entry fails cleanly, not with a raw TypeError),
+    // every matching duplicate gets its field types checked, and the
+    // first non-null date among duplicates wins.
+    let date = null;
+    for (const entry of catalog) {
+      if (!Number.isInteger(entry?.number) || entry.number < 1 || entry.number > 50) {
+        throw new Error(
+          `titles.json entry has an invalid title number: ${JSON.stringify(entry?.number)}`,
+        );
+      }
+      if (entry.number !== selection) continue;
+      assertEntryTypes(entry);
+      if (date === null) date = catalogDate(entry);
+    }
     return {
       titles: [selection],
       reserved: [],
-      dates: new Map([[selection, requestedDate ?? catalogDate(entry)]]),
+      dates: new Map([[selection, requestedDate ?? date]]),
     };
   }
   const active = new Set();
