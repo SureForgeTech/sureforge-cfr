@@ -1132,6 +1132,14 @@ export class Store {
     return row ? Number(row['n'] ?? 0) : 0;
   }
 
+  /** Titles that have indexed provisions, using the covering title/citation index. */
+  indexedTitles(): number[] {
+    const rows = this.stmt('SELECT DISTINCT title FROM sections ORDER BY title').all() as {
+      title: number;
+    }[];
+    return rows.map((row) => row.title);
+  }
+
   /**
    * How many rows the whole store holds, and every title it holds, in ONE
    * statement.

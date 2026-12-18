@@ -48,6 +48,12 @@ describe('Titan HTTP API', () => {
     return { status: response.status, body, headers: response.headers };
   }
 
+  it('lists indexed titles for the browser without freshness or provision summaries', async () => {
+    const { status, body } = await get('/ui-titles.json');
+    expect(status).toBe(200);
+    expect(body).toEqual({ titles: [{ title: 38 }] });
+  });
+
   it('serves health with freshness metadata', async () => {
     const { status, body, headers } = await get('/health');
     expect(status).toBe(200);

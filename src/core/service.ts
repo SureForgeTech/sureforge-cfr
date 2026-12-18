@@ -1166,6 +1166,11 @@ export class CFRService {
     throw new ServiceError('specify a CFR title for this operation', 'invalid_input');
   }
 
+  /** Title choices for the browser without computing per-title freshness or counts. */
+  indexedTitles(): number[] {
+    return this.store.indexedTitles();
+  }
+
   /**
    * Freshness report for the local index.
    *

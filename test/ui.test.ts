@@ -227,7 +227,7 @@ function makeHarness(trackTitleRequests = false): Harness {
   };
 
   const fetchStub = (url: string): Promise<unknown> => {
-    if (url === '/health' && !trackTitleRequests)
+    if (url === '/ui-titles.json' && !trackTitleRequests)
       return Promise.resolve({ ok: true, json: async () => ({ titles: [{ title: 38 }] }) });
     let settleResponse!: (response: unknown) => void;
     let failResponse!: (error: Error) => void;
@@ -592,7 +592,7 @@ describe('UI route ownership (P1-02)', () => {
 
   it('offers named indexed titles on the initial Search page', async () => {
     const harness = makeHarness(true);
-    expect(harness.calls[0]?.url).toBe('/health');
+    expect(harness.calls[0]?.url).toBe('/ui-titles.json');
     harness.calls[0]?.respond(true, { titles: [{ title: 48 }, { title: 35 }, { title: 1 }] });
     await harness.flush();
     const picker = harness.element('search-title');
@@ -645,7 +645,7 @@ describe('UI route ownership (P1-02)', () => {
     const harness = makeHarness(true);
     await harness.navigate('#/browse');
     // Initial visit: load indexed titles, never send title-less /api/v1/browse.
-    expect(harness.calls[0]?.url).toBe('/health');
+    expect(harness.calls[0]?.url).toBe('/ui-titles.json');
     harness.calls[0]?.respond(true, {
       titles: [{ title: 38, label: "Title 38 — Pensions, Bonuses, and Veterans' Relief" }],
     });
