@@ -109,6 +109,26 @@ src/
 test/                 vitest unit + integration (mocked fetch, temp SQLite)
 ```
 
+The same shape as a picture (the §2 text above is the contract; this is only a map):
+
+```mermaid
+flowchart LR
+    CLI["cfr-free CLI<br/>src/cli.ts"]
+    MCP["MCP server<br/>src/mcp/"]
+    HTTP["HTTP API + web UI<br/>src/titan/"]
+    SVC["CFRService facade<br/>src/core/service.ts"]
+    STORE[("SQLite index<br/>FTS5, meta, edges<br/>src/core/store.ts")]
+    ECFR["eCFR versioner API<br/>src/core/ecfr.ts"]
+    SYNC["sync pipeline<br/>src/core/sync.ts"]
+    CLI --> SVC
+    MCP --> SVC
+    HTTP --> SVC
+    SVC --> STORE
+    SVC -. "point-in-time reads" .-> ECFR
+    SYNC --> STORE
+    SYNC --> ECFR
+```
+
 ## 3. Data source & sync (live eCFR, one-shot)
 
 Endpoints (base `https://www.ecfr.gov`, fixed origin — no SSRF surface):
@@ -120,6 +140,21 @@ Endpoints (base `https://www.ecfr.gov`, fixed origin — no SSRF surface):
 **Which titles a sync covers.** Sync defaults to the active eCFR catalog and skips reserved titles. Set `CFR_TITLES` to a comma-separated subset or use `cfr-free sync --title N` for a single rebuild. `CFR_TITLES=all` and `--title all` request the full catalog. The sync commits each title independently, reports failed and completed titles, and exits nonzero if any title fails. Full-catalog syncs run in ascending order. For an explicit list, Title 38 runs first if included, followed by the remaining titles in ascending order. Each title owns its rows and metadata, including its issue date and corpus receipt. Title 38 retains the legacy global metadata keys for existing databases. Search defaults to all indexed titles. A bare citation must resolve to one provision across the index. A title-qualified citation selects one authority.
 
 Catalog sync records the active title list in the index. Until the next catalog fetch, offline readiness uses this recorded list, or the built-in catalog when the index has no record.
+
+```mermaid
+flowchart TD
+    A["Resolve titles<br/>active catalog or CFR_TITLES"] --> B["Next title<br/>in sync order"]
+    B --> C["titles.json: issue date"]
+    C --> D["structure JSON<br/>browse tree to meta"]
+    D --> E["full-title XML<br/>parse in one pass"]
+    E --> F{"parsed provisions<br/>sanity check"}
+    F -->|"zero or fetch/parse error"| G["title recorded failed<br/>run continues"]
+    F -->|"ok, or mismatch warned"| H["Commit this title<br/>one transaction: rows, edges, receipt"]
+    G --> I{"more titles?"}
+    H --> I
+    I -->|"yes"| B
+    I -->|"no"| J["Report completed and failed titles<br/>exit nonzero if any failed"]
+```
 
 Parse rule: walk `<DIVn>` nodes by their `TYPE` attribute (`TITLE|CHAPTER|PART|SUBPART|SUBJGRP|SECTION|APPENDIX`), maintaining an identifier stack → each section gets `path`, `part`, `subpart` columns. Headings from `<HEAD>` (strip `§ 4.125 ` prefix). Sanity check: parsed count vs. structure count; hard-fail on 0, warn on mismatch.
 
@@ -555,7 +590,30 @@ and reports when the requested version cannot be verified.
 9. `diff_issues(from_date, to_date, title?)` → provision-level diff of a CFR title between two eCFR issue dates: `changed`/`added`/`removed` citation lists (each capped at 100 with `truncated: true` when any list was cut), plus both issue dates echoed back and a `notice` stating the limit on what the two dates mean (selectors, not a stamp of the revision served). Both dates are **required** (no default-`to` — the CLI's `cfr-free diff <from>` keeps that convenience); identical or impossible dates (`2026-13-01`) are rejected as `invalid_input` before any fetch. A date before eCFR's archive (2017-01-01) is a usage error (`invalid_input`) too: eCFR serves no revision for it, and that answer is translated rather than reported as a service failure. The fetch costs a network round-trip: both dates' full-title XML is fetched from eCFR and hashed per citation on the fly — there is no local index for a point-in-time diff, but a short-lived in-memory memo in the fetching process may serve a document it fetched moments ago (a five-minute reuse window, four documents kept), and concurrent readers of the same date share one fetch — so none of the three eCFR-backed tools is offline — all are registered only when an eCFR client is injected (only `cfr-free mcp` registers MCP tools; a client-less server keeps the seven local-index tools).
 10. `redline(from_date, to_date, citation)` → line-level redline of one provision between two eCFR issue dates: every line of the cited provision as of each date — `same`/`add`/`del` hunks with 1-based anchors into each side's text, an `added`/`removed`/`unchanged`/`changed` status, both sides' raw text, a `coarse` flag when either side exceeded the core's 2000-line cap (two whole-text blocks instead of an LCS walk), and a `notice` stating the limit on what the two dates mean (selectors, not a stamp of the revision served). The dates are SELECTORS — eCFR serves the revision in force on the requested date; they are not a verified stamp of which issue date was served. Both dates are **required**; identical or impossible dates are rejected as `invalid_input` before any fetch, and a citation missing from BOTH dates is `not_found` after the fetches. A date before eCFR's archive (2017-01-01) is a usage error (`invalid_input`), as it is for `diff_issues`. Same open-world, eCFR-client-gated registration and the same on-demand fetch with the same per-process memo as `diff_issues`.
 
-All return MCP `structuredContent` + text content. The two channels carry the SAME information once each: `structuredContent` is the machine contract (one field per value, as JSON — the SDK requires it whenever a tool declares an output schema), and the text channel is that result rendered for a model — scalars as `label: value` lines, string lists comma-joined, object lists one entry per line — NOT a second JSON dump of the payload. A provision's body is rendered ONCE in the text channel (its markdown form); the second rendering of the same text (`text`) stays in `structuredContent` only. The seven index-backed tools are `readOnlyHint: true`, `openWorldHint: false` (post-sync: no network; `compare_snapshots` reads only the two stored files named by the caller); the eighth through tenth, `get_section_at`, `diff_issues` and `redline`, are `readOnlyHint: true`, `openWorldHint: true` (registered only when an eCFR client is injected; they read the live versioner on demand). Every tool's failure path goes through ONE error contract (the handler runs under a shared wrapper: the full detail goes to the server-side log, the client receives the sanitized message only — §7). Beyond tools, the server registers three read-only **resources** — `cfr://index/status` (freshness JSON), `cfr://title38/parts` (parts list), and `cfr://title38/definitions` (§ 3.1 master definitions section detail) — and two **prompts**: `cfr_research` (`topic`, `part?`) encoding the search → read → cite workflow, and `cfr_claim_evaluation` (`issue`, `part?`, `citation?`) encoding the adjudicator workflow (health gate → locate criteria → quote verbatim → follow `references[]` → paste-ready citations with source URLs and issue date). A prompt's free-text arguments are rendered as DATA: each is fenced with a per-render nonce, inside a region labelled as caller data, so an argument that reads like an instruction stays inside the region and cannot restructure the generated message. Startup readiness is decided per CONFIGURED title (`CFR_TITLES`), never from the serving title's status alone: with `CFR_AUTO_SYNC != 0`, an empty index — or any configured title missing from it, unrecorded, or older than `CFR_MAX_AGE_DAYS` (default 7) — is synced first (progress → stderr; only the titles that need it), then serve. With auto-sync off nothing is fetched: a configured title missing from the index is reported by a warning that names it while the store still serves the titles it holds (an entirely empty index still refuses to start, exit 3). No stdout logging ever.
+All return MCP `structuredContent` + text content. The two channels carry the SAME information once each: `structuredContent` is the machine contract (one field per value, as JSON — the SDK requires it whenever a tool declares an output schema), and the text channel is that result rendered for a model — scalars as `label: value` lines, string lists comma-joined, object lists one entry per line — NOT a second JSON dump of the payload. A provision's body is rendered ONCE in the text channel (its markdown form); the second rendering of the same text (`text`) stays in `structuredContent` only. The seven index-backed tools are `readOnlyHint: true`, `openWorldHint: false` (post-sync: no network; `compare_snapshots` reads only the two stored files named by the caller); the eighth through tenth, `get_section_at`, `diff_issues` and `redline`, are `readOnlyHint: true`, `openWorldHint: true` (registered only when an eCFR client is injected; they read the live versioner on demand). Every tool's failure path goes through ONE error contract (the handler runs under a shared wrapper: the full detail goes to the server-side log, the client receives the sanitized message only — §7). Beyond tools, the server registers three read-only **resources** — `cfr://index/status` (freshness JSON), `cfr://title38/parts` (parts list), and `cfr://title38/definitions` (§ 3.1 master definitions section detail) — and two **prompts**: `cfr_research` (`topic`, `part?`) encoding the search → read → cite workflow, and `cfr_claim_evaluation` (`issue`, `part?`, `citation?`) encoding the adjudicator workflow (health gate → locate criteria → quote verbatim → follow `references[]` → paste-ready citations with source URLs and issue date). A prompt's free-text arguments are rendered as DATA: each is fenced with a per-render nonce, inside a region labelled as caller data, so an argument that reads like an instruction stays inside the region and cannot restructure the generated message.
+
+```mermaid
+flowchart TD
+    A["mcp / serve / search startup"] --> B["Open index<br/>adopt older schema in place, transactional"]
+    B --> C{"index empty?"}
+    C -->|"yes"| D{"auto-sync on?"}
+    D -->|"no"| E["exit 3: run cfr-free sync first"]
+    D -->|"yes"| F["sync configured titles"]
+    F --> G{"index still empty?"}
+    G -->|"yes"| H["fail startup"]
+    G -->|"no"| S["serve"]
+    C -->|"no"| I{"configured title missing or stale?"}
+    I -->|"no"| S
+    I -->|"yes"| J{"auto-sync on?"}
+    J -->|"yes"| K["refresh only those titles<br/>serve existing on failure"]
+    K --> S
+    J -->|"no"| L{"any configured title missing entirely?"}
+    L -->|"yes"| M["serve held titles<br/>warn naming the gaps"]
+    L -->|"no"| S
+    M --> S
+```
+
+Startup readiness is decided per CONFIGURED title (`CFR_TITLES`), never from the serving title's status alone: with `CFR_AUTO_SYNC != 0`, an empty index — or any configured title missing from it, unrecorded, or older than `CFR_MAX_AGE_DAYS` (default 7) — is synced first (progress → stderr; only the titles that need it), then serve. With auto-sync off nothing is fetched: a configured title missing from the index is reported by a warning that names it while the store still serves the titles it holds (an entirely empty index still refuses to start, exit 3). No stdout logging ever.
 
 ## 7. Security plan
 
