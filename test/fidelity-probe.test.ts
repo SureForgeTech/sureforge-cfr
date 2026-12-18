@@ -906,13 +906,15 @@ describe('corpus fidelity probe --title all (offline, issue #307)', () => {
   it('summarizes one synthetic title document offline', () => {
     const xml =
       '<DIV8 N="1.1" TYPE="SECTION"><HEAD>§ 1.1 Scope.</HEAD><FP>note text</FP>' +
-      '<P>Body &#167; text.</P></DIV8>';
+      '<P>Body &#167; &amp; text.</P></DIV8>';
     const summary = summarizeTitle(xml, [
-      { citation: '1.1', kind: 'section', text: '§ 1.1 Scope. note text Body § text.' },
+      { citation: '1.1', kind: 'section', text: '§ 1.1 Scope. note text Body wor\n\nd text.' },
     ]);
     expect(summary.provisions).toBe(1);
     expect(summary.appendices).toBe(0);
     expect(summary.numericEntities).toBe(1);
+    expect(summary.namedEntities).toBe(1);
+    expect(summary.splitProvisions).toBe(1);
     const fp = summary.rows.find((row) => row.class.startsWith('footnotes'));
     expect(fp).toMatchObject({ occurrences: 1, provisions: 1, intact: 1, lost: 0 });
   });
@@ -941,6 +943,27 @@ describe('corpus fidelity probe --title all (offline, issue #307)', () => {
     expect(lines.some((l) => l.includes('title 1: ok'))).toBe(true);
     expect(lines.some((l) => l.includes('title 12: FAILED'))).toBe(true);
     expect(lines.some((l) => l.includes('title 26: ok'))).toBe(true);
+  });
+
+  it('refuses an empty or all-reserved catalog instead of reporting a vacuous success', () => {
+    expect(() => planProbeTitles('all', [])).toThrow(/no active CFR titles/);
+    expect(() =>
+      planProbeTitles('all', [{ number: 35, reserved: true, up_to_date_as_of: null }]),
+    ).toThrow(/no active CFR titles/);
+    expect(() => planProbeTitles('all', [{ number: 51, up_to_date_as_of: '2026-01-01' }])).toThrow(
+      /invalid title number/,
+    );
+  });
+
+  it('dedupes repeated catalog entries and keeps active/reserved disjoint', () => {
+    const plan = planProbeTitles('all', [
+      { number: 1, up_to_date_as_of: '2026-01-01' },
+      { number: 1, up_to_date_as_of: '2026-01-01' },
+      { number: 1, reserved: true },
+      { number: 2, reserved: true },
+    ]);
+    expect(plan.titles).toEqual([1]);
+    expect(plan.reserved).toEqual([2]);
   });
 
   it('records a missing issue date as that title failure without fetching', async () => {

@@ -4,7 +4,7 @@
  * eCFR document uses and what the current parser does with each of them.
  *
  * Usage:
- *   node tools/corpus-fidelity-probe.mjs [YYYY-MM-DD] [--title N]
+ *   node tools/corpus-fidelity-probe.mjs [YYYY-MM-DD] [--title N|all]
  *
  * The date defaults to the current issue date resolved from titles.json.
  * The title defaults to 38; `--title N` (or `--title=N`) selects another
@@ -200,22 +200,29 @@ export function planProbeTitles(selection, catalog, requestedDate) {
       dates: new Map([[selection, requestedDate ?? catalogDate(entry)]]),
     };
   }
-  const titles = [];
-  const reserved = [];
+  const active = new Set();
+  const reservedSet = new Set();
   const dates = new Map();
   for (const entry of catalog) {
-    if (!Number.isInteger(entry?.number)) continue;
+    if (!Number.isInteger(entry?.number) || entry.number < 1 || entry.number > 50) {
+      throw new Error(
+        `titles.json entry has an invalid title number: ${JSON.stringify(entry?.number)}`,
+      );
+    }
     const isReserved =
       entry.reserved === true || (entry.reserved === undefined && catalogDate(entry) === null);
-    if (isReserved) {
-      reserved.push(entry.number);
-    } else {
-      titles.push(entry.number);
-      dates.set(entry.number, requestedDate ?? catalogDate(entry));
+    if (isReserved) reservedSet.add(entry.number);
+    else {
+      active.add(entry.number);
+      if (!dates.has(entry.number)) dates.set(entry.number, requestedDate ?? catalogDate(entry));
     }
   }
-  titles.sort((a, b) => a - b);
-  reserved.sort((a, b) => a - b);
+  // Catalog-level invariants mirror getSyncTitles: an empty active set is
+  // a malformed catalog, never a successful "0 probed" run; reserved and
+  // active stay disjoint even if the catalog repeats a title.
+  if (active.size === 0) throw new Error('eCFR lists no active CFR titles');
+  const titles = [...active].sort((a, b) => a - b);
+  const reserved = [...reservedSet].filter((title) => !active.has(title)).sort((a, b) => a - b);
   return { titles, reserved, dates };
 }
 
