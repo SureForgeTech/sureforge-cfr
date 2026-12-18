@@ -304,10 +304,12 @@ const SNIPPET_EXPR = `CASE WHEN ${SNIPPET_TEXT} = '' THEN ${SNIPPET_HEADING} ELS
 
 /** Current schema version, stored in `PRAGMA user_version`.
  *  v3: multi-title — sections.title with (title, citation) uniqueness and
- *  section_references.citing_title edge scope. v2/v1 files are not migrated
- *  in place: `title`'s DEFAULT 38 keeps pre-upgrade rows schema-valid, and
- *  the version-mismatch path guides a wholesale rebuild (sync's single
- *  transaction rolls a failed rebuild back to the intact pre-upgrade rows). */
+ *  section_references.citing_title edge scope. An older file is adopted IN
+ *  PLACE by the startup/sync opens (`allowSchemaUpgrade`): the shape upgrade
+ *  preserves every row and edge (title stamped 38) inside one transaction,
+ *  so an interrupted adoption rolls back to the intact older file and the
+ *  next launch retries cleanly (issue #383). Strict and read-only opens
+ *  still refuse older files — a read path never migrates evidence. */
 export const SCHEMA_VERSION = 3;
 
 /** How long a connection waits on a locked database before failing. */
@@ -324,12 +326,14 @@ export interface StoreOpenOptions {
    */
   readonly readOnly?: boolean | 'live';
   /**
-   * Adopt an OLDER schema version (0 < version < SCHEMA_VERSION) instead of
-   * failing. Only the sync path may set this: `syncIndex` immediately
-   * wholesale-rebuilds every row via replaceAllWithBaseline, so adoption is
-   * never left holding stale-shaped data (v2's added edge table and v3's
-   * title columns are both covered by the wholesale rebuild; the title
-   * columns' DEFAULT 38 keeps pre-upgrade rows valid even before it runs).
+   * Adopt an OLDER schema version (0 < version < SCHEMA_VERSION) in place
+   * instead of failing. Only the serving startup paths (mcp/serve/search)
+   * and sync may set this — those are the launches a user runs right after
+   * installing an upgrade, and issue #383 requires them to work without a
+   * separate repair sync. Adoption is row-preserving (see
+   * `upgradeSchemaShape`) and runs in one transaction, so the file is never
+   * left half-migrated; sync then repopulates every row as before. Strict
+   * read paths (diff/export/read-only snapshot opens) never set this.
    * Downgrade (version > SCHEMA_VERSION) always fails regardless of this
    * flag.
    */
@@ -549,15 +553,25 @@ function assertUsableSchema(db: DatabaseSync): void {
  * Ensure the on-disk schema version is compatible; adopt legacy files.
  *
  * Adoption rules: version 0 (pre-versioning) always adopts; an OLDER
- * versioned file adopts only when `allowSchemaUpgrade` vouches for an
- * immediate wholesale rebuild (the sync path, the only permitted caller —
- * replaceAllWithBaseline repopulates every row, including the new
- * section_references edges); a NEWER version always fails — downgrade is
- * unsupported, flag or not.
+ * versioned file adopts only when `allowSchemaUpgrade` vouches for it (the
+ * serving startup paths and sync — see StoreOpenOptions); a NEWER version
+ * always fails — downgrade is unsupported, flag or not.
+ *
+ * Adoption is ONE transaction under a write lock (`BEGIN IMMEDIATE`): the
+ * version is re-read after the lock is taken (a concurrent launch may have
+ * adopted already), the shape upgrade and the version stamp commit together
+ * or not at all, and a failure or interrupted process rolls back to the
+ * intact older file — the next launch simply retries (issue #383).
+ * `foreign_keys` must be deferred BEFORE the transaction starts (the pragma
+ * is a no-op inside one; see upgradeSchemaShapeInner) and restored after.
  */
 function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): void {
-  const versionRow = db.prepare('PRAGMA user_version').get() as Record<string, unknown> | undefined;
-  const version = Number(versionRow?.['user_version'] ?? 0);
+  const readVersion = (): number => {
+    const versionRow = db.prepare('PRAGMA user_version').get() as
+      Record<string, unknown> | undefined;
+    return Number(versionRow?.['user_version'] ?? 0);
+  };
+  const version = readVersion();
   if (version === SCHEMA_VERSION) return;
   if (version > SCHEMA_VERSION) {
     throw new StoreError(
@@ -570,14 +584,35 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
       `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — rebuild it with \`cfr-free sync\``,
     );
   }
-  // Adopting version 0 (pre-versioning) or an older versioned file whose
-  // caller vouches for a full rebuild. v3 changes the shape of EXISTING
-  // tables (unlike v2, which only added one), so first bring the tables to
-  // the v3 shape: rows are preserved (title defaults to 38) and the rebuild
-  // itself runs in one transaction, so a failed rebuild rolls back to those
-  // intact pre-upgrade rows rather than a half-migrated store.
-  upgradeSchemaShape(db);
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  db.exec('PRAGMA foreign_keys = OFF');
+  try {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const current = readVersion();
+      if (current === SCHEMA_VERSION) {
+        db.exec('COMMIT');
+        return;
+      }
+      if (current > SCHEMA_VERSION) {
+        throw new StoreError(
+          `index schema version ${current} is not supported (expected ${SCHEMA_VERSION}) — ` +
+            'downgrade is unsupported; delete the index file and run `cfr-free sync`',
+        );
+      }
+      upgradeSchemaShapeInner(db);
+      db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+      db.exec('COMMIT');
+    } catch (error) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // No transaction was active (e.g. BEGIN itself timed out on a lock).
+      }
+      throw error;
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON');
+  }
 }
 
 /**
@@ -600,18 +635,10 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
  * DROP below would silently cascade-delete every reverse-reference edge,
  * leaving an adopted file whose rows are intact but whose citedBy and
  * citationSupport answer empty (review finding F1). The migration is
- * row-preserving by construction, so the FK check adds nothing here; it is
- * restored in the finally. Runs in autocommit: PRAGMA foreign_keys is a
- * no-op inside a transaction.
+ * row-preserving by construction, so the FK check adds nothing here. The
+ * caller (ensureSchemaVersion) turns the pragma off BEFORE its transaction
+ * — it is a no-op inside one — and restores it afterwards.
  */
-function upgradeSchemaShape(db: DatabaseSync): void {
-  db.exec('PRAGMA foreign_keys = OFF');
-  try {
-    upgradeSchemaShapeInner(db);
-  } finally {
-    db.exec('PRAGMA foreign_keys = ON');
-  }
-}
 
 function upgradeSchemaShapeInner(db: DatabaseSync): void {
   const sectionColumns = new Set(

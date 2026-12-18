@@ -45,7 +45,12 @@ export async function runServeCommand(
   logger: Logger,
   options: ServeOptions = {},
 ): Promise<number> {
-  const store = options.demo === true ? openDemoStore() : Store.open(config.indexPath);
+  // Startup open (issue #383): adopt a supported older schema in place;
+  // see runMcpCommand. Demo mode never touches the on-disk index.
+  const store =
+    options.demo === true
+      ? openDemoStore()
+      : Store.open(config.indexPath, { allowSchemaUpgrade: true });
   try {
     // ONE eCFR client serves the whole process — the startup sync, the
     // diff facade, /api/v1/diff and the background refresh scheduler all
