@@ -1834,6 +1834,32 @@ describe('UI shareable provision link (issue #369)', () => {
     );
   });
 
+  it('decodes valid escapes around an invalid UTF-8 byte in the same run', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/%41%FF%42%zz');
+    expect(harness.calls[0]?.url).toContain(encodeURIComponent('A%FFB%zz'));
+    harness.calls[0]?.respond(false, { message: 'no such provision' });
+    await harness.flush();
+    expect(harness.element('section-error').textContent).toContain('A%FFB%zz');
+  });
+
+  it('decodes a valid multi-byte escape before an invalid byte', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/%C3%A9%FF');
+    expect(harness.calls[0]?.url).toContain(encodeURIComponent('é%FF'));
+    harness.calls[0]?.respond(false, { message: 'no such provision' });
+    await harness.flush();
+  });
+
+  it('decodes + as a space in a hand-typed form-encoded citation', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/38+CFR+4.125?date=2026-06-01');
+    expect(harness.calls[0]?.url).toContain(encodeURIComponent('38 CFR 4.125'));
+    harness.calls[0]?.respond(true, sectionBody('4.125', 'Diagnosis of mental disorders.'));
+    await harness.flush();
+    expect(harness.element('section-date-mismatch').hidden).toBe(false);
+  });
+
   it('reopens the same link in a fresh tab and after Back/Forward', async () => {
     const fresh = makeHarness();
     await fresh.navigate(FAR_LINK);
