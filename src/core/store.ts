@@ -656,6 +656,10 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
  * dropped-FTS state). The docsize shadow holds one row per indexed doc.
  */
 function ftsIndexedCount(db: DatabaseSync): number {
+  const shadow = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sections_fts_docsize'")
+    .get();
+  if (shadow === undefined) return -1;
   const row = db.prepare('SELECT count(*) AS n FROM sections_fts_docsize').get() as
     Record<string, unknown> | undefined;
   return Number(row?.['n'] ?? 0);
@@ -666,22 +670,24 @@ function edgeRepairNeeded(db: DatabaseSync): boolean {
     Number(
       (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as Record<string, unknown>)['n'] ?? 0,
     );
-  if (countOf('sections') === 0) return false;
   const edgeColumns = new Set(
     db
       .prepare("SELECT name FROM pragma_table_info('section_references')")
       .all()
       .map((row) => String((row as Record<string, unknown>)['name'])),
   );
+  // Shape repair is needed even with zero sections: without the column,
+  // every later sync insert into section_references fails the same way.
   if (!edgeColumns.has('citing_title')) return true;
+  if (countOf('sections') === 0) return false;
   if (countOf('section_references') === 0) return true;
-  if (ftsIndexedCount(db) === 0) return true;
+  if (ftsIndexedCount(db) <= 0) return true;
   return (
     db
       .prepare(
         `SELECT 1 FROM section_references r
          JOIN sections s ON s.id = r.citing_id
-         WHERE r.citing_title <> s.title LIMIT 1`,
+         WHERE r.citing_title IS NOT s.title LIMIT 1`,
       )
       .get() !== undefined
   );
@@ -700,7 +706,6 @@ function applyEdgeRepairs(db: DatabaseSync): void {
     Number(
       (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as Record<string, unknown>)['n'] ?? 0,
     );
-  if (countOf('sections') === 0) return;
   const edgeColumns = new Set(
     db
       .prepare("SELECT name FROM pragma_table_info('section_references')")
@@ -714,7 +719,13 @@ function applyEdgeRepairs(db: DatabaseSync): void {
     );
     rebuiltEdges = true;
   }
-  if (ftsIndexedCount(db) === 0) {
+  if (ftsIndexedCount(db) < 0) {
+    // Docsize shadow gone: the FTS table is corrupt beyond a rebuild —
+    // drop it and let SCHEMA_SQL recreate the virtual table + shadows.
+    db.exec('DROP TABLE IF EXISTS sections_fts');
+    db.exec(SCHEMA_SQL);
+  }
+  if (countOf('sections') > 0 && ftsIndexedCount(db) === 0) {
     db.exec("INSERT INTO sections_fts(sections_fts) VALUES ('rebuild')");
   }
   const titleMismatch =
@@ -722,7 +733,7 @@ function applyEdgeRepairs(db: DatabaseSync): void {
       .prepare(
         `SELECT 1 FROM section_references r
          JOIN sections s ON s.id = r.citing_id
-         WHERE r.citing_title <> s.title LIMIT 1`,
+         WHERE r.citing_title IS NOT s.title LIMIT 1`,
       )
       .get() !== undefined;
   if (rebuiltEdges || titleMismatch || countOf('section_references') === 0) {

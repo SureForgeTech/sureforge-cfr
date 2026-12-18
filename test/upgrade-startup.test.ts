@@ -638,6 +638,93 @@ describe('current-version repair completeness (issue #394)', () => {
     }
   });
 
+  it('shape-repairs a zero-section file so sync can recover it', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-repair394-zero-'));
+    const file = path.join(dir, 'index.sqlite');
+    try {
+      Store.open(file).close();
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        DROP TABLE section_references;
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+      `);
+      raw.close();
+      const startup = Store.open(file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125')).toEqual([]);
+        startup.replaceAll(
+          [
+            makeSection({ citation: '4.125', heading: 'Diagnosis.', text: 'Target.' }),
+            makeSection({
+              citation: '4.130',
+              heading: 'Evaluation.',
+              text: 'See § 4.125 for details.',
+            }),
+          ],
+          '2026-01-01',
+          { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+        );
+        expect(startup.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('repairs a missing FTS docsize shadow instead of throwing on every open', () => {
+    const seeded = seedTwoSections(38);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec('DROP TABLE sections_fts_docsize;');
+      raw.close();
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
+          0,
+        );
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('repairs NULL citing_title values (null-safe mismatch detection)', () => {
+    const seeded = seedTwoSections(32);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec(`
+        CREATE TEMP TABLE edges_backup AS
+          SELECT citing_id, cited_citation FROM section_references;
+        DROP TABLE section_references;
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          citing_title INTEGER,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+        INSERT INTO section_references
+          SELECT citing_id, NULL, cited_citation FROM edges_backup;
+      `);
+      raw.close();
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125', 32)).toEqual(['4.130']);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
   it('rebuilds a just-created empty FTS index on startup open', () => {
     const seeded = seedTwoSections(38);
     try {
