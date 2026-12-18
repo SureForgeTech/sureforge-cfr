@@ -148,6 +148,22 @@ function rawVersion(file: string): number {
   }
 }
 
+/**
+ * Fixture-only connection with SQLite defensive mode off. Node >= 24
+ * enables defensive mode by default, which forbids writable_schema
+ * edits and shadow-table writes — exactly the operations needed to
+ * manufacture a missing-docsize-shadow fixture. Production connections
+ * never pass this option. (The option is silently ignored on Node 22,
+ * whose types also lack it, hence the cast.)
+ */
+function openFixtureDb(file: string): DatabaseSync {
+  const Ctor = DatabaseSync as unknown as new (
+    path: string,
+    options?: { defensive?: boolean },
+  ) => DatabaseSync;
+  return new Ctor(file, { defensive: false });
+}
+
 describe('upgrade startup (issue #383)', () => {
   it('strict opens still refuse a schema-2 file, startup opens adopt it preserving rows and edges', () => {
     const v2 = makeV2File();
@@ -177,12 +193,13 @@ describe('upgrade startup (issue #383)', () => {
   it('a failed adoption rolls back to the intact schema-2 file and a retry recovers', () => {
     const v2 = makeV2File();
     try {
-      // Sabotage the FTS rebuild step (after the sections table swap in the
-      // migration script) with a plain table shadowing the virtual table.
+      // Sabotage the edge backfill (after the sections table swap) with an
+      // abort trigger on section_references inserts.
       const raw = new DatabaseSync(v2.file);
       raw.exec(`
-        DROP TABLE sections_fts;
-        CREATE TABLE sections_fts(x TEXT);
+        CREATE TRIGGER sabotage_fts_repair
+        BEFORE INSERT ON section_references
+        BEGIN SELECT RAISE(ABORT, 'sabotage'); END;
       `);
       raw.close();
       expect(() => Store.open(v2.file, { allowSchemaUpgrade: true })).toThrow();
@@ -201,7 +218,7 @@ describe('upgrade startup (issue #383)', () => {
       }
       // Remove the sabotage; the next startup open adopts cleanly.
       const repair = new DatabaseSync(v2.file);
-      repair.exec('DROP TABLE sections_fts;');
+      repair.exec('DROP TRIGGER sabotage_fts_repair;');
       repair.close();
       const store = Store.open(v2.file, { allowSchemaUpgrade: true });
       try {
@@ -404,11 +421,10 @@ describe('upgrade startup (issue #383)', () => {
   it('a failed schema-1 adoption rolls back schema objects as well as data, then a retry recovers', () => {
     const v1 = makeV1File();
     try {
+      // Sabotage the sections table swap with a view squatting on the
+      // migration's temp table name, so CREATE TABLE sections_v3 fails.
       const raw = new DatabaseSync(v1.file);
-      raw.exec(`
-        DROP TABLE sections_fts;
-        CREATE TABLE sections_fts(x TEXT);
-      `);
+      raw.exec('CREATE VIEW sections_v3 AS SELECT 1 AS x;');
       raw.close();
       expect(() => Store.open(v1.file, { allowSchemaUpgrade: true })).toThrow();
       expect(rawVersion(v1.file)).toBe(1);
@@ -424,7 +440,7 @@ describe('upgrade startup (issue #383)', () => {
         check.close();
       }
       const repair = new DatabaseSync(v1.file);
-      repair.exec('DROP TABLE sections_fts;');
+      repair.exec('DROP VIEW sections_v3;');
       repair.close();
       const store = Store.open(v1.file, { allowSchemaUpgrade: true });
       try {
@@ -555,6 +571,263 @@ describe('edge repair after adoption (retrospective round 2)', () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('current-version repair completeness (issue #394)', () => {
+  function seedTwoSections(title: number): { file: string; cleanup: () => void } {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-repair394-'));
+    const file = path.join(dir, 'index.sqlite');
+    const seed = Store.open(file);
+    seed.replaceAll(
+      [
+        makeSection({
+          title,
+          citation: '4.125',
+          heading: 'Diagnosis.',
+          text: 'Diagnosis target body.',
+        }),
+        makeSection({
+          title,
+          citation: '4.130',
+          heading: 'Evaluation.',
+          text: 'See § 4.125 for details.',
+        }),
+      ],
+      '2026-01-01',
+      { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+    );
+    seed.close();
+    return { file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+
+  it('repairs blanket-38 edge titles on startup open, never on strict open', () => {
+    const seeded = seedTwoSections(32);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec('UPDATE section_references SET citing_title = 38;');
+      raw.close();
+      const strict = Store.open(seeded.file);
+      try {
+        expect(strict.citedBy('4.125', 32)).toEqual([]);
+        expect(strict.citedBy('4.125', 38)).toEqual(['4.130']);
+      } finally {
+        strict.close();
+      }
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125', 32)).toEqual(['4.130']);
+        expect(startup.citedBy('4.125', 38)).toEqual([]);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('shape-repairs a v2-shaped edge table on a v3-stamped file', () => {
+    const seeded = seedTwoSections(38);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec(`
+        CREATE TEMP TABLE edges_backup AS
+          SELECT citing_id, cited_citation FROM section_references;
+        DROP TABLE section_references;
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+        INSERT INTO section_references SELECT * FROM edges_backup;
+      `);
+      raw.close();
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('shape-repairs a zero-section file so sync can recover it', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-repair394-zero-'));
+    const file = path.join(dir, 'index.sqlite');
+    try {
+      Store.open(file).close();
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        DROP TABLE section_references;
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+      `);
+      raw.close();
+      const startup = Store.open(file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125')).toEqual([]);
+        startup.replaceAll(
+          [
+            makeSection({ citation: '4.125', heading: 'Diagnosis.', text: 'Target.' }),
+            makeSection({
+              citation: '4.130',
+              heading: 'Evaluation.',
+              text: 'See § 4.125 for details.',
+            }),
+          ],
+          '2026-01-01',
+          { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+        );
+        expect(startup.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('repairs a missing FTS docsize shadow instead of throwing on every open', () => {
+    const seeded = seedTwoSections(38);
+    try {
+      const raw = openFixtureDb(seeded.file);
+      raw.exec(
+        "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'sections_fts_docsize'; PRAGMA writable_schema = OFF; VACUUM;",
+      );
+      raw.close();
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
+          0,
+        );
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('repairs NULL citing_title values (null-safe mismatch detection)', () => {
+    const seeded = seedTwoSections(32);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec(`
+        CREATE TEMP TABLE edges_backup AS
+          SELECT citing_id, cited_citation FROM section_references;
+        DROP TABLE section_references;
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          citing_title INTEGER,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+        INSERT INTO section_references
+          SELECT citing_id, NULL, cited_citation FROM edges_backup;
+      `);
+      raw.close();
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125', 32)).toEqual(['4.130']);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('repairs a missing FTS docsize shadow even with zero sections, so sync can recover', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-repair394-zero-fts-'));
+    const file = path.join(dir, 'index.sqlite');
+    try {
+      Store.open(file).close();
+      const raw = openFixtureDb(file);
+      raw.exec(
+        "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'sections_fts_docsize'; PRAGMA writable_schema = OFF; VACUUM;",
+      );
+      raw.close();
+      const startup = Store.open(file, { allowSchemaUpgrade: true });
+      try {
+        startup.replaceAll(
+          [makeSection({ citation: '4.125', heading: 'Diagnosis.', text: 'Diagnosis body.' })],
+          '2026-01-01',
+          { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+        );
+        expect(startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
+          0,
+        );
+      } finally {
+        startup.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('adoption recreates a missing FTS shadow instead of failing every open', () => {
+    const v2 = makeV2File();
+    try {
+      const raw = openFixtureDb(v2.file);
+      // Simulate the missing shadow via writable_schema: newer SQLite
+      // (Node 24) refuses DROP TABLE on FTS shadow tables directly.
+      raw.exec(
+        "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'sections_fts_docsize'; PRAGMA writable_schema = OFF; VACUUM;",
+      );
+      raw.close();
+      const store = Store.open(v2.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(0);
+      } finally {
+        store.close();
+      }
+      expect(rawVersion(v2.file)).toBe(SCHEMA_VERSION);
+    } finally {
+      v2.cleanup();
+    }
+  });
+
+  it('adoption stamps a v3-shaped file with a missing shadow and still searches on first open', () => {
+    const seeded = seedTwoSections(38);
+    try {
+      const raw = openFixtureDb(seeded.file);
+      raw.exec(
+        "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'sections_fts_docsize'; PRAGMA writable_schema = OFF; VACUUM; PRAGMA user_version = 2;",
+      );
+      raw.close();
+      const store = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(0);
+      } finally {
+        store.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('rebuilds a just-created empty FTS index on startup open', () => {
+    const seeded = seedTwoSections(38);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec('DROP TABLE sections_fts;');
+      raw.close();
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
+          0,
+        );
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
     }
   });
 });
