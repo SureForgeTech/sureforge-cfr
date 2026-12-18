@@ -2,19 +2,19 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.SureForgeTech/sureforge-cfr",
   "title": "SureForge CFR",
-  "description": "Self-hosted, searchable index of U.S. CFR titles built from eCFR (Title 38 default, CFR_TITLES).",
+  "description": "SureForge CFR indexes all 49 active U.S. CFR titles by default for local research.",
   "repository": {
     "url": "https://github.com/SureForgeTech/sureforge-cfr",
     "source": "github"
   },
   "websiteUrl": "https://sureforgetech.com/open-source/",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "cfr-free",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "transport": {
         "type": "stdio"
       },
