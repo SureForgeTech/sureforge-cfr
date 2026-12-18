@@ -1153,6 +1153,65 @@ describe('UI redline view (M5 slice 2)', () => {
     expect(params.get('citation')).toBe('48 CFR 52.219-9');
   });
 
+  it('preserves the route title on resubmit instead of silently switching authority', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/redline?from=2026-01-01&to=2026-06-01&citation=52.219-9&title=48');
+    harness.calls[0]?.respond(
+      true,
+      redlineBody({ title: 48, citation: '52.219-9', fromText: 'Old.\n', toText: 'New.\n' }),
+    );
+    await harness.flush();
+    harness.element('redline-form').dispatch('submit', { preventDefault: () => undefined });
+    await harness.flush();
+    const again = harness.calls[harness.calls.length - 1];
+    expect(again?.url).toContain('citation=52.219-9');
+    expect(again?.url).toContain('title=48');
+    again?.respond(true, redlineBody({ title: 48, citation: '52.219-9' }));
+    await harness.flush();
+    expect(harness.element('redline-heading').textContent).toBe('48 CFR 52.219-9: changed');
+  });
+
+  it('drops the preserved title when the citation is edited to a qualified one', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/redline?from=2026-01-01&to=2026-06-01&citation=52.219-9&title=48');
+    harness.calls[0]?.respond(true, redlineBody({ title: 48, citation: '52.219-9' }));
+    await harness.flush();
+    harness.element('redline-citation').value = '32 CFR 70.1';
+    harness.element('redline-form').dispatch('submit', { preventDefault: () => undefined });
+    await harness.flush();
+    const again = harness.calls[harness.calls.length - 1];
+    expect(again?.url).toContain('citation=32+CFR+70.1');
+    expect(again?.url).not.toContain('title=');
+  });
+
+  it('strips any part-scope token from dated links, not just numeric parts', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/redline?from=2026-01-01&to=2026-06-01&citation=4.125%20(part%20IV)');
+    harness.calls[0]?.respond(
+      true,
+      redlineBody({ citation: '4.125 (part IV)', fromText: 'Old.\n', toText: 'New.\n' }),
+    );
+    await harness.flush();
+    const anchors = harness
+      .element('redline-meta')
+      .childNodes.filter((node) => node.tagName === 'A');
+    expect(anchors.map((a) => a.href)).toEqual([
+      'https://www.ecfr.gov/on/2026-01-01/title-38/section-4.125',
+      'https://www.ecfr.gov/on/2026-06-01/title-38/section-4.125',
+    ]);
+  });
+
+  it('seeds the compare action with the upstream name for part-scoped provisions', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125%20(part%204)');
+    harness.calls[0]?.respond(true, sectionBody('4.125 (part 4)', 'Diagnosis.'));
+    await harness.flush();
+    const href = harness.element('section-compare-link').href;
+    const params = new URLSearchParams(href.slice(href.indexOf('?') + 1));
+    expect(params.get('title')).toBe('38');
+    expect(params.get('citation')).toBe('38 CFR 4.125');
+  });
+
   it('keeps the bare #/redline route fetch-free with empty fields', async () => {
     const harness = makeHarness();
     await harness.navigate('#/redline');

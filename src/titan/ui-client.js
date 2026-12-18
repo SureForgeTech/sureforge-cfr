@@ -224,6 +224,10 @@
   // identity so an in-flight request from a previous attempt is
   // invalidated rather than left to resurrect stale text.
   let redlineRequestId = 0;
+  // The route's title parameter, remembered across renders so a submit
+  // rewrites the SAME authority instead of silently defaulting to
+  // Title 38 for a bare citation (issue #371 review P1).
+  let redlineTitle = '';
   // Tree navigation state: one entry per level, deepest last. It lives HERE,
   // never in the hash — #/browse is a single route and the stack is
   // depth-limited (root → chapter → part → subpart).
@@ -657,6 +661,7 @@
     const to = state && typeof state.to === 'string' ? state.to : '';
     const citation = state && typeof state.citation === 'string' ? state.citation : '';
     const title = state && typeof state.title === 'string' ? state.title : '';
+    redlineTitle = /^\d{1,2}$/.test(title) ? title : '';
     redlineFrom.value = from;
     redlineTo.value = to;
     redlineCitation.value = citation;
@@ -694,8 +699,15 @@
     redlineOutput.textContent = '';
   }
 
+  function stripPartScope(citation) {
+    // Mirrors the core mint/strip rule (src/core/citations.ts): sync mints
+    // ` (part <any non-space, non-paren token>)`, so the strip accepts the
+    // same token rather than assuming numeric parts.
+    return String(citation).replace(/\s+\(part\s+[^()\s]+\)$/, '');
+  }
+
   function datedEcfrLink(title, citation, date) {
-    const upstream = String(citation).replace(/\s*\(part\s+\d+\)\s*$/i, '');
+    const upstream = stripPartScope(citation);
     const segment = /^Appendix\b/i.test(upstream) ? 'appendix-' : 'section-';
     return (
       'https://www.ecfr.gov/on/' +
@@ -804,16 +816,21 @@
     // rewrites the route, and renderRedline prefills + auto-loads from
     // it — so the address bar link reopens this exact comparison. An
     // unchanged hash fires no hashchange, so load directly.
+    // Preserve the route's title for a bare citation; a citation the
+    // reader edited into title-qualified form carries its own authority
+    // and the preserved one must not override it.
+    const title = /^\d{1,2}\s+CFR\b/i.test(citation) ? '' : redlineTitle;
     const params = new URLSearchParams();
     params.set('from', from);
     params.set('to', to);
     params.set('citation', citation);
+    if (title !== '') params.set('title', title);
     const hash = '#/redline?' + params.toString();
     if (hash !== window.location.hash) {
       window.location.hash = hash;
       return;
     }
-    loadRedline(from, to, citation, routeGeneration, requestId);
+    loadRedline(from, to, citation, routeGeneration, requestId, title);
   });
 
   function hasNonDefaultAdvancedFilters(state) {
@@ -1039,7 +1056,10 @@
     if (sectionCompareLink === null) return;
     const compareParams = new URLSearchParams();
     compareParams.set('title', String(section.title));
-    compareParams.set('citation', String(section.title) + ' CFR ' + String(section.citation));
+    compareParams.set(
+      'citation',
+      String(section.title) + ' CFR ' + stripPartScope(section.citation),
+    );
     sectionCompareLink.href = '#/redline?' + compareParams.toString();
   }
 
