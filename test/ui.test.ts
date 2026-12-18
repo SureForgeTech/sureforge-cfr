@@ -621,11 +621,24 @@ describe('UI route ownership (P1-02)', () => {
     expect(link?.href).toBe('#/section/48%20CFR%2052.219-9');
   });
 
-  it('descends into a subject group from the browse tree', async () => {
+  it('on initial visit loads title picker without title-less browse, then descends into a subject group', async () => {
     const harness = makeHarness();
     await harness.navigate('#/browse');
-    expect(harness.calls[0]?.url).toBe('/api/v1/browse');
+    // Initial visit: load indexed titles, never send title-less /api/v1/browse.
+    expect(harness.calls[0]?.url).toBe('/health');
     harness.calls[0]?.respond(true, {
+      titles: [{ title: 38, label: "Title 38 — Pensions, Bonuses, and Veterans' Relief" }],
+    });
+    await harness.flush();
+    expect(harness.calls.some((c) => String(c.url).startsWith('/api/v1/browse'))).toBe(false);
+    expect(harness.element('browse-heading').textContent).toBe('Browse the CFR');
+
+    // Selecting a title loads that title's root.
+    harness.element('browse-title').value = '38';
+    harness.element('browse-form').dispatch('submit');
+    await harness.flush();
+    expect(harness.calls[1]?.url).toBe('/api/v1/browse?title=38');
+    harness.calls[1]?.respond(true, {
       node: { type: 'title', identifier: '38', label: 'Title 38' },
       path: [],
       children: [{ type: 'part', identifier: '17', label: 'Part 17—Medical Care' }],
@@ -635,9 +648,9 @@ describe('UI route ownership (P1-02)', () => {
     // The part row is a button; clicking it fetches the next level.
     harness.element('browse-list').childNodes[0]?.childNodes[0]?.dispatch('click');
     await harness.flush();
-    expect(harness.calls[1]?.url).toBe('/api/v1/browse?part=17');
+    expect(harness.calls[2]?.url).toBe('/api/v1/browse?title=38&part=17');
 
-    harness.calls[1]?.respond(true, {
+    harness.calls[2]?.respond(true, {
       node: { type: 'part', identifier: '17', label: 'Part 17—Medical Care' },
       path: [
         { type: 'chapter', identifier: 'I', label: 'Chapter I' },
@@ -656,9 +669,11 @@ describe('UI route ownership (P1-02)', () => {
     // A subject group is a descendable level: its sections were unreachable.
     harness.element('browse-list').childNodes[0]?.childNodes[0]?.dispatch('click');
     await harness.flush();
-    expect(harness.calls[2]?.url).toBe('/api/v1/browse?part=17&subjgrp=ECFRfixturegroup0001');
+    expect(harness.calls[3]?.url).toBe(
+      '/api/v1/browse?title=38&part=17&subjgrp=ECFRfixturegroup0001',
+    );
 
-    harness.calls[2]?.respond(true, {
+    harness.calls[3]?.respond(true, {
       node: {
         type: 'subject_group',
         identifier: 'ECFRfixturegroup0001',
@@ -682,8 +697,15 @@ describe('UI route ownership (P1-02)', () => {
   it('does not let a late browse response push a level into the tree', async () => {
     const harness = makeHarness();
     await harness.navigate('#/browse');
-    await harness.navigate('#/search?q=alpha');
     harness.calls[0]?.respond(true, {
+      titles: [{ title: 38, label: "Title 38 — Pensions, Bonuses, and Veterans' Relief" }],
+    });
+    await harness.flush();
+    harness.element('browse-title').value = '38';
+    harness.element('browse-form').dispatch('submit');
+    await harness.flush();
+    await harness.navigate('#/search?q=alpha');
+    harness.calls[1]?.respond(true, {
       node: { type: 'title', identifier: '38', label: 'Title 38' },
       path: [],
       children: [{ type: 'chapter', identifier: 'I', label: 'Chapter I' }],
@@ -692,7 +714,7 @@ describe('UI route ownership (P1-02)', () => {
 
     // The obsolete response must not push a level or paint the tree.
     expect(harness.element('browse-list').allText).toBe('');
-    expect(harness.element('browse-heading').textContent).not.toContain('Title 38');
+    expect(harness.element('browse-level-heading').textContent).not.toContain('Title 38');
     expect(harness.element('browse-view').hidden).toBe(true);
   });
 
@@ -1279,6 +1301,13 @@ describe('browse race reachability (P1-20261021-07 — the race is NOT reachable
     const harness = makeHarness();
     await harness.navigate('#/browse');
     harness.calls[0]?.respond(true, {
+      titles: [{ title: 38, label: "Title 38 — Pensions, Bonuses, and Veterans' Relief" }],
+    });
+    await harness.flush();
+    harness.element('browse-title').value = '38';
+    harness.element('browse-form').dispatch('submit');
+    await harness.flush();
+    harness.calls[1]?.respond(true, {
       node: { type: 'title', identifier: '38', label: 'Title 38' },
       path: [],
       children: [
@@ -1293,7 +1322,7 @@ describe('browse race reachability (P1-20261021-07 — the race is NOT reachable
     // Click the first part row: a fetch starts and the tree is cleared.
     rows[0]?.childNodes[0]?.dispatch('click');
     await harness.flush();
-    expect(harness.calls).toHaveLength(2);
+    expect(harness.calls).toHaveLength(3);
     const during = harness.element('browse-list').childNodes;
 
     expect(during.length).toBe(0);
@@ -1308,6 +1337,13 @@ describe('browse race reachability (P1-20261021-07 — the race is NOT reachable
     const harness = makeHarness();
     await harness.navigate('#/browse');
     harness.calls[0]?.respond(true, {
+      titles: [{ title: 38, label: "Title 38 — Pensions, Bonuses, and Veterans' Relief" }],
+    });
+    await harness.flush();
+    harness.element('browse-title').value = '38';
+    harness.element('browse-form').dispatch('submit');
+    await harness.flush();
+    harness.calls[1]?.respond(true, {
       node: { type: 'title', identifier: '38', label: 'Title 38' },
       path: [],
       children: [{ type: 'part', identifier: '3', label: 'Part 3' }],
@@ -1315,7 +1351,7 @@ describe('browse race reachability (P1-20261021-07 — the race is NOT reachable
     await harness.flush();
     harness.element('browse-list').childNodes[0]?.childNodes[0]?.dispatch('click');
     await harness.flush();
-    expect(harness.calls).toHaveLength(2);
+    expect(harness.calls).toHaveLength(3);
 
     // Re-render the SAME route while that fetch is pending.
     await harness.navigate('#/browse');
@@ -1324,9 +1360,9 @@ describe('browse race reachability (P1-20261021-07 — the race is NOT reachable
     // even for an unchanged hash, which a real browser does not -- this
     // test exercises the ROUTE GUARD on purpose, not a user-reachable
     // path.
-    expect(harness.calls.length).toBe(2);
+    expect(harness.calls.length).toBe(3);
     // The pending response arrives late: does it push a level?
-    harness.calls[1]?.respond(true, {
+    harness.calls[2]?.respond(true, {
       node: { type: 'part', identifier: '3', label: 'Part 3' },
       path: [{ type: 'part', identifier: '3', label: 'Part 3' }],
       children: [{ type: 'section', identifier: '3.1', label: '§ 3.1' }],
