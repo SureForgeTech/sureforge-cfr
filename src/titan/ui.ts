@@ -54,8 +54,8 @@ function shell(demoNotice: string): string {
   <body>
     <a class="skip-link" id="skip-link" href="#main">Skip to the main content</a>
     <header class="site-header">
-      <h1><a href="#/search">cfr-free</a></h1>
-      <p>Search the local Code of Federal Regulations index.</p>
+      <h1 class="brand"><a href="#/search">SureForge CFR</a></h1>
+      <p class="site-tagline">Search the local Code of Federal Regulations index.</p>
       <nav class="site-tabs" aria-label="Views">
         <a id="tab-search" href="#/search">Search</a>
         <a id="tab-browse" href="#/browse">Browse</a>
@@ -71,31 +71,50 @@ function shell(demoNotice: string): string {
       <section id="search-view">
         <h2 id="search-heading" tabindex="-1">Search CFR</h2>
         <form id="search-form">
-          <label for="q">Search</label>
-          <input id="q" name="q" type="search" autocomplete="off" />
-          <label for="search-title">CFR title</label>
-          <input id="search-title" name="title" type="number" min="1" max="50"
-                 placeholder="All indexed titles" />
-          <label for="kind">Kind</label>
-          <select id="kind" name="kind">
-            <option value="">any</option>
-            <option value="section">section</option>
-            <option value="appendix">appendix</option>
-          </select>
-          <label for="part">Part</label>
-          <input id="part" name="part" type="text" inputmode="numeric" autocomplete="off"
-                 pattern="[0-9]{1,4}" maxlength="4" title="The CFR part number, for example 4"
-                 placeholder="e.g. 4" />
-          <label for="chapter">Chapter</label>
-          <input id="chapter" name="chapter" type="text" autocomplete="off"
-                 pattern="[IVXLCDM]{1,8}" maxlength="8"
-                 title="The chapter as a Roman numeral, for example IV" placeholder="e.g. I" />
-          <label for="per-page">Per page</label>
-          <select id="per-page" name="per_page">
-            <option value="10">10</option>
-            <option value="20">20</option>
-          </select>
-          <button type="submit">Search</button>
+          <div class="search-primary">
+            <label class="search-query" for="q">Search the CFR
+              <input id="q" name="q" type="search" autocomplete="off"
+                     placeholder="Try workplace safety or a section number" />
+            </label>
+            <button type="submit">Search</button>
+          </div>
+          <div class="search-scope-row">
+            <label class="search-scope" for="search-title">Title scope
+              <select id="search-title" name="title">
+                <option value="">All indexed titles</option>
+              </select>
+            </label>
+            <p class="field-hint">Default: all indexed titles. Choose one title to narrow results.</p>
+          </div>
+          <details id="search-filters" class="search-filters">
+            <summary>Search filters</summary>
+            <p class="field-hint">Optional: narrow by part, chapter, kind, or page size.</p>
+            <div class="search-filters-grid">
+              <label for="part">Part
+                <input id="part" name="part" type="text" inputmode="numeric" autocomplete="off"
+                       pattern="[0-9]{1,4}" maxlength="4" title="The CFR part number, for example 4"
+                       placeholder="e.g. 4" />
+              </label>
+              <label for="chapter">Chapter
+                <input id="chapter" name="chapter" type="text" autocomplete="off"
+                       pattern="[IVXLCDM]{1,8}" maxlength="8"
+                       title="The chapter as a Roman numeral, for example IV" placeholder="e.g. I" />
+              </label>
+              <label for="kind">Result kind
+                <select id="kind" name="kind">
+                  <option value="">any</option>
+                  <option value="section">section</option>
+                  <option value="appendix">appendix</option>
+                </select>
+              </label>
+              <label for="per-page">Page size
+                <select id="per-page" name="per_page">
+                  <option value="10">10</option>
+                  <option value="20">20</option>
+                </select>
+              </label>
+            </div>
+          </details>
         </form>
         <p id="search-status" role="status"></p>
         <p id="search-caution" role="note" hidden></p>
@@ -119,14 +138,20 @@ function shell(demoNotice: string): string {
         <ul id="section-citedby"></ul>
       </section>
       <section id="browse-view" hidden>
+        <h2 id="browse-heading" tabindex="-1">Browse the CFR</h2>
+        <p class="field-hint">Choose an indexed title, then open chapters and sections.</p>
         <form id="browse-form">
-          <label for="browse-title">CFR title to browse</label>
-          <input id="browse-title" name="title" type="number" min="1" max="50" required />
+          <label for="browse-title">Title to browse
+            <select id="browse-title" name="title" required>
+              <option value="">Select an indexed title</option>
+            </select>
+          </label>
           <button type="submit">Browse title</button>
         </form>
+        <p id="browse-status" role="status" aria-live="polite"></p>
         <p id="browse-error" role="status"></p>
         <nav id="browse-crumbs" class="breadcrumb" aria-label="Breadcrumb"></nav>
-        <h2 id="browse-heading" tabindex="-1"></h2>
+        <h3 id="browse-level-heading" class="browse-level-heading"></h3>
         <ul id="browse-list"></ul>
       </section>
       <section id="redline-view" hidden>

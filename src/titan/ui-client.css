@@ -1,5 +1,6 @@
 :root {
   color-scheme: light dark;
+  --cfr-link: #0b57d0;
 }
 
 * {
@@ -23,8 +24,8 @@ body {
     background: #171717;
   }
 
-  a {
-    color: #8ab4f8;
+  :root {
+    --cfr-link: #8ab4f8;
   }
 
   .badge {
@@ -37,7 +38,7 @@ body {
 }
 
 a {
-  color: #0b57d0;
+  color: var(--cfr-link);
 }
 
 .site-header h1 {
@@ -54,6 +55,17 @@ a {
   display: flex;
   gap: 0.75rem;
   margin-top: 0.5rem;
+}
+
+.site-tabs a[aria-current='page'] {
+  font-weight: 600;
+  text-decoration-thickness: 0.14em;
+}
+
+:focus-visible,
+h2[tabindex='-1']:focus {
+  outline: 2px solid var(--cfr-link);
+  outline-offset: 2px;
 }
 
 form {
@@ -85,6 +97,34 @@ button {
 button:disabled {
   cursor: default;
   opacity: 0.5;
+}
+
+#search-form {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.search-primary,
+.search-scope-row,
+.search-filters-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: end;
+}
+
+.search-query {
+  flex: 1 1 15rem;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+#browse-form label,
+.search-scope {
+  max-width: 100%;
 }
 
 .hits {
@@ -214,12 +254,6 @@ blockquote {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
-}
-
-/* The heading a route change moves the keyboard to. */
-h2[tabindex='-1']:focus {
-  outline: 2px solid #0b57d0;
-  outline-offset: 2px;
 }
 
 /*

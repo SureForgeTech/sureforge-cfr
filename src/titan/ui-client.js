@@ -66,11 +66,143 @@
   let lastView = null;
   const browseView = byId('browse-view');
   const browseError = byId('browse-error');
+  const browseStatus = byId('browse-status');
   const browseForm = byId('browse-form');
   const browseTitle = byId('browse-title');
   const browseCrumbs = byId('browse-crumbs');
   const browseHeading = byId('browse-heading');
+  const browseLevelHeading = byId('browse-level-heading');
   const browseList = byId('browse-list');
+
+  const CFR_TITLE_NAMES = {
+    1: 'General Provisions',
+    2: 'Federal Financial Assistance',
+    3: 'The President',
+    4: 'Accounts',
+    5: 'Administrative Personnel',
+    6: 'Domestic Security',
+    7: 'Agriculture',
+    8: 'Aliens and Nationality',
+    9: 'Animals and Animal Products',
+    10: 'Energy',
+    11: 'Federal Elections',
+    12: 'Banks and Banking',
+    13: 'Business Credit and Assistance',
+    14: 'Aeronautics and Space',
+    15: 'Commerce and Foreign Trade',
+    16: 'Commercial Practices',
+    17: 'Commodity and Securities Exchanges',
+    18: 'Conservation of Power and Water Resources',
+    19: 'Customs Duties',
+    20: "Employees' Benefits",
+    21: 'Food and Drugs',
+    22: 'Foreign Relations',
+    23: 'Highways',
+    24: 'Housing and Urban Development',
+    25: 'Indians',
+    26: 'Internal Revenue',
+    27: 'Alcohol, Tobacco Products and Firearms',
+    28: 'Judicial Administration',
+    29: 'Labor',
+    30: 'Mineral Resources',
+    31: 'Money and Finance: Treasury',
+    32: 'National Defense',
+    33: 'Navigation and Navigable Waters',
+    34: 'Education',
+    36: 'Parks, Forests, and Public Property',
+    37: 'Patents, Trademarks, and Copyrights',
+    38: "Pensions, Bonuses, and Veterans' Relief",
+    39: 'Postal Service',
+    40: 'Protection of Environment',
+    41: 'Public Contracts and Property Management',
+    42: 'Public Health',
+    43: 'Public Lands: Interior',
+    44: 'Emergency Management and Assistance',
+    45: 'Public Welfare',
+    46: 'Shipping',
+    47: 'Telecommunication',
+    48: 'Federal Acquisition Regulations System',
+    49: 'Transportation',
+    50: 'Wildlife and Fisheries',
+  };
+
+  function titleOptionLabel(num) {
+    const name = CFR_TITLE_NAMES[num];
+    return name ? 'Title ' + num + ' \u2014 ' + name : 'Title ' + num;
+  }
+
+  function ensureTitleOption(select, value) {
+    if (select === null || value === '') return;
+    for (let i = 0; i < select.options.length; i += 1) {
+      if (select.options[i].value === value) {
+        select.value = value;
+        return;
+      }
+    }
+    const opt = document.createElement('option');
+    opt.value = value;
+    const n = Number(value);
+    opt.textContent = Number.isFinite(n) && n > 0 ? titleOptionLabel(n) : 'Title ' + value;
+    select.appendChild(opt);
+    select.value = value;
+  }
+
+  let titlesLoading = null;
+  let titlesLoaded = false;
+
+  function fillTitleSelect(select, options, placeholder) {
+    if (select === null) return;
+    const current = select.value;
+    clear(select);
+    const first = document.createElement('option');
+    first.value = '';
+    first.textContent = placeholder;
+    select.appendChild(first);
+    for (let i = 0; i < options.length; i += 1) {
+      const opt = document.createElement('option');
+      opt.value = String(options[i].title);
+      opt.textContent = options[i].label;
+      select.appendChild(opt);
+    }
+    if (current !== '') ensureTitleOption(select, current);
+  }
+
+  function loadTitleOptions() {
+    if (titlesLoaded) return Promise.resolve(true);
+    if (titlesLoading !== null) return titlesLoading;
+    titlesLoading = fetch('/health')
+      .then(function (response) {
+        return response.ok ? response.json() : null;
+      })
+      .then(function (body) {
+        const titles = body && Array.isArray(body.titles) ? body.titles : [];
+        const options = titles
+          .map(function (entry) {
+            return Number(entry && entry.title);
+          })
+          .filter(function (title) {
+            return Number.isInteger(title) && Object.hasOwn(CFR_TITLE_NAMES, title);
+          })
+          .sort(function (a, b) {
+            return a - b;
+          })
+          .map(function (title) {
+            return { title, label: titleOptionLabel(title) };
+          });
+        if (!options.length) return false;
+        fillTitleSelect(titleInput, options, 'All indexed titles');
+        fillTitleSelect(browseTitle, options, 'Select an indexed title');
+        titlesLoaded = true;
+        return true;
+      })
+      .catch(function () {
+        return false;
+      })
+      .finally(function () {
+        titlesLoading = null;
+      });
+    return titlesLoading;
+  }
   const redlineView = byId('redline-view');
   const redlineForm = byId('redline-form');
   const redlineFrom = byId('redline-from');
@@ -517,17 +649,37 @@
     loadRedline(from, to, citation, routeGeneration, requestId);
   });
 
+  function hasNonDefaultAdvancedFilters(state) {
+    return (
+      state.kind === 'section' ||
+      state.kind === 'appendix' ||
+      state.part !== '' ||
+      state.chapter !== '' ||
+      state.perPage !== 10
+    );
+  }
+
+  function syncSearchFilters(state) {
+    const details = byId('search-filters');
+    if (details !== null && hasNonDefaultAdvancedFilters(state)) details.open = true;
+  }
+
   function renderSearch(state, generation) {
     searchView.hidden = false;
     sectionView.hidden = true;
     browseView.hidden = true;
     clearRedline();
     qInput.value = state.q;
-    if (titleInput !== null) titleInput.value = state.title;
+    if (titleInput !== null) {
+      ensureTitleOption(titleInput, state.title);
+      titleInput.value = state.title;
+    }
     kindSelect.value = state.kind === 'section' || state.kind === 'appendix' ? state.kind : '';
     partInput.value = state.part;
     chapterInput.value = state.chapter;
     perPageSelect.value = String(state.perPage);
+    syncSearchFilters(state);
+    void loadTitleOptions();
     clear(hitsList);
     clear(pager);
     if (state.q === '') {
@@ -1029,12 +1181,13 @@
     }
   }
 
-  /** Render the deepest cached level: node heading, breadcrumb, children list. */
   function renderBrowseLevel() {
     const level = browseLevels[browseLevels.length - 1];
     clear(browseError);
+    if (browseStatus !== null) browseStatus.textContent = '';
     clear(browseList);
-    browseHeading.textContent = browseLabel(level.result.node);
+    if (browseLevelHeading !== null)
+      browseLevelHeading.textContent = browseLabel(level.result.node);
     renderBrowseCrumbs(browseLevels);
     const children = Array.isArray(level.result.children) ? level.result.children : [];
     if (children.length === 0) {
@@ -1050,16 +1203,21 @@
 
   function showBrowseError(message) {
     if (browseLevels.length > 0) renderBrowseLevel();
-    else browseHeading.textContent = '';
+    else {
+      if (browseLevelHeading !== null) browseLevelHeading.textContent = '';
+      clear(browseCrumbs);
+      clear(browseList);
+    }
     browseError.textContent = message;
+    if (browseStatus !== null) browseStatus.textContent = '';
   }
 
-  /** Fetch one level (root first) and push it onto the navigation stack. */
   function loadBrowseLevel(level, generation) {
     clear(browseError);
     clear(browseCrumbs);
     clear(browseList);
-    browseHeading.textContent = 'Loading…';
+    if (browseLevelHeading !== null) browseLevelHeading.textContent = '';
+    if (browseStatus !== null) browseStatus.textContent = 'Loading title structure…';
     fetch(browseUrl(level))
       .then(function (response) {
         return response.json().then(function (body) {
@@ -1090,20 +1248,45 @@
     sectionView.hidden = true;
     browseView.hidden = false;
     clearRedline();
-    if (browseLevels.length > 0) {
-      renderBrowseLevel();
-      return;
-    }
-    loadBrowseLevel({ chapter: '', part: '', subpart: '', subjgrp: '' }, generation);
+    if (browseHeading !== null) browseHeading.textContent = 'Browse the CFR';
+    void loadTitleOptions().then(function (ok) {
+      if (generation !== routeGeneration) return;
+      if (browseLevels.length > 0) {
+        renderBrowseLevel();
+        return;
+      }
+      const title = browseTitle === null ? '' : browseTitle.value;
+      if (title === '') {
+        clear(browseError);
+        clear(browseCrumbs);
+        clear(browseList);
+        if (browseLevelHeading !== null) browseLevelHeading.textContent = '';
+        if (browseStatus !== null)
+          browseStatus.textContent =
+            ok === false && !titlesLoaded
+              ? 'Could not load indexed titles. Reload to try again.'
+              : 'Select an indexed title to browse.';
+        return;
+      }
+      loadBrowseLevel(
+        { title: title, chapter: '', part: '', subpart: '', subjgrp: '' },
+        generation,
+      );
+    });
   }
 
   if (browseForm !== null && browseTitle !== null) {
     browseForm.addEventListener('submit', function (event) {
       event.preventDefault();
+      const title = browseTitle.value;
+      if (title === '') {
+        if (browseStatus !== null) browseStatus.textContent = 'Select an indexed title to browse.';
+        return;
+      }
       browseLevels = [];
       routeGeneration += 1;
       loadBrowseLevel(
-        { title: browseTitle.value, chapter: '', part: '', subpart: '', subjgrp: '' },
+        { title: title, chapter: '', part: '', subpart: '', subjgrp: '' },
         routeGeneration,
       );
     });
