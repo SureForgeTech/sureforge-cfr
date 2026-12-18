@@ -1225,6 +1225,19 @@ describe('UI redline view (M5 slice 2)', () => {
     expect(again?.url).not.toContain('title=');
   });
 
+  it('drops the preserved title when the citation is edited to a dotted qualified form', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/redline?from=2026-01-01&to=2026-06-01&citation=52.219-9&title=48');
+    harness.calls[0]?.respond(true, redlineBody({ title: 48, citation: '52.219-9' }));
+    await harness.flush();
+    harness.element('redline-citation').value = '38 C.F.R. § 4.130';
+    harness.element('redline-form').dispatch('submit', { preventDefault: () => undefined });
+    await harness.flush();
+    const again = harness.calls[harness.calls.length - 1];
+    expect(again?.url).toContain('C.F.R.');
+    expect(again?.url).not.toContain('title=');
+  });
+
   it('strips any part-scope token from dated links, not just numeric parts', async () => {
     const harness = makeHarness();
     await harness.navigate('#/redline?from=2026-01-01&to=2026-06-01&citation=4.125%20(part%20IV)');
