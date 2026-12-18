@@ -437,3 +437,124 @@ describe('upgrade startup (issue #383)', () => {
     }
   });
 });
+
+describe('edge repair after adoption (retrospective round 2)', () => {
+  it('repairs a v3-stamped file whose edge table is empty, on startup open only', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-v3-empty-edges-'));
+    const file = path.join(dir, 'index.sqlite');
+    try {
+      const seed = Store.open(file);
+      seed.replaceAll(
+        [
+          makeSection({ citation: '4.125', heading: 'Diagnosis.', text: 'Diagnosis target body.' }),
+          makeSection({
+            citation: '4.130',
+            heading: 'Evaluation.',
+            text: 'See § 4.125 for details.',
+          }),
+        ],
+        '2026-01-01',
+        { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+      );
+      seed.close();
+      // Simulate the pre-fix adoption outcome: stamped v3, rows present,
+      // edge table silently empty.
+      const raw = new DatabaseSync(file);
+      raw.exec('DELETE FROM section_references;');
+      raw.close();
+
+      const strict = Store.open(file);
+      try {
+        expect(strict.citedBy('4.125')).toEqual([]);
+      } finally {
+        strict.close();
+      }
+      const startup = Store.open(file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('adoption rebuilds edges deterministically, dropping wrong pre-existing rows', () => {
+    const v1 = makeV1File();
+    try {
+      const raw = new DatabaseSync(v1.file);
+      raw.exec(`
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          citing_title INTEGER NOT NULL DEFAULT 38,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+        INSERT INTO section_references SELECT id, 38, '9.999' FROM sections WHERE citation = '4.130';
+      `);
+      raw.close();
+      const store = Store.open(v1.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.citedBy('4.125')).toEqual(['4.130']);
+        expect(store.citedBy('9.999')).toEqual([]);
+      } finally {
+        store.close();
+      }
+    } finally {
+      v1.cleanup();
+    }
+  });
+
+  it('adoption stamps hybrid edges with the citing row title, not a blanket 38', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-hybrid-'));
+    const file = path.join(dir, 'index.sqlite');
+    try {
+      const seed = Store.open(file);
+      seed.replaceAll(
+        [
+          makeSection({
+            title: 32,
+            citation: '4.125',
+            heading: 'Diagnosis.',
+            text: 'Diagnosis target body.',
+          }),
+          makeSection({
+            title: 32,
+            citation: '4.130',
+            heading: 'Evaluation.',
+            text: 'See § 4.125 for details.',
+          }),
+        ],
+        '2026-01-01',
+        { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+      );
+      seed.close();
+      // Downgrade only the edge table to the v2 shape (no citing_title),
+      // stamp 2: sections keep their real titles, edges lose theirs.
+      const raw = new DatabaseSync(file);
+      raw.exec(`
+        CREATE TEMP TABLE edges_backup AS
+          SELECT citing_id, cited_citation FROM section_references;
+        DROP TABLE section_references;
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+        INSERT INTO section_references SELECT * FROM edges_backup;
+        PRAGMA user_version = 2;
+      `);
+      raw.close();
+      const store = Store.open(file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.citedBy('4.125', 32)).toEqual(['4.130']);
+        expect(store.citedBy('4.125', 38)).toEqual([]);
+      } finally {
+        store.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

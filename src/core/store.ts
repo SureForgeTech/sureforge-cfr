@@ -592,6 +592,11 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
     // Current-version files get SCHEMA_SQL's idempotent object repair, as
     // before; older files get it inside the adoption transaction below.
     db.exec(SCHEMA_SQL);
+    // A file adopted by the pre-#390 build can be stamped current with a
+    // silently EMPTY edge table (its SCHEMA_SQL ran outside any
+    // transaction and nothing backfilled). Startup/sync opens repair
+    // that here; strict opens stay read-only in effect and never do.
+    if (allowSchemaUpgrade) repairEmptyEdgeTable(db);
     return;
   }
   db.exec('PRAGMA foreign_keys = OFF');
@@ -604,33 +609,20 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
         return;
       }
       if (current > SCHEMA_VERSION) throw downgradeError(current);
-      const hadEdges =
-        db
-          .prepare(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'section_references'",
-          )
-          .get() !== undefined;
       db.exec(SCHEMA_SQL);
       upgradeSchemaShapeInner(db);
-      // A pre-v2 file predates the edge table, so SCHEMA_SQL just created
-      // it EMPTY: without a backfill the adopted index would serve wrong
-      // empty citedBy/citationSupport answers indefinitely (nothing repairs
-      // them at startup — ensureIndex sees matching rows + fresh meta).
-      // Rebuild the edges from the preserved row texts with the same
-      // extractReferences pass the rebuild path uses. The empty-table arm
-      // also repairs a legacy interrupted adoption (pre-fix code created
-      // the empty table outside any transaction, then died).
-      const edgeCount = hadEdges
-        ? Number(
-            (
-              db.prepare('SELECT count(*) AS n FROM section_references').get() as Record<
-                string,
-                unknown
-              >
-            )['n'] ?? 0,
-          )
-        : 0;
-      if (!hadEdges || edgeCount === 0) backfillReferenceEdges(db);
+      // Rebuild the edge table deterministically from the preserved row
+      // texts (same extractReferences pass the rebuild path uses, parity
+      // with sync-built edges). Adoption is the one moment this is safe
+      // and cheap relative to the table rebuild above: it repairs every
+      // legacy shape at once — a pre-v2 file whose edge table SCHEMA_SQL
+      // just created empty, a legacy interrupted adoption that left an
+      // empty or partial table, and hybrid files whose pre-existing
+      // edges the shape upgrade stamped with the blanket default title
+      // instead of each citing row's own title. Genuine v2 edges are
+      // reproduced identically.
+      db.exec('DELETE FROM section_references');
+      backfillReferenceEdges(db);
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       db.exec('COMMIT');
     } catch (error) {
@@ -647,11 +639,39 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
 }
 
 /**
+ * Repair a current-version file whose edge table is empty while sections
+ * exist (the pre-#390 adoption outcome). Runs only on startup/sync opens
+ * (`allowSchemaUpgrade`); the count re-check inside the write lock makes
+ * concurrent launchers serialize instead of double-inserting. A file
+ * whose sections genuinely cite nothing backfills to zero rows.
+ */
+function repairEmptyEdgeTable(db: DatabaseSync): void {
+  const countOf = (table: string): number =>
+    Number(
+      (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as Record<string, unknown>)['n'] ?? 0,
+    );
+  if (countOf('section_references') > 0 || countOf('sections') === 0) return;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (countOf('section_references') === 0 && countOf('sections') > 0) {
+      backfillReferenceEdges(db);
+    }
+    db.exec('COMMIT');
+  } catch (error) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      // No transaction was active.
+    }
+    throw error;
+  }
+}
+
+/**
  * Rebuild reverse-reference edges for every row already in `sections`,
- * inside the caller's transaction. Only for an adoption that just created
- * the edge table (pre-v2 files): the rows and texts are the pre-upgrade
+ * inside the caller's transaction. The rows and texts are the existing
  * corpus, so the same extractReferences pass sync uses reproduces the
- * edges the old file's rows always implied.
+ * edges the rows always implied.
  */
 function backfillReferenceEdges(db: DatabaseSync): void {
   const rows = db.prepare('SELECT id, title, text FROM sections').all() as Array<
