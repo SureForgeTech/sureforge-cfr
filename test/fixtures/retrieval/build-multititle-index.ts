@@ -27,6 +27,6 @@ if (process.argv[1]?.endsWith('build-multititle-index.ts')) {
     process.exitCode = 2;
   } else {
     buildMultititleIndex(target);
-    console.log(`wrote multi-title fixture index to ${target}`);
+    process.stdout.write(`wrote multi-title fixture index to ${target}\n`);
   }
 }
