@@ -192,6 +192,8 @@ function makeHarness(trackTitleRequests = false): Harness {
 
   const location = {
     current: '',
+    origin: 'https://cfr.example',
+    pathname: '/',
     get hash(): string {
       return location.current;
     },
@@ -1682,5 +1684,129 @@ describe('UI provision rendering (CR-23 — the rating tables keep their structu
     const body = await serveMarkdown(harness, '### Schedule of ratings');
     const heading = body.childNodes.find((node) => node.tagName === 'H3');
     expect(heading?.textContent).toBe('Schedule of ratings');
+  });
+});
+
+describe('UI shareable provision link (issue #369)', () => {
+  const farBody = (issueDate: string): Record<string, unknown> => ({
+    ...sectionBody('52.219-9', 'Small business subcontracting program.'),
+    title: 48,
+    issueDate,
+    sourceUrlAtIndexDate: `https://www.ecfr.gov/on/${issueDate}/title-48/section-52.219-9`,
+  });
+  const FAR_LINK = '#/section/48%20CFR%2052.219-9?date=2026-01-01';
+
+  it('shows a copyable link preserving title, citation and recorded date', async () => {
+    const harness = makeHarness();
+    await harness.navigate(FAR_LINK);
+    harness.calls[0]?.respond(true, farBody('2026-01-01'));
+    await harness.flush();
+    expect(harness.calls[0]?.url).toContain(encodeURIComponent('48 CFR 52.219-9'));
+    expect(harness.element('section-link').value).toBe('https://cfr.example/' + FAR_LINK);
+    expect(harness.element('section-date-mismatch').hidden).toBe(true);
+  });
+
+  it('flags a newer local copy under an older recorded date and offers the dated eCFR text', async () => {
+    const harness = makeHarness();
+    await harness.navigate(FAR_LINK);
+    harness.calls[0]?.respond(true, farBody('2026-06-01'));
+    await harness.flush();
+    const mismatch = harness.element('section-date-mismatch');
+    expect(mismatch.hidden).toBe(false);
+    expect(mismatch.allText).toContain('2026-01-01');
+    expect(mismatch.allText).toContain('2026-06-01');
+    expect(mismatch.allText).toContain('not the linked date');
+    const anchor = mismatch.childNodes.find((node) => node.tagName === 'A');
+    // The dated eCFR link is the exact-revision source link, distinct from
+    // the link to this app (kept in #section-link).
+    expect(anchor?.href).toBe('https://www.ecfr.gov/on/2026-01-01/title-48/section-52.219-9');
+    expect(anchor?.href).not.toContain('#/section');
+    expect(harness.element('section-link').value).toBe(
+      'https://cfr.example/#/section/48%20CFR%2052.219-9?date=2026-06-01',
+    );
+  });
+
+  it('flags an older local copy and offers no dated link when no exact source link is known', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/38%20CFR%204.125%20(part%204)?date=2026-06-01');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.125 (part 4)', 'Diagnosis of mental disorders.'),
+      issueDate: '2026-01-01',
+      sourceUrlAtIndexDate: null,
+      sourceUrlGap: 'no exact official link for this part-qualified record',
+    });
+    await harness.flush();
+    const mismatch = harness.element('section-date-mismatch');
+    expect(mismatch.hidden).toBe(false);
+    expect(mismatch.allText).toContain('not the linked date');
+    expect(mismatch.allText).toContain('No exact dated eCFR link');
+    expect(mismatch.childNodes.find((node) => node.tagName === 'A')).toBeUndefined();
+    // The part-qualified identity survives in the copyable app link.
+    expect(harness.element('section-link').value).toContain(
+      encodeURIComponent('38 CFR 4.125 (part 4)'),
+    );
+  });
+
+  it('keeps old date-less links working and still mints a dated share link', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.130');
+    harness.calls[0]?.respond(true, sectionBody('4.130', 'Schedule of ratings.'));
+    await harness.flush();
+    expect(harness.element('section-heading').textContent).toBe('Schedule of ratings.');
+    expect(harness.element('section-date-mismatch').hidden).toBe(true);
+    expect(harness.element('section-link').value).toBe(
+      'https://cfr.example/#/section/38%20CFR%204.130?date=2026-10-16',
+    );
+  });
+
+  it('ignores a malformed date parameter and still opens the provision', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/48%20CFR%2052.219-9?date=soon');
+    harness.calls[0]?.respond(true, farBody('2026-01-01'));
+    await harness.flush();
+    expect(harness.element('section-date-mismatch').hidden).toBe(true);
+    expect(harness.element('citation-block').value).toContain('48 CFR § 52.219-9');
+  });
+
+  it('opens a malformed percent-escape citation as written', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125%zz?date=2026-01-01');
+    expect(harness.calls[0]?.url).toContain('4.125%25zz');
+    harness.calls[0]?.respond(false, { message: 'no such provision' });
+    await harness.flush();
+    expect(harness.element('section-error').textContent).toContain('4.125%zz');
+  });
+
+  it('ignores an impossible calendar date instead of minting a dated link', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/48%20CFR%2052.219-9?date=2026-13-40');
+    harness.calls[0]?.respond(true, farBody('2026-01-01'));
+    await harness.flush();
+    expect(harness.element('section-date-mismatch').hidden).toBe(true);
+  });
+
+  it('keeps the historical reading of a hand-typed suffix with no date parameter', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125?foo');
+    expect(harness.calls[0]?.url).toContain(encodeURIComponent('4.125?foo'));
+    harness.calls[0]?.respond(false, { message: 'no such provision' });
+    await harness.flush();
+    expect(harness.element('section-error').textContent).toContain('4.125?foo');
+  });
+
+  it('reopens the same link in a fresh tab and after Back/Forward', async () => {
+    const fresh = makeHarness();
+    await fresh.navigate(FAR_LINK);
+    fresh.calls[0]?.respond(true, farBody('2026-06-01'));
+    await fresh.flush();
+    expect(fresh.element('section-date-mismatch').hidden).toBe(false);
+
+    await fresh.navigate('#/search');
+    await fresh.navigate(FAR_LINK);
+    const again = fresh.calls[fresh.calls.length - 1];
+    again?.respond(true, farBody('2026-06-01'));
+    await fresh.flush();
+    expect(fresh.element('section-date-mismatch').hidden).toBe(false);
+    expect(fresh.element('section-date-mismatch').allText).toContain('not the linked date');
   });
 });

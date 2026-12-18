@@ -49,6 +49,8 @@
   const sectionText = byId('section-text');
   const sectionReferences = byId('section-references');
   const sectionCitedBy = byId('section-citedby');
+  const sectionDateMismatch = byId('section-date-mismatch');
+  const sectionLink = byId('section-link');
   const demoNotice = byId('demo-notice');
   /**
    * The demo notice sentence, kept here (not in the shell) so there is one
@@ -265,6 +267,49 @@
     redline: 'Redline.',
   };
 
+  const SECTION_ROUTE_PREFIX = '#/section/';
+
+  /**
+   * A `#/section/<citation>` route, optionally carrying the share-link
+   * recorded date as `?date=YYYY-MM-DD` (issue #369). encodeURIComponent
+   * never emits a literal `?` inside the citation, so the first `?` is
+   * the split; old date-less links parse exactly as before. A malformed
+   * percent-escape is not a route error: the citation is shown as it
+   * arrived, so a link with a stray `%` still opens. A malformed date is
+   * ignored (no mismatch notice), never fatal.
+   */
+  function isCalendarDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (match === null) return false;
+    const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    return (
+      parsed.getUTCFullYear() === Number(match[1]) &&
+      parsed.getUTCMonth() === Number(match[2]) - 1 &&
+      parsed.getUTCDate() === Number(match[3])
+    );
+  }
+
+  function parseSectionRoute(hash) {
+    const rest = hash.slice(SECTION_ROUTE_PREFIX.length);
+    const splitAt = rest.indexOf('?');
+    // Only a `?` that actually carries a `date` parameter splits the
+    // route: a hand-typed old link like `#/section/4.125?foo` keeps its
+    // historical reading (the whole remainder is the citation).
+    const params = splitAt === -1 ? null : new URLSearchParams(rest.slice(splitAt + 1));
+    const wanted = params === null ? null : params.get('date');
+    const raw = wanted === null ? rest : rest.slice(0, splitAt);
+    let citation;
+    try {
+      citation = decodeURIComponent(raw);
+    } catch {
+      citation = raw;
+    }
+    // A date-shaped but impossible calendar date (2026-13-40) is ignored
+    // like any malformed date — never offered as a dated eCFR link.
+    const linkDate = wanted !== null && isCalendarDate(wanted) ? wanted : null;
+    return { view: 'section', citation: citation, linkDate: linkDate };
+  }
+
   function parseHash() {
     const hash = window.location.hash;
     // Single browse route: no query params — the tree state stays in the click
@@ -273,19 +318,7 @@
     // The redline form keeps its own state in the DOM (the fields are
     // the state), so the route carries no query — one route, like browse.
     if (hash === '#/redline') return { view: 'redline' };
-    const sectionPrefix = '#/section/';
-    if (hash.indexOf(sectionPrefix) === 0) {
-      const raw = hash.slice(sectionPrefix.length);
-      // A malformed percent-escape is not a route error: the citation is
-      // shown as it arrived, so a link with a stray `%` still opens.
-      let citation;
-      try {
-        citation = decodeURIComponent(raw);
-      } catch {
-        citation = raw;
-      }
-      return { view: 'section', citation: citation };
-    }
+    if (hash.indexOf(SECTION_ROUTE_PREFIX) === 0) return parseSectionRoute(hash);
     let rest = hash.indexOf('#/search') === 0 ? hash.slice('#/search'.length) : '';
     if (rest.charAt(0) === '?') rest = rest.slice(1);
     const params = new URLSearchParams(rest);
@@ -868,7 +901,7 @@
     return index;
   }
 
-  function fillSection(section) {
+  function fillSection(section, linkDate) {
     sectionHeading.textContent = String(section.heading);
     applyDemoNotice(section.demo);
     const crumbs = [];
@@ -896,6 +929,8 @@
     const markdown = typeof section.markdown === 'string' ? section.markdown : '';
     renderMarkdown(sectionText, markdown.trim() === '' ? String(section.text) : markdown);
     fillCitationBlock(section);
+    fillDateMismatch(section, linkDate);
+    fillShareLink(section);
     fillReferences(section);
     fillCitedBy(section);
   }
@@ -965,6 +1000,80 @@
    * button; the block is also shown in a readonly textarea, so it works
    * without clipboard permission.
    */
+  /**
+   * The copyable link TO THIS APP for the open provision (issue #369):
+   * the full `N CFR <citation>` identity — part-qualified duplicates
+   * included — plus the issue date this copy is of, so a recipient can
+   * tell a newer/older local copy from the text the link was recorded
+   * against. Distinct from the dated eCFR source link in the citation
+   * block, which points at eCFR, not here.
+   */
+  function fillShareLink(section) {
+    if (sectionLink === null) return;
+    const hash =
+      '#/section/' +
+      encodeURIComponent(String(section.title) + ' CFR ' + String(section.citation)) +
+      (isCalendarDate(String(section.issueDate)) ? '?date=' + String(section.issueDate) : '');
+    const loc = window.location;
+    const base =
+      typeof loc.origin === 'string' && loc.origin !== ''
+        ? loc.origin + (typeof loc.pathname === 'string' ? loc.pathname : '')
+        : '';
+    sectionLink.value = base + hash;
+  }
+
+  /**
+   * When a share link carries a recorded date and this copy is of a
+   * different issue, say so plainly — an older link must never silently
+   * open newer (or older) text under the old date. The dated eCFR text
+   * is offered only when an exact source link is known for this record
+   * (derived from its dated URL by swapping the `/on/<date>/` segment);
+   * a part-qualified record with a known verification gap gets words,
+   * not an invented link.
+   */
+  function fillDateMismatch(section, linkDate) {
+    if (sectionDateMismatch === null) return;
+    const issueDate = String(section.issueDate);
+    if (linkDate === null || linkDate === issueDate) {
+      clear(sectionDateMismatch);
+      sectionDateMismatch.textContent = '';
+      sectionDateMismatch.hidden = true;
+      return;
+    }
+    // Unhide BEFORE populating (the applyDemoNotice pattern), so the
+    // role="status" region announces the mismatch when it appears.
+    sectionDateMismatch.hidden = false;
+    clear(sectionDateMismatch);
+    sectionDateMismatch.textContent = '';
+    sectionDateMismatch.appendChild(
+      document.createTextNode(
+        'This link was recorded for ' +
+          linkDate +
+          ', but this copy is the ' +
+          issueDate +
+          ' issue — the text below is the ' +
+          issueDate +
+          ' text, not the linked date. ',
+      ),
+    );
+    const known =
+      typeof section.sourceUrlAtIndexDate === 'string' && section.sourceUrlAtIndexDate !== ''
+        ? section.sourceUrlAtIndexDate
+        : '';
+    const marker = '/on/' + issueDate + '/';
+    const at = known.indexOf(marker);
+    if (at !== -1) {
+      const link = document.createElement('a');
+      link.href = known.slice(0, at) + '/on/' + linkDate + '/' + known.slice(at + marker.length);
+      link.textContent = 'Open the ' + linkDate + ' text at eCFR';
+      sectionDateMismatch.appendChild(link);
+    } else {
+      sectionDateMismatch.appendChild(
+        document.createTextNode('No exact dated eCFR link is known for this provision.'),
+      );
+    }
+  }
+
   function fillCitationBlock(section) {
     const citation = String(section.citation);
     const title = section.title;
@@ -1027,7 +1136,7 @@
     }
   });
 
-  function renderSection(citation, generation) {
+  function renderSection(citation, generation, linkDate) {
     searchView.hidden = true;
     sectionView.hidden = false;
     browseView.hidden = true;
@@ -1039,6 +1148,12 @@
     sectionHeading.textContent = citation;
     sectionPath.textContent = '';
     sectionMeta.textContent = '';
+    if (sectionDateMismatch !== null) {
+      clear(sectionDateMismatch);
+      sectionDateMismatch.textContent = '';
+      sectionDateMismatch.hidden = true;
+    }
+    if (sectionLink !== null) sectionLink.value = '';
     if (citation === '') {
       sectionError.textContent = 'No citation given — use #/section/<citation> or search above.';
       return;
@@ -1059,7 +1174,7 @@
             plainErrorMessage(result.body.error, result.body.message);
           return;
         }
-        fillSection(result.body);
+        fillSection(result.body, linkDate ?? null);
       })
       .catch(function (error) {
         if (generation !== routeGeneration) return;
@@ -1406,7 +1521,7 @@
     const generation = routeGeneration;
     const state = parseHash();
     markActiveTab(state.view);
-    if (state.view === 'section') renderSection(state.citation, generation);
+    if (state.view === 'section') renderSection(state.citation, generation, state.linkDate);
     else if (state.view === 'browse') renderBrowse(generation);
     else if (state.view === 'redline') renderRedline();
     else renderSearch(state, generation);
