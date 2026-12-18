@@ -614,6 +614,10 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
       }
       if (current > SCHEMA_VERSION) throw downgradeError(current);
       db.exec(SCHEMA_SQL);
+      // A missing docsize shadow would make the shape upgrade's FTS
+      // rebuild throw on every attempt (and sync with it): recreate the
+      // FTS table first so adoption can complete and stamp.
+      recreateFtsIfShadowMissing(db);
       upgradeSchemaShapeInner(db);
       // Rebuild the edge table deterministically from the preserved row
       // texts (same extractReferences pass the rebuild path uses, parity
@@ -627,6 +631,16 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
       // reproduced identically.
       db.exec('DELETE FROM section_references');
       backfillReferenceEdges(db);
+      // The shape upgrade only rebuilds FTS on its title-missing branch;
+      // a just-recreated (or otherwise empty) index needs its rebuild
+      // here too, or the first search on the adopted file finds nothing.
+      const sectionCount = Number(
+        (db.prepare('SELECT count(*) AS n FROM sections').get() as Record<string, unknown>)['n'] ??
+          0,
+      );
+      if (sectionCount > 0 && ftsIndexedCount(db) === 0) {
+        db.exec("INSERT INTO sections_fts(sections_fts) VALUES ('rebuild')");
+      }
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       db.exec('COMMIT');
     } catch (error) {
@@ -665,6 +679,18 @@ function ftsIndexedCount(db: DatabaseSync): number {
   return Number(row?.['n'] ?? 0);
 }
 
+/**
+ * Drop and recreate the FTS virtual table when its docsize shadow is gone
+ * (corrupt beyond a plain rebuild: the rebuild command itself errors).
+ * SCHEMA_SQL recreates the virtual table, its shadows, and (idempotently)
+ * the content triggers. No-op when the shadow exists.
+ */
+function recreateFtsIfShadowMissing(db: DatabaseSync): void {
+  if (ftsIndexedCount(db) >= 0) return;
+  db.exec('DROP TABLE IF EXISTS sections_fts');
+  db.exec(SCHEMA_SQL);
+}
+
 function edgeRepairNeeded(db: DatabaseSync): boolean {
   const countOf = (table: string): number =>
     Number(
@@ -677,8 +703,10 @@ function edgeRepairNeeded(db: DatabaseSync): boolean {
       .map((row) => String((row as Record<string, unknown>)['name'])),
   );
   // Shape repair is needed even with zero sections: without the column,
-  // every later sync insert into section_references fails the same way.
+  // every later sync insert into section_references fails the same way;
+  // a missing FTS docsize shadow likewise breaks the first sync insert.
   if (!edgeColumns.has('citing_title')) return true;
+  if (ftsIndexedCount(db) < 0) return true;
   if (countOf('sections') === 0) return false;
   if (countOf('section_references') === 0) return true;
   if (ftsIndexedCount(db) <= 0) return true;
@@ -719,12 +747,7 @@ function applyEdgeRepairs(db: DatabaseSync): void {
     );
     rebuiltEdges = true;
   }
-  if (ftsIndexedCount(db) < 0) {
-    // Docsize shadow gone: the FTS table is corrupt beyond a rebuild —
-    // drop it and let SCHEMA_SQL recreate the virtual table + shadows.
-    db.exec('DROP TABLE IF EXISTS sections_fts');
-    db.exec(SCHEMA_SQL);
-  }
+  recreateFtsIfShadowMissing(db);
   if (countOf('sections') > 0 && ftsIndexedCount(db) === 0) {
     db.exec("INSERT INTO sections_fts(sections_fts) VALUES ('rebuild')");
   }

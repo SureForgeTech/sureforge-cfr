@@ -177,12 +177,13 @@ describe('upgrade startup (issue #383)', () => {
   it('a failed adoption rolls back to the intact schema-2 file and a retry recovers', () => {
     const v2 = makeV2File();
     try {
-      // Sabotage the FTS rebuild step (after the sections table swap in the
-      // migration script) with a plain table shadowing the virtual table.
+      // Sabotage the edge backfill (after the sections table swap) with an
+      // abort trigger on section_references inserts.
       const raw = new DatabaseSync(v2.file);
       raw.exec(`
-        DROP TABLE sections_fts;
-        CREATE TABLE sections_fts(x TEXT);
+        CREATE TRIGGER sabotage_fts_repair
+        BEFORE INSERT ON section_references
+        BEGIN SELECT RAISE(ABORT, 'sabotage'); END;
       `);
       raw.close();
       expect(() => Store.open(v2.file, { allowSchemaUpgrade: true })).toThrow();
@@ -201,7 +202,7 @@ describe('upgrade startup (issue #383)', () => {
       }
       // Remove the sabotage; the next startup open adopts cleanly.
       const repair = new DatabaseSync(v2.file);
-      repair.exec('DROP TABLE sections_fts;');
+      repair.exec('DROP TRIGGER sabotage_fts_repair;');
       repair.close();
       const store = Store.open(v2.file, { allowSchemaUpgrade: true });
       try {
@@ -404,11 +405,10 @@ describe('upgrade startup (issue #383)', () => {
   it('a failed schema-1 adoption rolls back schema objects as well as data, then a retry recovers', () => {
     const v1 = makeV1File();
     try {
+      // Sabotage the sections table swap with a view squatting on the
+      // migration's temp table name, so CREATE TABLE sections_v3 fails.
       const raw = new DatabaseSync(v1.file);
-      raw.exec(`
-        DROP TABLE sections_fts;
-        CREATE TABLE sections_fts(x TEXT);
-      `);
+      raw.exec('CREATE VIEW sections_v3 AS SELECT 1 AS x;');
       raw.close();
       expect(() => Store.open(v1.file, { allowSchemaUpgrade: true })).toThrow();
       expect(rawVersion(v1.file)).toBe(1);
@@ -424,7 +424,7 @@ describe('upgrade startup (issue #383)', () => {
         check.close();
       }
       const repair = new DatabaseSync(v1.file);
-      repair.exec('DROP TABLE sections_fts;');
+      repair.exec('DROP VIEW sections_v3;');
       repair.close();
       const store = Store.open(v1.file, { allowSchemaUpgrade: true });
       try {
@@ -719,6 +719,67 @@ describe('current-version repair completeness (issue #394)', () => {
         expect(startup.citedBy('4.125', 32)).toEqual(['4.130']);
       } finally {
         startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('repairs a missing FTS docsize shadow even with zero sections, so sync can recover', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-repair394-zero-fts-'));
+    const file = path.join(dir, 'index.sqlite');
+    try {
+      Store.open(file).close();
+      const raw = new DatabaseSync(file);
+      raw.exec('DROP TABLE sections_fts_docsize;');
+      raw.close();
+      const startup = Store.open(file, { allowSchemaUpgrade: true });
+      try {
+        startup.replaceAll(
+          [makeSection({ citation: '4.125', heading: 'Diagnosis.', text: 'Diagnosis body.' })],
+          '2026-01-01',
+          { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+        );
+        expect(startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
+          0,
+        );
+      } finally {
+        startup.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('adoption recreates a missing FTS shadow instead of failing every open', () => {
+    const v2 = makeV2File();
+    try {
+      const raw = new DatabaseSync(v2.file);
+      raw.exec('DROP TABLE sections_fts_docsize;');
+      raw.close();
+      const store = Store.open(v2.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(0);
+      } finally {
+        store.close();
+      }
+      expect(rawVersion(v2.file)).toBe(SCHEMA_VERSION);
+    } finally {
+      v2.cleanup();
+    }
+  });
+
+  it('adoption stamps a v3-shaped file with a missing shadow and still searches on first open', () => {
+    const seeded = seedTwoSections(38);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec('DROP TABLE sections_fts_docsize; PRAGMA user_version = 2;');
+      raw.close();
+      const store = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(0);
+      } finally {
+        store.close();
       }
     } finally {
       seeded.cleanup();
