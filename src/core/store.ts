@@ -306,7 +306,8 @@ const SNIPPET_EXPR = `CASE WHEN ${SNIPPET_TEXT} = '' THEN ${SNIPPET_HEADING} ELS
  *  v3: multi-title — sections.title with (title, citation) uniqueness and
  *  section_references.citing_title edge scope. An older file is adopted IN
  *  PLACE by the startup/sync opens (`allowSchemaUpgrade`): the shape upgrade
- *  preserves every row and edge (title stamped 38) inside one transaction,
+ *  preserves every row (title stamped 38) inside one transaction, backfilling
+ *  reverse edges when the old file predates the edge table,
  *  so an interrupted adoption rolls back to the intact older file and the
  *  next launch retries cleanly (issue #383). Strict and read-only opens
  *  still refuse older files — a read path never migrates evidence. */
@@ -557,13 +558,15 @@ function assertUsableSchema(db: DatabaseSync): void {
  * serving startup paths and sync — see StoreOpenOptions); a NEWER version
  * always fails — downgrade is unsupported, flag or not.
  *
- * Adoption is ONE transaction under a write lock (`BEGIN IMMEDIATE`): the
- * version is re-read after the lock is taken (a concurrent launch may have
- * adopted already), the shape upgrade and the version stamp commit together
- * or not at all, and a failure or interrupted process rolls back to the
- * intact older file — the next launch simply retries (issue #383).
- * `foreign_keys` must be deferred BEFORE the transaction starts (the pragma
- * is a no-op inside one; see upgradeSchemaShapeInner) and restored after.
+ * The version gate runs BEFORE any writing pragma or DDL, so a refused
+ * open (strict or downgrade) leaves the file untouched. An accepted
+ * adoption then runs SCHEMA_SQL + the shape upgrade + the version stamp
+ * in ONE `BEGIN IMMEDIATE` transaction: the version is re-read after the
+ * lock is taken (a concurrent launch may have adopted already), and a
+ * failure or interrupted process rolls back objects and data alike to the
+ * intact older file — the next launch simply retries. `foreign_keys` is
+ * deferred before the transaction (the pragma is a no-op inside one; see
+ * upgradeSchemaShapeInner) and restored after.
  */
 function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): void {
   const readVersion = (): number => {
@@ -571,18 +574,25 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
       Record<string, unknown> | undefined;
     return Number(versionRow?.['user_version'] ?? 0);
   };
-  const version = readVersion();
-  if (version === SCHEMA_VERSION) return;
-  if (version > SCHEMA_VERSION) {
-    throw new StoreError(
+  const downgradeError = (version: number): StoreError =>
+    new StoreError(
       `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — ` +
         'downgrade is unsupported; delete the index file and run `cfr-free sync`',
     );
-  }
-  if (version !== 0 && !allowSchemaUpgrade) {
+  const version = readVersion();
+  if (version > SCHEMA_VERSION) throw downgradeError(version);
+  if (version !== 0 && version < SCHEMA_VERSION && !allowSchemaUpgrade) {
     throw new StoreError(
       `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — rebuild it with \`cfr-free sync\``,
     );
+  }
+  // Gate passed: only now may this open write to the file.
+  db.exec('PRAGMA journal_mode = WAL');
+  if (version === SCHEMA_VERSION) {
+    // Current-version files get SCHEMA_SQL's idempotent object repair, as
+    // before; older files get it inside the adoption transaction below.
+    db.exec(SCHEMA_SQL);
+    return;
   }
   db.exec('PRAGMA foreign_keys = OFF');
   try {
@@ -593,13 +603,22 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
         db.exec('COMMIT');
         return;
       }
-      if (current > SCHEMA_VERSION) {
-        throw new StoreError(
-          `index schema version ${current} is not supported (expected ${SCHEMA_VERSION}) — ` +
-            'downgrade is unsupported; delete the index file and run `cfr-free sync`',
-        );
-      }
+      if (current > SCHEMA_VERSION) throw downgradeError(current);
+      const hadEdges =
+        db
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'section_references'",
+          )
+          .get() !== undefined;
+      db.exec(SCHEMA_SQL);
       upgradeSchemaShapeInner(db);
+      // A pre-v2 file predates the edge table, so SCHEMA_SQL just created
+      // it EMPTY: without a backfill the adopted index would serve wrong
+      // empty citedBy/citationSupport answers indefinitely (nothing repairs
+      // them at startup — ensureIndex sees matching rows + fresh meta).
+      // Rebuild the edges from the preserved row texts with the same
+      // extractReferences pass the rebuild path uses.
+      if (!hadEdges) backfillReferenceEdges(db);
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       db.exec('COMMIT');
     } catch (error) {
@@ -612,6 +631,27 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
     }
   } finally {
     db.exec('PRAGMA foreign_keys = ON');
+  }
+}
+
+/**
+ * Rebuild reverse-reference edges for every row already in `sections`,
+ * inside the caller's transaction. Only for an adoption that just created
+ * the edge table (pre-v2 files): the rows and texts are the pre-upgrade
+ * corpus, so the same extractReferences pass sync uses reproduces the
+ * edges the old file's rows always implied.
+ */
+function backfillReferenceEdges(db: DatabaseSync): void {
+  const rows = db.prepare('SELECT id, title, text FROM sections').all() as Array<
+    Record<string, unknown>
+  >;
+  const insert = db.prepare(INSERT_SECTION_REFERENCE_SQL);
+  for (const row of rows) {
+    const id = Number(row['id']);
+    const title = Number(row['title'] ?? DEFAULT_TITLE);
+    for (const cited of extractReferences(String(row['text'] ?? ''), title)) {
+      insert.run(id, title, cited);
+    }
   }
 }
 
@@ -866,9 +906,9 @@ function openDatabase(filePath: string, options: StoreOpenOptions): DatabaseSync
     db.exec('PRAGMA trusted_schema = OFF');
     refuseForeignDatabase(db);
     if (!readOnly && onDisk) tightenPermissions(filePath, 'file');
-    // A read-only open must not rewrite a delete-mode snapshot's
-    // header just to prefer WAL; that mutation belongs to the owner/sync.
-    if (!readOnly) db.exec('PRAGMA journal_mode = WAL');
+    // No journal-mode conversion here: it rewrites the file header, so it
+    // waits until ensureSchemaVersion's gate has accepted the file (a
+    // read-only open must never do it at all).
     db.exec('PRAGMA synchronous = NORMAL');
     // Pinned explicitly (node:sqlite currently defaults it on, but the
     // section_references ON DELETE CASCADE wipe depends on it — never let
@@ -884,7 +924,6 @@ function openDatabase(filePath: string, options: StoreOpenOptions): DatabaseSync
       // needs: the version stamp alone does not prove the file is usable.
       assertUsableSchema(db);
     } else {
-      db.exec(SCHEMA_SQL);
       ensureSchemaVersion(db, options.allowSchemaUpgrade ?? false);
       if (onDisk) {
         tightenPermissions(`${filePath}-wal`, 'file');
