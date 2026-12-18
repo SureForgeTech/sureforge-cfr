@@ -145,16 +145,21 @@ Catalog sync records the active title list in the index. Until the next catalog 
 flowchart TD
     A["Resolve titles<br/>active catalog or CFR_TITLES"] --> B["Next title<br/>in sync order"]
     B --> C["titles.json: issue date"]
-    C --> D["structure JSON<br/>browse tree to meta"]
+    C --> D["structure JSON<br/>browse tree, stored at commit"]
     D --> E["full-title XML<br/>parse in one pass"]
     E --> F{"parsed provisions<br/>sanity check"}
-    F -->|"zero or fetch/parse error"| G["title recorded failed<br/>run continues"]
-    F -->|"ok, or mismatch warned"| H["Commit this title<br/>one transaction: rows, edges, receipt"]
+    C -. "fetch error" .-> G
+    D -. "fetch error" .-> G
+    E -. "fetch/parse error" .-> G
+    F -->|"zero provisions"| G["title recorded failed<br/>batch run continues"]
+    F -->|"ok, or mismatch warned"| H["Commit this title<br/>one transaction: rows, edges, structure, receipt"]
     G --> I{"more titles?"}
     H --> I
     I -->|"yes"| B
-    I -->|"no"| J["Report completed and failed titles<br/>exit nonzero if any failed"]
+    I -->|"no"| J["Batch sync report<br/>completed + failed titles<br/>exit nonzero if any failed"]
 ```
+
+A single-title sync (`sync --title N`, or one configured title) throws on failure instead of the batch report, and a failed startup refresh serves the existing index (§6).
 
 Parse rule: walk `<DIVn>` nodes by their `TYPE` attribute (`TITLE|CHAPTER|PART|SUBPART|SUBJGRP|SECTION|APPENDIX`), maintaining an identifier stack → each section gets `path`, `part`, `subpart` columns. Headings from `<HEAD>` (strip `§ 4.125 ` prefix). Sanity check: parsed count vs. structure count; hard-fail on 0, warn on mismatch.
 
@@ -594,7 +599,10 @@ All return MCP `structuredContent` + text content. The two channels carry the SA
 
 ```mermaid
 flowchart TD
-    A["mcp / serve / search startup"] --> B["Open index<br/>adopt older schema in place, transactional"]
+    A["mcp / serve / search startup"] --> Z{"demo mode?<br/>serve --demo, search --demo"}
+    Z -->|"yes"| DM["open demo store<br/>no on-disk index, no ensureIndex"]
+    Z -->|"no"| B["Open index<br/>adopt older schema in place, transactional"]
+    DM --> S
     B --> C{"index empty?"}
     C -->|"yes"| D{"auto-sync on?"}
     D -->|"no"| E["exit 3: run cfr-free sync first"]
