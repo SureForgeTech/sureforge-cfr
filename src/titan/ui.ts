@@ -130,6 +130,7 @@ function shell(demoNotice: string): string {
         <p id="section-date-mismatch" role="status" hidden></p>
         <p id="section-link-row"><label for="section-link">Link to this provision</label>
           <input id="section-link" type="text" readonly size="72"></p>
+        <p id="section-compare"><a id="section-compare-link" href="#/redline">Compare versions</a></p>
         <p id="section-copy"><button type="button" id="copy-citation">Copy citation</button>
           <span id="copy-status" role="status"></span></p>
         <textarea id="citation-block" rows="6" readonly tabindex="-1"

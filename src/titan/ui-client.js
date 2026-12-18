@@ -51,6 +51,7 @@
   const sectionCitedBy = byId('section-citedby');
   const sectionDateMismatch = byId('section-date-mismatch');
   const sectionLink = byId('section-link');
+  const sectionCompareLink = byId('section-compare-link');
   const demoNotice = byId('demo-notice');
   /**
    * The demo notice sentence, kept here (not in the shell) so there is one
@@ -376,14 +377,27 @@
     return { view: 'section', citation: citation, linkDate: linkDate };
   }
 
+  function parseRedlineRoute(hash) {
+    const params = new URLSearchParams(hash.slice('#/redline?'.length));
+    return {
+      view: 'redline',
+      from: params.get('from') ?? '',
+      to: params.get('to') ?? '',
+      citation: params.get('citation') ?? '',
+      title: params.get('title') ?? '',
+    };
+  }
+
   function parseHash() {
     const hash = window.location.hash;
     // Single browse route: no query params — the tree state stays in the click
     // handlers below. Any other unknown hash falls through to the search view.
     if (hash === '#/browse') return { view: 'browse' };
-    // The redline form keeps its own state in the DOM (the fields are
-    // the state), so the route carries no query — one route, like browse.
-    if (hash === '#/redline') return { view: 'redline' };
+    // The redline route optionally carries its comparison in the hash
+    // (`#/redline?from=..&to=..&citation=..&title=..`, issue #371) so a
+    // shared link reopens the same comparison in a fresh tab; the bare
+    // route keeps its historical empty-form behaviour.
+    if (hash === '#/redline' || hash.indexOf('#/redline?') === 0) return parseRedlineRoute(hash);
     if (hash.indexOf(SECTION_ROUTE_PREFIX) === 0) return parseSectionRoute(hash);
     let rest = hash.indexOf('#/search') === 0 ? hash.slice('#/search'.length) : '';
     if (rest.charAt(0) === '?') rest = rest.slice(1);
@@ -630,7 +644,7 @@
    * comparison, not a line-by-line one, and the reader must not mistake
    * it for one.
    */
-  function renderRedline() {
+  function renderRedline(state, generation) {
     searchView.hidden = true;
     sectionView.hidden = true;
     browseView.hidden = true;
@@ -639,6 +653,19 @@
     clear(redlineHeading);
     clear(redlineMeta);
     redlineOutput.textContent = '';
+    const from = state && typeof state.from === 'string' ? state.from : '';
+    const to = state && typeof state.to === 'string' ? state.to : '';
+    const citation = state && typeof state.citation === 'string' ? state.citation : '';
+    const title = state && typeof state.title === 'string' ? state.title : '';
+    redlineFrom.value = from;
+    redlineTo.value = to;
+    redlineCitation.value = citation;
+    // A complete compare link opens straight into its comparison (the
+    // fresh-tab case); a bare or partial route just shows the form.
+    if (from !== '' && to !== '' && citation !== '') {
+      redlineRequestId += 1;
+      loadRedline(from, to, citation, generation, redlineRequestId, title);
+    }
   }
 
   /** Leaving the redline route clears it, so a hidden view holds no stale diff. */
@@ -667,9 +694,24 @@
     redlineOutput.textContent = '';
   }
 
+  function datedEcfrLink(title, citation, date) {
+    const upstream = String(citation).replace(/\s*\(part\s+\d+\)\s*$/i, '');
+    const segment = /^Appendix\b/i.test(upstream) ? 'appendix-' : 'section-';
+    return (
+      'https://www.ecfr.gov/on/' +
+      date +
+      '/title-' +
+      String(title) +
+      '/' +
+      segment +
+      encodeURIComponent(upstream)
+    );
+  }
+
   function fillRedline(body) {
     const status = String(body.status);
-    redlineHeading.textContent = 'Section ' + String(body.citation) + ': ' + status;
+    redlineHeading.textContent =
+      String(body.title) + ' CFR ' + String(body.citation) + ': ' + status;
     let meta = 'from ' + String(body.fromIssueDate) + ' to ' + String(body.toIssueDate);
     if (body.coarse === true) {
       meta += ' — coarse diff: the provision is too large for a line-by-line comparison';
@@ -680,7 +722,19 @@
     if (typeof body.notice === 'string' && body.notice !== '') {
       meta += ' — ' + body.notice;
     }
+    clear(redlineMeta);
     redlineMeta.textContent = meta;
+    // Dated source links for exactly the dates whose text exists in this
+    // comparison (an added provision has no from-date text to link to).
+    const addDatedLink = (date) => {
+      redlineMeta.appendChild(document.createTextNode(' — '));
+      const link = document.createElement('a');
+      link.href = datedEcfrLink(body.title, body.citation, date);
+      link.textContent = 'eCFR at ' + date;
+      redlineMeta.appendChild(link);
+    };
+    if (body.fromText !== undefined) addDatedLink(String(body.fromIssueDate));
+    if (body.toText !== undefined) addDatedLink(String(body.toIssueDate));
     const lines = [];
     if (status === 'unchanged') {
       lines.push('No text difference between the two dates.');
@@ -694,13 +748,14 @@
     redlineOutput.textContent = lines.join('\n');
   }
 
-  function loadRedline(from, to, citation, generation, requestId) {
+  function loadRedline(from, to, citation, generation, requestId, title) {
     clear(redlineError);
     redlineOutput.textContent = 'Loading…';
     const params = new URLSearchParams();
     params.set('from', from);
     params.set('to', to);
     params.set('citation', citation);
+    if (typeof title === 'string' && title !== '') params.set('title', title);
     fetch('/api/v1/redline?' + params.toString())
       .then(function (response) {
         return response.json().then(function (body) {
@@ -743,6 +798,19 @@
     // taking the fresh identity above also invalidates any in-flight request.
     if (from === '' || to === '' || citation === '') {
       showRedlineError('A from date, a to date and a citation are all required.');
+      return;
+    }
+    // The comparison state travels in the hash (issue #371): submitting
+    // rewrites the route, and renderRedline prefills + auto-loads from
+    // it — so the address bar link reopens this exact comparison. An
+    // unchanged hash fires no hashchange, so load directly.
+    const params = new URLSearchParams();
+    params.set('from', from);
+    params.set('to', to);
+    params.set('citation', citation);
+    const hash = '#/redline?' + params.toString();
+    if (hash !== window.location.hash) {
+      window.location.hash = hash;
       return;
     }
     loadRedline(from, to, citation, routeGeneration, requestId);
@@ -967,6 +1035,14 @@
     return index;
   }
 
+  function fillCompareLink(section) {
+    if (sectionCompareLink === null) return;
+    const compareParams = new URLSearchParams();
+    compareParams.set('title', String(section.title));
+    compareParams.set('citation', String(section.title) + ' CFR ' + String(section.citation));
+    sectionCompareLink.href = '#/redline?' + compareParams.toString();
+  }
+
   function fillSection(section, linkDate) {
     sectionHeading.textContent = String(section.heading);
     applyDemoNotice(section.demo);
@@ -995,6 +1071,7 @@
     const markdown = typeof section.markdown === 'string' ? section.markdown : '';
     renderMarkdown(sectionText, markdown.trim() === '' ? String(section.text) : markdown);
     fillCitationBlock(section);
+    fillCompareLink(section);
     fillDateMismatch(section, linkDate);
     fillShareLink(section);
     fillReferences(section);
@@ -1227,6 +1304,7 @@
       sectionDateMismatch.hidden = true;
     }
     if (sectionLink !== null) sectionLink.value = '';
+    if (sectionCompareLink !== null) sectionCompareLink.href = '#/redline';
     if (citation === '') {
       sectionError.textContent = 'No citation given — use #/section/<citation> or search above.';
       return;
@@ -1596,7 +1674,7 @@
     markActiveTab(state.view);
     if (state.view === 'section') renderSection(state.citation, generation, state.linkDate);
     else if (state.view === 'browse') renderBrowse(generation);
-    else if (state.view === 'redline') renderRedline();
+    else if (state.view === 'redline') renderRedline(state, generation);
     else renderSearch(state, generation);
     // The keyboard follows the view. The focused element was inside the
     // view that was just hidden, so focus fell back to the body: a keyboard

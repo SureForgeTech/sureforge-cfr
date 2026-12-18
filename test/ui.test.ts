@@ -1005,6 +1005,7 @@ describe('UI redline view (M5 slice 2)', () => {
 
   function redlineBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
+      title: 38,
       fromIssueDate: '2026-01-01',
       toIssueDate: '2026-06-01',
       citation: '4.130',
@@ -1042,7 +1043,7 @@ describe('UI redline view (M5 slice 2)', () => {
     harness.calls[0]?.respond(true, redlineBody());
     await harness.flush();
 
-    expect(harness.element('redline-heading').textContent).toBe('Section 4.130: changed');
+    expect(harness.element('redline-heading').textContent).toBe('38 CFR 4.130: changed');
     expect(harness.element('redline-meta').textContent).toContain('from 2026-01-01 to 2026-06-01');
     const output = harness.element('redline-output').textContent;
     expect(output).toContain('L1 | L- | - Old line.');
@@ -1090,6 +1091,74 @@ describe('UI redline view (M5 slice 2)', () => {
     expect(harness.element('redline-error').textContent).toContain('4.999 is not in Title 38');
     expect(harness.element('redline-error').textContent).not.toContain('not_found');
     expect(harness.element('redline-output').textContent).toBe('');
+  });
+
+  it('prefills and auto-loads from a fresh-tab compare link (non-Title-38)', async () => {
+    const harness = makeHarness();
+    await harness.navigate(
+      '#/redline?from=2026-01-01&to=2026-06-01&citation=48%20CFR%2052.219-9&title=48',
+    );
+    expect(harness.element('redline-from').value).toBe('2026-01-01');
+    expect(harness.element('redline-to').value).toBe('2026-06-01');
+    expect(harness.element('redline-citation').value).toBe('48 CFR 52.219-9');
+    expect(harness.calls[0]?.url).toContain('citation=48+CFR+52.219-9');
+    expect(harness.calls[0]?.url).toContain('title=48');
+    harness.calls[0]?.respond(
+      true,
+      redlineBody({
+        title: 48,
+        citation: '52.219-9',
+        fromText: 'Old FAR line.\n',
+        toText: 'New FAR line.\n',
+      }),
+    );
+    await harness.flush();
+    expect(harness.element('redline-heading').textContent).toBe('48 CFR 52.219-9: changed');
+    const anchors = harness
+      .element('redline-meta')
+      .childNodes.filter((node) => node.tagName === 'A');
+    expect(anchors.map((a) => a.href)).toEqual([
+      'https://www.ecfr.gov/on/2026-01-01/title-48/section-52.219-9',
+      'https://www.ecfr.gov/on/2026-06-01/title-48/section-52.219-9',
+    ]);
+  });
+
+  it('offers only the to-date source link when the provision was added', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/redline');
+    await submitRedline(harness);
+    harness.calls[0]?.respond(true, redlineBody({ status: 'added', fromText: undefined }));
+    await harness.flush();
+    const anchors = harness
+      .element('redline-meta')
+      .childNodes.filter((node) => node.tagName === 'A');
+    expect(anchors.map((a) => a.href)).toEqual([
+      'https://www.ecfr.gov/on/2026-06-01/title-38/section-4.130',
+    ]);
+    expect(harness.element('redline-heading').textContent).toContain('added');
+  });
+
+  it('seeds the compare action from the open provision', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/48%20CFR%2052.219-9');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('52.219-9', 'Small business subcontracting program.'),
+      title: 48,
+      sourceUrlAtIndexDate: 'https://www.ecfr.gov/on/2026-10-16/title-48/section-52.219-9',
+    });
+    await harness.flush();
+    const href = harness.element('section-compare-link').href;
+    const params = new URLSearchParams(href.slice(href.indexOf('?') + 1));
+    expect(params.get('title')).toBe('48');
+    expect(params.get('citation')).toBe('48 CFR 52.219-9');
+  });
+
+  it('keeps the bare #/redline route fetch-free with empty fields', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/redline');
+    await harness.flush();
+    expect(harness.calls.filter((c) => c.url.includes('/api/v1/redline'))).toHaveLength(0);
+    expect(harness.element('redline-citation').value).toBe('');
   });
 
   it('requires a date pair and a citation before fetching', async () => {
@@ -1147,7 +1216,7 @@ describe('UI redline view (M5 slice 2)', () => {
     );
     await harness.flush();
 
-    expect(harness.element('redline-heading').textContent).toBe('Section 4.130: changed');
+    expect(harness.element('redline-heading').textContent).toBe('38 CFR 4.130: changed');
     const output = harness.element('redline-output').textContent ?? '';
     expect(output).toContain('line 4.130');
     expect(output).not.toContain('line 4.125');
@@ -1167,11 +1236,11 @@ describe('UI redline view (M5 slice 2)', () => {
 
     harness.calls[1]?.respond(true, redlineBody({ citation: '4.130' }));
     await harness.flush();
-    expect(harness.element('redline-heading').textContent).toBe('Section 4.130: changed');
+    expect(harness.element('redline-heading').textContent).toBe('38 CFR 4.130: changed');
 
     harness.calls[0]?.respond(false, { error: 'not_found', message: '4.125 is not in Title 38' });
     await harness.flush();
-    expect(harness.element('redline-heading').textContent).toBe('Section 4.130: changed');
+    expect(harness.element('redline-heading').textContent).toBe('38 CFR 4.130: changed');
     expect(harness.element('redline-error').textContent).toBe('');
   });
 
@@ -1192,7 +1261,7 @@ describe('UI redline view (M5 slice 2)', () => {
 
     harness.calls[0]?.reject(new Error('network down'));
     await harness.flush();
-    expect(harness.element('redline-heading').textContent).toBe('Section 4.130: changed');
+    expect(harness.element('redline-heading').textContent).toBe('38 CFR 4.130: changed');
     expect(harness.element('redline-error').textContent).toBe('');
   });
 
@@ -1213,12 +1282,12 @@ describe('UI redline view (M5 slice 2)', () => {
     await harness.flush();
     harness.calls[1]?.respond(true, redlineBody({ citation: '4.130' }));
     await harness.flush();
-    expect(harness.element('redline-heading').textContent).toBe('Section 4.130: changed');
+    expect(harness.element('redline-heading').textContent).toBe('38 CFR 4.130: changed');
 
     // The obsolete body finally parses.
     harness.calls[0]?.resolveBody(redlineBody({ citation: '4.125' }));
     await harness.flush();
-    expect(harness.element('redline-heading').textContent).toBe('Section 4.130: changed');
+    expect(harness.element('redline-heading').textContent).toBe('38 CFR 4.130: changed');
   });
 
   it('clears a stale result on an invalid submission', async () => {
@@ -1227,7 +1296,7 @@ describe('UI redline view (M5 slice 2)', () => {
     await submitRedline(harness);
     harness.calls[0]?.respond(true, redlineBody());
     await harness.flush();
-    expect(harness.element('redline-heading').textContent).toBe('Section 4.130: changed');
+    expect(harness.element('redline-heading').textContent).toBe('38 CFR 4.130: changed');
 
     // Invalid submission: empty citation.
     harness.element('redline-citation').value = '';
