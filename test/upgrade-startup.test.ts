@@ -148,6 +148,12 @@ function rawVersion(file: string): number {
   }
 }
 
+// Node 24's SQLite refuses to drop FTS shadow tables and refuses
+// sqlite_master edits even under writable_schema, so a missing-docsize
+// fixture cannot be manufactured there (the state can only arrive from a
+// file written by an older engine). Those fixtures run under Node 22.
+const SHADOW_SIMULATION_UNSUPPORTED = Number(process.versions.node.split('.')[0] ?? '0') >= 24;
+
 describe('upgrade startup (issue #383)', () => {
   it('strict opens still refuse a schema-2 file, startup opens adopt it preserving rows and edges', () => {
     const v2 = makeV2File();
@@ -677,24 +683,29 @@ describe('current-version repair completeness (issue #394)', () => {
     }
   });
 
-  it('repairs a missing FTS docsize shadow instead of throwing on every open', () => {
-    const seeded = seedTwoSections(38);
-    try {
-      const raw = new DatabaseSync(seeded.file);
-      raw.exec('DROP TABLE sections_fts_docsize;');
-      raw.close();
-      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+  it.skipIf(SHADOW_SIMULATION_UNSUPPORTED)(
+    'repairs a missing FTS docsize shadow instead of throwing on every open',
+    () => {
+      const seeded = seedTwoSections(38);
       try {
-        expect(startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
-          0,
+        const raw = new DatabaseSync(seeded.file);
+        raw.exec(
+          "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'sections_fts_docsize'; PRAGMA writable_schema = OFF; VACUUM;",
         );
+        raw.close();
+        const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+        try {
+          expect(
+            startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total,
+          ).toBeGreaterThan(0);
+        } finally {
+          startup.close();
+        }
       } finally {
-        startup.close();
+        seeded.cleanup();
       }
-    } finally {
-      seeded.cleanup();
-    }
-  });
+    },
+  );
 
   it('repairs NULL citing_title values (null-safe mismatch detection)', () => {
     const seeded = seedTwoSections(32);
@@ -725,66 +736,87 @@ describe('current-version repair completeness (issue #394)', () => {
     }
   });
 
-  it('repairs a missing FTS docsize shadow even with zero sections, so sync can recover', () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-repair394-zero-fts-'));
-    const file = path.join(dir, 'index.sqlite');
-    try {
-      Store.open(file).close();
-      const raw = new DatabaseSync(file);
-      raw.exec('DROP TABLE sections_fts_docsize;');
-      raw.close();
-      const startup = Store.open(file, { allowSchemaUpgrade: true });
+  it.skipIf(SHADOW_SIMULATION_UNSUPPORTED)(
+    'repairs a missing FTS docsize shadow even with zero sections, so sync can recover',
+    () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-repair394-zero-fts-'));
+      const file = path.join(dir, 'index.sqlite');
       try {
-        startup.replaceAll(
-          [makeSection({ citation: '4.125', heading: 'Diagnosis.', text: 'Diagnosis body.' })],
-          '2026-01-01',
-          { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+        Store.open(file).close();
+        const raw = new DatabaseSync(file);
+        raw.exec(
+          "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'sections_fts_docsize'; PRAGMA writable_schema = OFF; VACUUM;",
         );
-        expect(startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
-          0,
+        raw.close();
+        const startup = Store.open(file, { allowSchemaUpgrade: true });
+        try {
+          startup.replaceAll(
+            [makeSection({ citation: '4.125', heading: 'Diagnosis.', text: 'Diagnosis body.' })],
+            '2026-01-01',
+            { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+          );
+          expect(
+            startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total,
+          ).toBeGreaterThan(0);
+        } finally {
+          startup.close();
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.skipIf(SHADOW_SIMULATION_UNSUPPORTED)(
+    'adoption recreates a missing FTS shadow instead of failing every open',
+    () => {
+      const v2 = makeV2File();
+      try {
+        const raw = new DatabaseSync(v2.file);
+        // Simulate the missing shadow via writable_schema: newer SQLite
+        // (Node 24) refuses DROP TABLE on FTS shadow tables directly.
+        raw.exec(
+          "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'sections_fts_docsize'; PRAGMA writable_schema = OFF; VACUUM;",
         );
+        raw.close();
+        const store = Store.open(v2.file, { allowSchemaUpgrade: true });
+        try {
+          expect(store.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
+            0,
+          );
+        } finally {
+          store.close();
+        }
+        expect(rawVersion(v2.file)).toBe(SCHEMA_VERSION);
       } finally {
-        startup.close();
+        v2.cleanup();
       }
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
-  it('adoption recreates a missing FTS shadow instead of failing every open', () => {
-    const v2 = makeV2File();
-    try {
-      const raw = new DatabaseSync(v2.file);
-      raw.exec('DROP TABLE sections_fts_docsize;');
-      raw.close();
-      const store = Store.open(v2.file, { allowSchemaUpgrade: true });
+  it.skipIf(SHADOW_SIMULATION_UNSUPPORTED)(
+    'adoption stamps a v3-shaped file with a missing shadow and still searches on first open',
+    () => {
+      const seeded = seedTwoSections(38);
       try {
-        expect(store.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(0);
+        const raw = new DatabaseSync(seeded.file);
+        raw.exec(
+          "PRAGMA writable_schema = ON; DELETE FROM sqlite_master WHERE name = 'sections_fts_docsize'; PRAGMA writable_schema = OFF; VACUUM; PRAGMA user_version = 2;",
+        );
+        raw.close();
+        const store = Store.open(seeded.file, { allowSchemaUpgrade: true });
+        try {
+          expect(store.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
+            0,
+          );
+        } finally {
+          store.close();
+        }
       } finally {
-        store.close();
+        seeded.cleanup();
       }
-      expect(rawVersion(v2.file)).toBe(SCHEMA_VERSION);
-    } finally {
-      v2.cleanup();
-    }
-  });
-
-  it('adoption stamps a v3-shaped file with a missing shadow and still searches on first open', () => {
-    const seeded = seedTwoSections(38);
-    try {
-      const raw = new DatabaseSync(seeded.file);
-      raw.exec('DROP TABLE sections_fts_docsize; PRAGMA user_version = 2;');
-      raw.close();
-      const store = Store.open(seeded.file, { allowSchemaUpgrade: true });
-      try {
-        expect(store.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(0);
-      } finally {
-        store.close();
-      }
-    } finally {
-      seeded.cleanup();
-    }
-  });
+    },
+  );
 
   it('rebuilds a just-created empty FTS index on startup open', () => {
     const seeded = seedTwoSections(38);
