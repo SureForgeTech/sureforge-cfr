@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -76,6 +77,62 @@ function makeV2File(): { file: string; cleanup: () => void } {
     ) WITHOUT ROWID;
     INSERT INTO section_references SELECT * FROM edges_backup;
     PRAGMA user_version = 2;
+  `);
+  raw.close();
+  return { file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+function makeV1File(): { file: string; cleanup: () => void } {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-v1-startup-'));
+  const file = path.join(dir, 'index.sqlite');
+  const seed = Store.open(file);
+  seed.replaceAll(
+    [
+      makeSection({
+        citation: '4.125',
+        heading: 'Diagnosis of mental disorders.',
+        text: 'Diagnosis target body.',
+      }),
+      makeSection({
+        citation: '4.130',
+        heading: 'Evaluation of residual functional capacity.',
+        text: 'See § 4.125 for details.',
+      }),
+    ],
+    '2026-01-01',
+    {
+      issue_date: '2026-01-01',
+      synced_at: new Date().toISOString(),
+      appendices_count: '0',
+      structure_json: '{}',
+      parser_version: '1',
+    },
+  );
+  seed.close();
+  const raw = new DatabaseSync(file);
+  raw.exec(`
+    CREATE TEMP TABLE sections_backup AS SELECT * FROM sections;
+    CREATE TEMP TABLE edges_backup AS SELECT citing_id, cited_citation FROM section_references;
+    DROP TABLE section_references;
+    DROP TABLE sections;
+    CREATE TABLE sections (
+      id INTEGER PRIMARY KEY,
+      citation TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('section', 'appendix')),
+      heading TEXT NOT NULL,
+      chapter TEXT, subchapter TEXT, part TEXT, subpart TEXT,
+      subject_group TEXT,
+      path TEXT NOT NULL,
+      text TEXT NOT NULL,
+      markdown TEXT NOT NULL,
+      issue_date TEXT NOT NULL,
+      UNIQUE (citation)
+    );
+    INSERT INTO sections
+      SELECT id, citation, kind, heading, chapter, subchapter, part, subpart,
+             subject_group, path, text, markdown, issue_date
+      FROM sections_backup;
+    PRAGMA user_version = 1;
   `);
   raw.close();
   return { file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
@@ -276,6 +333,107 @@ describe('upgrade startup (issue #383)', () => {
       expect(rawVersion(file)).toBe(SCHEMA_VERSION);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it('startup adoption of a schema-1 file backfills reverse-reference edges', () => {
+    const v1 = makeV1File();
+    try {
+      const store = Store.open(v1.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.countSections()).toBe(2);
+        // § 4.130 cites § 4.125 in its text: the rebuilt edge table must
+        // answer citedBy, not serve a silently empty list forever.
+        expect(store.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        store.close();
+      }
+      expect(rawVersion(v1.file)).toBe(SCHEMA_VERSION);
+    } finally {
+      v1.cleanup();
+    }
+  });
+
+  it('repairs a legacy interrupted adoption that left an empty edge table', () => {
+    const v1 = makeV1File();
+    try {
+      // The pre-fix interrupted state: SCHEMA_SQL had already created the
+      // empty v3-shaped edge table, then the process died before adopting.
+      const raw = new DatabaseSync(v1.file);
+      raw.exec(`
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          citing_title INTEGER NOT NULL DEFAULT 38,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+      `);
+      raw.close();
+      const store = Store.open(v1.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        store.close();
+      }
+    } finally {
+      v1.cleanup();
+    }
+  });
+
+  it('a refused strict open leaves a schema-1 file byte-identical and unmigrated', () => {
+    const v1 = makeV1File();
+    try {
+      const before = createHash('sha256').update(readFileSync(v1.file)).digest('hex');
+      expect(() => Store.open(v1.file)).toThrow(/schema version 1 is not supported/);
+      const after = createHash('sha256').update(readFileSync(v1.file)).digest('hex');
+      expect(after).toBe(before);
+      const raw = new DatabaseSync(v1.file);
+      try {
+        const tables = raw
+          .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+          .all()
+          .map((row) => String((row as Record<string, unknown>)['name']));
+        expect(tables).not.toContain('section_references');
+      } finally {
+        raw.close();
+      }
+    } finally {
+      v1.cleanup();
+    }
+  });
+
+  it('a failed schema-1 adoption rolls back schema objects as well as data, then a retry recovers', () => {
+    const v1 = makeV1File();
+    try {
+      const raw = new DatabaseSync(v1.file);
+      raw.exec(`
+        DROP TABLE sections_fts;
+        CREATE TABLE sections_fts(x TEXT);
+      `);
+      raw.close();
+      expect(() => Store.open(v1.file, { allowSchemaUpgrade: true })).toThrow();
+      expect(rawVersion(v1.file)).toBe(1);
+      const check = new DatabaseSync(v1.file);
+      try {
+        const tables = check
+          .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+          .all()
+          .map((row) => String((row as Record<string, unknown>)['name']));
+        expect(tables).not.toContain('section_references');
+        expect(check.prepare('SELECT count(*) AS n FROM sections').get()).toMatchObject({ n: 2 });
+      } finally {
+        check.close();
+      }
+      const repair = new DatabaseSync(v1.file);
+      repair.exec('DROP TABLE sections_fts;');
+      repair.close();
+      const store = Store.open(v1.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        store.close();
+      }
+    } finally {
+      v1.cleanup();
     }
   });
 });
