@@ -592,11 +592,11 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
     // Current-version files get SCHEMA_SQL's idempotent object repair, as
     // before; older files get it inside the adoption transaction below.
     db.exec(SCHEMA_SQL);
-    // A file adopted by the pre-#390 build can be stamped current with a
-    // silently EMPTY edge table (its SCHEMA_SQL ran outside any
-    // transaction and nothing backfilled). Startup/sync opens repair
-    // that here; strict opens stay read-only in effect and never do.
-    if (allowSchemaUpgrade) repairEmptyEdgeTable(db);
+    // A file adopted by an earlier build can be stamped current yet carry
+    // a silently EMPTY or wrong-titled edge table, a wrong-shaped edge
+    // table, or a just-created empty FTS index (issue #394). Startup/sync
+    // opens repair those here; strict opens stay read-only in effect.
+    if (allowSchemaUpgrade) repairCurrentVersionObjects(db);
     return;
   }
   db.exec('PRAGMA foreign_keys = OFF');
@@ -605,6 +605,10 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
     try {
       const current = readVersion();
       if (current === SCHEMA_VERSION) {
+        // A concurrent (or mixed-version) launcher already adopted:
+        // run the same object repairs inside this transaction instead of
+        // skipping them on the early return (issue #394).
+        applyEdgeRepairs(db);
         db.exec('COMMIT');
         return;
       }
@@ -639,23 +643,106 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
 }
 
 /**
- * Repair a current-version file whose edge table is empty while sections
- * exist (the pre-#390 adoption outcome). Runs only on startup/sync opens
- * (`allowSchemaUpgrade`); the count re-check inside the write lock makes
- * concurrent launchers serialize instead of double-inserting. A file
- * whose sections genuinely cite nothing backfills to zero rows.
+ * What a current-version startup/sync open may need repaired (issue #394):
+ * sections exist but the edge table is empty, its `citing_title` disagrees
+ * with a citing section's own title (blanket-default stamping), the edge
+ * table has the wrong shape, or the FTS index is empty. Read-only probes;
+ * the caller re-checks inside the write lock before applying repairs.
  */
-function repairEmptyEdgeTable(db: DatabaseSync): void {
+/**
+ * Rows actually IN the FTS index. `count(*) FROM sections_fts` cannot
+ * answer this: for an external-content table it delegates to the content
+ * table and reports sections even when the index itself is empty (the
+ * dropped-FTS state). The docsize shadow holds one row per indexed doc.
+ */
+function ftsIndexedCount(db: DatabaseSync): number {
+  const row = db.prepare('SELECT count(*) AS n FROM sections_fts_docsize').get() as
+    Record<string, unknown> | undefined;
+  return Number(row?.['n'] ?? 0);
+}
+
+function edgeRepairNeeded(db: DatabaseSync): boolean {
   const countOf = (table: string): number =>
     Number(
       (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as Record<string, unknown>)['n'] ?? 0,
     );
-  if (countOf('section_references') > 0 || countOf('sections') === 0) return;
+  if (countOf('sections') === 0) return false;
+  const edgeColumns = new Set(
+    db
+      .prepare("SELECT name FROM pragma_table_info('section_references')")
+      .all()
+      .map((row) => String((row as Record<string, unknown>)['name'])),
+  );
+  if (!edgeColumns.has('citing_title')) return true;
+  if (countOf('section_references') === 0) return true;
+  if (ftsIndexedCount(db) === 0) return true;
+  return (
+    db
+      .prepare(
+        `SELECT 1 FROM section_references r
+         JOIN sections s ON s.id = r.citing_id
+         WHERE r.citing_title <> s.title LIMIT 1`,
+      )
+      .get() !== undefined
+  );
+}
+
+/**
+ * Apply the edge/FTS repairs inside the caller's transaction: add the
+ * missing `citing_title` column if the shape is wrong, rebuild an empty
+ * FTS index from the content table, and rebuild edges deterministically
+ * (per-row titles) whenever the column was just added, the table is
+ * empty, or a citing_title disagrees with its section. A healthy table
+ * is left untouched.
+ */
+function applyEdgeRepairs(db: DatabaseSync): void {
+  const countOf = (table: string): number =>
+    Number(
+      (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as Record<string, unknown>)['n'] ?? 0,
+    );
+  if (countOf('sections') === 0) return;
+  const edgeColumns = new Set(
+    db
+      .prepare("SELECT name FROM pragma_table_info('section_references')")
+      .all()
+      .map((row) => String((row as Record<string, unknown>)['name'])),
+  );
+  let rebuiltEdges = false;
+  if (!edgeColumns.has('citing_title')) {
+    db.exec(
+      `ALTER TABLE section_references ADD COLUMN citing_title INTEGER NOT NULL DEFAULT ${DEFAULT_TITLE}`,
+    );
+    rebuiltEdges = true;
+  }
+  if (ftsIndexedCount(db) === 0) {
+    db.exec("INSERT INTO sections_fts(sections_fts) VALUES ('rebuild')");
+  }
+  const titleMismatch =
+    db
+      .prepare(
+        `SELECT 1 FROM section_references r
+         JOIN sections s ON s.id = r.citing_id
+         WHERE r.citing_title <> s.title LIMIT 1`,
+      )
+      .get() !== undefined;
+  if (rebuiltEdges || titleMismatch || countOf('section_references') === 0) {
+    db.exec('DELETE FROM section_references');
+    backfillReferenceEdges(db);
+  }
+}
+
+/**
+ * Repair a current-version file's edge/FTS objects when needed (issue
+ * #394). Runs only on startup/sync opens (`allowSchemaUpgrade`); the
+ * re-check inside the write lock makes concurrent launchers serialize
+ * instead of double-repairing. Healthy files cost three counts and a
+ * mismatch probe, then take no lock.
+ */
+function repairCurrentVersionObjects(db: DatabaseSync): void {
+  if (!edgeRepairNeeded(db)) return;
   db.exec('BEGIN IMMEDIATE');
   try {
-    if (countOf('section_references') === 0 && countOf('sections') > 0) {
-      backfillReferenceEdges(db);
-    }
+    if (edgeRepairNeeded(db)) applyEdgeRepairs(db);
     db.exec('COMMIT');
   } catch (error) {
     try {

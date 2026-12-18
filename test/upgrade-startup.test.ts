@@ -558,3 +558,102 @@ describe('edge repair after adoption (retrospective round 2)', () => {
     }
   });
 });
+
+describe('current-version repair completeness (issue #394)', () => {
+  function seedTwoSections(title: number): { file: string; cleanup: () => void } {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-repair394-'));
+    const file = path.join(dir, 'index.sqlite');
+    const seed = Store.open(file);
+    seed.replaceAll(
+      [
+        makeSection({
+          title,
+          citation: '4.125',
+          heading: 'Diagnosis.',
+          text: 'Diagnosis target body.',
+        }),
+        makeSection({
+          title,
+          citation: '4.130',
+          heading: 'Evaluation.',
+          text: 'See § 4.125 for details.',
+        }),
+      ],
+      '2026-01-01',
+      { issue_date: '2026-01-01', synced_at: new Date().toISOString() },
+    );
+    seed.close();
+    return { file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+
+  it('repairs blanket-38 edge titles on startup open, never on strict open', () => {
+    const seeded = seedTwoSections(32);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec('UPDATE section_references SET citing_title = 38;');
+      raw.close();
+      const strict = Store.open(seeded.file);
+      try {
+        expect(strict.citedBy('4.125', 32)).toEqual([]);
+        expect(strict.citedBy('4.125', 38)).toEqual(['4.130']);
+      } finally {
+        strict.close();
+      }
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125', 32)).toEqual(['4.130']);
+        expect(startup.citedBy('4.125', 38)).toEqual([]);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('shape-repairs a v2-shaped edge table on a v3-stamped file', () => {
+    const seeded = seedTwoSections(38);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec(`
+        CREATE TEMP TABLE edges_backup AS
+          SELECT citing_id, cited_citation FROM section_references;
+        DROP TABLE section_references;
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+        INSERT INTO section_references SELECT * FROM edges_backup;
+      `);
+      raw.close();
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+
+  it('rebuilds a just-created empty FTS index on startup open', () => {
+    const seeded = seedTwoSections(38);
+    try {
+      const raw = new DatabaseSync(seeded.file);
+      raw.exec('DROP TABLE sections_fts;');
+      raw.close();
+      const startup = Store.open(seeded.file, { allowSchemaUpgrade: true });
+      try {
+        expect(startup.search({ query: 'diagnosis', page: 1, perPage: 10 }).total).toBeGreaterThan(
+          0,
+        );
+      } finally {
+        startup.close();
+      }
+    } finally {
+      seeded.cleanup();
+    }
+  });
+});
