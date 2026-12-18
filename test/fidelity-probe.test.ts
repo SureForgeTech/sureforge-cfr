@@ -978,6 +978,65 @@ describe('corpus fidelity probe --title all (offline, issue #307)', () => {
     expect(plan.dates.get(9)).toBeNull();
   });
 
+  it('rejects wrong-typed catalog fields instead of planning nonsense fetches', () => {
+    expect(() =>
+      planProbeTitles('all', [
+        { number: 1, reserved: 'true', up_to_date_as_of: '2026-01-01', latest_issue_date: null },
+      ]),
+    ).toThrow(/non-boolean reserved/);
+    expect(() =>
+      planProbeTitles('all', [
+        { number: 1, reserved: null, up_to_date_as_of: '2026-01-01', latest_issue_date: null },
+      ]),
+    ).toThrow(/non-boolean reserved/);
+    expect(() =>
+      planProbeTitles('all', [{ number: 1, up_to_date_as_of: 20260101, latest_issue_date: null }]),
+    ).toThrow(/invalid up_to_date_as_of/);
+    expect(() =>
+      planProbeTitles('all', [{ number: 1, up_to_date_as_of: null, latest_issue_date: {} }]),
+    ).toThrow(/invalid latest_issue_date/);
+  });
+
+  it('upgrades a duplicate catalog entry date from null to a real date', () => {
+    const plan = planProbeTitles('all', [
+      { number: 1 },
+      { number: 1, up_to_date_as_of: '2026-02-02', latest_issue_date: null },
+    ]);
+    expect(plan.titles).toEqual([1]);
+    expect(plan.dates.get(1)).toBe('2026-02-02');
+  });
+
+  it('single-title plans share the all-mode catalog hygiene', () => {
+    // Wrong-typed duplicate throws in either order (every matching entry
+    // is inspected, not just the first find() hit).
+    expect(() =>
+      planProbeTitles(1, [
+        { number: 1, up_to_date_as_of: '2026-02-02' },
+        { number: 1, reserved: 'true', up_to_date_as_of: '2026-02-02' },
+      ]),
+    ).toThrow(/non-boolean reserved/);
+    expect(() =>
+      planProbeTitles(1, [
+        { number: 1, reserved: 'true', up_to_date_as_of: '2026-02-02' },
+        { number: 1, up_to_date_as_of: '2026-02-02' },
+      ]),
+    ).toThrow(/non-boolean reserved/);
+    // A later duplicate can supply the date the first entry lacked.
+    expect(
+      planProbeTitles(1, [
+        { number: 1 },
+        { number: 1, up_to_date_as_of: '2026-02-02', latest_issue_date: null },
+      ]).dates.get(1),
+    ).toBe('2026-02-02');
+    // A null catalog entry fails cleanly, not with a raw TypeError.
+    expect(() =>
+      planProbeTitles(1, [
+        null as unknown as Record<string, unknown>,
+        { number: 1, up_to_date_as_of: '2026-02-02' },
+      ]),
+    ).toThrow(/invalid title number/);
+  });
+
   it('records a missing issue date as that title failure without fetching', async () => {
     const lines: string[] = [];
     let fetched = false;

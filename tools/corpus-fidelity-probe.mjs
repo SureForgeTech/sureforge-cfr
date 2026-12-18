@@ -198,12 +198,47 @@ export function planProbeTitles(selection, catalog, requestedDate) {
     const date = entry?.up_to_date_as_of ?? entry?.latest_issue_date;
     return date === undefined ? null : date;
   };
+  // Wrong-TYPED fields are a contract refusal, like the sync catalog
+  // schema (titlesSchema in src/core/ecfr.ts): a missing field is fine
+  // (active semantics above), but `reserved: "true"` or a numeric date
+  // must fail loudly instead of being planned into a nonsense fetch.
+  const assertEntryTypes = (entry) => {
+    if (
+      'reserved' in entry &&
+      entry.reserved !== undefined &&
+      typeof entry.reserved !== 'boolean'
+    ) {
+      throw new Error(
+        `titles.json entry for title ${entry.number} has a non-boolean reserved flag`,
+      );
+    }
+    for (const field of ['up_to_date_as_of', 'latest_issue_date']) {
+      const value = entry[field];
+      if (value !== undefined && value !== null && typeof value !== 'string') {
+        throw new Error(`titles.json entry for title ${entry.number} has an invalid ${field}`);
+      }
+    }
+  };
   if (selection !== 'all') {
-    const entry = catalog.find((candidate) => candidate.number === selection);
+    // Same catalog hygiene as the all-loop: every entry's number is
+    // validated (a null entry fails cleanly, not with a raw TypeError),
+    // every matching duplicate gets its field types checked, and the
+    // first non-null date among duplicates wins.
+    let date = null;
+    for (const entry of catalog) {
+      if (!Number.isInteger(entry?.number) || entry.number < 1 || entry.number > 50) {
+        throw new Error(
+          `titles.json entry has an invalid title number: ${JSON.stringify(entry?.number)}`,
+        );
+      }
+      if (entry.number !== selection) continue;
+      assertEntryTypes(entry);
+      if (date === null) date = catalogDate(entry);
+    }
     return {
       titles: [selection],
       reserved: [],
-      dates: new Map([[selection, requestedDate ?? catalogDate(entry)]]),
+      dates: new Map([[selection, requestedDate ?? date]]),
     };
   }
   const active = new Set();
@@ -215,6 +250,7 @@ export function planProbeTitles(selection, catalog, requestedDate) {
         `titles.json entry has an invalid title number: ${JSON.stringify(entry?.number)}`,
       );
     }
+    assertEntryTypes(entry);
     const isReserved =
       entry.reserved === true ||
       (entry.reserved === undefined &&
@@ -223,7 +259,10 @@ export function planProbeTitles(selection, catalog, requestedDate) {
     if (isReserved) reservedSet.add(entry.number);
     else {
       active.add(entry.number);
-      if (!dates.has(entry.number)) dates.set(entry.number, requestedDate ?? catalogDate(entry));
+      const date = requestedDate ?? catalogDate(entry);
+      if (!dates.has(entry.number) || (dates.get(entry.number) === null && date !== null)) {
+        dates.set(entry.number, date);
+      }
     }
   }
   // Catalog-level invariants mirror getSyncTitles: an empty active set is

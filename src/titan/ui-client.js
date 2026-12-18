@@ -300,13 +300,48 @@
    * maximal run of valid `%XX` escapes and leave the rest as written, so
    * a stray `%` stays a stray `%` and everything else decodes.
    */
-  function decodeRouteCitation(raw) {
+  function decodeRouteCitation(rawInput) {
+    // A hand-typed form-encoded link uses `+` for a space (minted links
+    // encode it as %20, and a literal %2B still decodes to `+` below).
+    // No legitimate CFR citation contains `+`.
+    const raw = rawInput.replace(/\+/g, ' ');
     try {
       return decodeURIComponent(raw);
     } catch {
       // Fall through to the manual scan below.
     }
     const isHex = (c) => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    // Decode one maximal %XX run byte-sequence greedily: longest valid
+    // UTF-8 prefix first (1-4 escapes), an undecodable byte stays raw.
+    // Decoding the whole run at once would let one bad byte (e.g. %FF)
+    // keep its valid neighbours encoded too.
+    const decodeRun = (run) => {
+      const escapes = [];
+      for (let k = 0; k < run.length; k += 3) escapes.push(run.slice(k, k + 3));
+      let out = '';
+      let at = 0;
+      while (at < escapes.length) {
+        let decoded = null;
+        let used = 0;
+        for (let len = Math.min(4, escapes.length - at); len >= 1; len -= 1) {
+          try {
+            decoded = decodeURIComponent(escapes.slice(at, at + len).join(''));
+            used = len;
+            break;
+          } catch {
+            // Try a shorter prefix.
+          }
+        }
+        if (decoded === null) {
+          out += escapes[at];
+          at += 1;
+        } else {
+          out += decoded;
+          at += used;
+        }
+      }
+      return out;
+    };
     let out = '';
     let i = 0;
     while (i < raw.length) {
@@ -315,12 +350,7 @@
         while (j + 2 < raw.length && raw[j] === '%' && isHex(raw[j + 1]) && isHex(raw[j + 2])) {
           j += 3;
         }
-        const run = raw.slice(i, j);
-        try {
-          out += decodeURIComponent(run);
-        } catch {
-          out += run;
-        }
+        out += decodeRun(raw.slice(i, j));
         i = j;
       } else {
         out += raw[i];
