@@ -1,8 +1,8 @@
 {
   "name": "cfr-free",
   "mcpName": "io.github.SureForgeTech/sureforge-cfr",
-  "version": "0.2.3",
-  "description": "Self-hosted Code of Federal Regulations (CFR) data service: SQLite FTS5 index built from the eCFR API (Title 38 default, multi-title via CFR_TITLES), with an MCP server and HTTP API",
+  "version": "0.2.4",
+  "description": "SureForge CFR indexes all 49 active U.S. CFR titles by default for local search and citation lookup via MCP, CLI, and HTTP.",
   "keywords": [
     "cfr",
     "ecfr",
