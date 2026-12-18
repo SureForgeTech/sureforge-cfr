@@ -12,6 +12,8 @@
  *   npx tsx test/fixtures/retrieval/run.ts holdout
  *   npx tsx test/fixtures/retrieval/run.ts fresh
  *   CFR_INDEX_PATH=/tmp/some-index.sqlite npx tsx test/fixtures/retrieval/run.ts dev
+ *   npx tsx test/fixtures/retrieval/build-multititle-index.ts /tmp/multititle.sqlite
+ *   CFR_INDEX_PATH=/tmp/multititle.sqlite npx tsx test/fixtures/retrieval/run.ts multititle
  *
  * A caller may also hand `evaluateSet` its OWN query list — the SYNTHETIC
  * path. The array bypasses `queriesFor` and is evaluated verbatim, and the
@@ -29,6 +31,7 @@ import { Store } from '../../../src/core/store.js';
 import { DEV_QUERIES, type RetrievalQuery } from './queries.dev.js';
 import { HOLDOUT_QUERIES } from './queries.holdout.js';
 import { FRESH_QUERIES } from './queries.fresh.js';
+import { MULTITITLE_QUERIES } from './queries.multititle.js';
 
 export interface QueryOutcome {
   readonly query: string;
@@ -85,10 +88,19 @@ export interface EvaluationReport {
     readonly noAnswerViolations: number;
   };
   readonly byCategory: Record<string, { readonly queries: number; readonly recallAt5: number }>;
+  /**
+   * Per-title aggregates, present only when at least one evaluated entry
+   * carried a title scope (multi-title sets). Frozen-set reports are
+   * unchanged and carry no byTitle field.
+   */
+  readonly byTitle?: Record<
+    string,
+    { readonly queries: number; readonly recallAt5: number; readonly exactCitationSuccess: number }
+  >;
   readonly outcomes: readonly QueryOutcome[];
 }
 
-export type EvaluationSet = 'dev' | 'holdout' | 'fresh';
+export type EvaluationSet = 'dev' | 'holdout' | 'fresh' | 'multititle';
 
 /**
  * The label a SYNTHETIC run carries. A caller-supplied query list is not
@@ -109,6 +121,7 @@ export const SYNTHETIC_SET: SyntheticSet = 'synthetic';
 export function queriesFor(set: EvaluationSet): readonly RetrievalQuery[] {
   if (set === 'holdout') return HOLDOUT_QUERIES;
   if (set === 'fresh') return FRESH_QUERIES;
+  if (set === 'multititle') return MULTITITLE_QUERIES;
   return DEV_QUERIES;
 }
 
@@ -128,15 +141,25 @@ function median(values: readonly number[]): number {
  * reported as {@link QueryOutcome.latencyMs}.
  */
 export function evaluateQuery(service: CFRService, entry: RetrievalQuery): QueryOutcome {
-  service.search({ query: entry.query, perPage: 5 }); // warm-up, discarded
+  const scoped = {
+    query: entry.query,
+    perPage: 5,
+    ...(entry.title !== undefined ? { title: entry.title } : {}),
+    ...(entry.part !== undefined ? { part: entry.part } : {}),
+  };
+  service.search(scoped); // warm-up, discarded
   const timings: number[] = [];
-  let result = service.search({ query: entry.query, perPage: 5 });
+  let result = service.search(scoped);
   for (let i = 0; i < 2; i += 1) {
     const started = process.hrtime.bigint();
-    result = service.search({ query: entry.query, perPage: 5 });
+    result = service.search(scoped);
     timings.push(Number(process.hrtime.bigint() - started) / 1e6);
   }
-  const top5 = result.hits.slice(0, 5).map((hit) => hit.citation);
+  // Scoped entries key hits by authority (`12:1026.17`); unscoped entries
+  // keep the historical bare-citation keys the frozen sets were scored on.
+  const top5 = result.hits
+    .slice(0, 5)
+    .map((hit) => (entry.title !== undefined ? `${hit.title}:${hit.citation}` : hit.citation));
   const ranks: Record<string, number> = {};
   for (const citation of entry.expected) {
     const index = top5.indexOf(citation);
@@ -200,6 +223,22 @@ export function evaluateSet(
     };
     byCategory[outcome.category] = bucket;
   }
+  const byTitle: EvaluationReport['byTitle'] = entries.some((e) => e.title !== undefined)
+    ? {}
+    : undefined;
+  outcomes.forEach((outcome, index) => {
+    const title = entries[index]?.title;
+    // Denominators match the totals semantics: answerable queries only.
+    if (byTitle === undefined || title === undefined || outcome.expected.length === 0) return;
+    const key = String(title);
+    const existing = byTitle[key];
+    byTitle[key] = {
+      queries: (existing?.queries ?? 0) + 1,
+      recallAt5: (existing?.recallAt5 ?? 0) + (outcome.recallAt5 ? 1 : 0),
+      exactCitationSuccess:
+        (existing?.exactCitationSuccess ?? 0) + (outcome.topHitExpected ? 1 : 0),
+    };
+  });
   const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
   // The provenance pair must describe ONE index state, so both fields come
   // from a SINGLE meta snapshot (one SELECT over the meta table). NOT from
@@ -232,6 +271,7 @@ export function evaluateSet(
       noAnswerViolations: sum(noAnswerCases.map((o) => (o.noAnswerViolation ? 1 : 0))),
     },
     byCategory,
+    ...(byTitle !== undefined ? { byTitle } : {}),
     outcomes,
   };
 }
@@ -277,6 +317,17 @@ export function renderReport(report: EvaluationReport): string {
     const bucket = report.byCategory[category];
     if (bucket === undefined) continue;
     lines.push(`    ${category.padEnd(18)} ${bucket.recallAt5}/${bucket.queries}`);
+  }
+  if (report.byTitle !== undefined) {
+    lines.push('');
+    lines.push('  by title:');
+    for (const title of Object.keys(report.byTitle).sort()) {
+      const bucket = report.byTitle[title];
+      if (bucket === undefined) continue;
+      lines.push(
+        `    title ${title.padEnd(4)} exact ${bucket.exactCitationSuccess}/${bucket.queries} recall@5 ${bucket.recallAt5}/${bucket.queries}`,
+      );
+    }
   }
   lines.push('');
   lines.push('  per query:');
@@ -327,7 +378,9 @@ function readMetaSnapshot(indexPath: string): Map<string, string> {
 if (process.argv[1]?.endsWith('run.ts') || process.argv[1]?.endsWith('run.js')) {
   const requestedSet = process.argv[2];
   const set = (
-    requestedSet === 'holdout' || requestedSet === 'fresh' ? requestedSet : 'dev'
+    requestedSet === 'holdout' || requestedSet === 'fresh' || requestedSet === 'multititle'
+      ? requestedSet
+      : 'dev'
   ) as EvaluationSet;
   const indexPath = process.env['CFR_INDEX_PATH'];
   if (indexPath === undefined) {
