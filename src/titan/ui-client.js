@@ -126,11 +126,8 @@
     50: 'Wildlife and Fisheries',
   };
 
-  function titleOptionLabel(num, label) {
-    const name =
-      typeof label === 'string' && label.trim() !== ''
-        ? label.replace(/^Title\s+\d+\s*[—-]\s*/, '').trim()
-        : CFR_TITLE_NAMES[num] || '';
+  function titleOptionLabel(num) {
+    const name = CFR_TITLE_NAMES[num];
     return name ? 'Title ' + num + ' \u2014 ' + name : 'Title ' + num;
   }
 
@@ -145,7 +142,7 @@
     const opt = document.createElement('option');
     opt.value = value;
     const n = Number(value);
-    opt.textContent = Number.isFinite(n) && n > 0 ? titleOptionLabel(n, null) : 'Title ' + value;
+    opt.textContent = Number.isFinite(n) && n > 0 ? titleOptionLabel(n) : 'Title ' + value;
     select.appendChild(opt);
     select.value = value;
   }
@@ -174,28 +171,35 @@
     if (titlesLoaded) return Promise.resolve(true);
     if (titlesLoading !== null) return titlesLoading;
     titlesLoading = fetch('/health')
-      .then(function (r) {
-        return r.json().then(function (body) {
-          const titles = Array.isArray(body.titles) ? body.titles : [];
-          const opts = [];
-          for (let i = 0; i < titles.length; i += 1) {
-            const num = Number(titles[i] && titles[i].title);
-            if (Number.isFinite(num) && num > 0)
-              opts.push({ title: num, label: titleOptionLabel(num, titles[i].label) });
-          }
-          opts.sort(function (a, b) {
-            return a.title - b.title;
+      .then(function (response) {
+        return response.ok ? response.json() : null;
+      })
+      .then(function (body) {
+        const titles = body && Array.isArray(body.titles) ? body.titles : [];
+        const options = titles
+          .map(function (entry) {
+            return Number(entry && entry.title);
+          })
+          .filter(function (title) {
+            return Number.isInteger(title) && Object.hasOwn(CFR_TITLE_NAMES, title);
+          })
+          .sort(function (a, b) {
+            return a - b;
+          })
+          .map(function (title) {
+            return { title, label: titleOptionLabel(title) };
           });
-          if (opts.length === 0) return false;
-          fillTitleSelect(titleInput, opts, 'All indexed titles');
-          fillTitleSelect(browseTitle, opts, 'Select an indexed title');
-          titlesLoaded = true;
-          return true;
-        });
+        if (!options.length) return false;
+        fillTitleSelect(titleInput, options, 'All indexed titles');
+        fillTitleSelect(browseTitle, options, 'Select an indexed title');
+        titlesLoaded = true;
+        return true;
       })
       .catch(function () {
-        titlesLoading = null;
         return false;
+      })
+      .finally(function () {
+        titlesLoading = null;
       });
     return titlesLoading;
   }
@@ -675,6 +679,7 @@
     chapterInput.value = state.chapter;
     perPageSelect.value = String(state.perPage);
     syncSearchFilters(state);
+    void loadTitleOptions();
     clear(hitsList);
     clear(pager);
     if (state.q === '') {

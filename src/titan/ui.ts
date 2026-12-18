@@ -74,9 +74,9 @@ function shell(demoNotice: string): string {
           <div class="search-primary">
             <label class="search-query" for="q">Search the CFR
               <input id="q" name="q" type="search" autocomplete="off"
-                     placeholder="Search sections, headings, and text" />
+                     placeholder="Try workplace safety or a section number" />
             </label>
-            <button type="submit" class="search-submit">Search</button>
+            <button type="submit">Search</button>
           </div>
           <div class="search-scope-row">
             <label class="search-scope" for="search-title">Title scope

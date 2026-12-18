@@ -89,6 +89,10 @@ class StubNode {
     if (this.onFocus !== null) this.onFocus(this);
   }
 
+  get options(): StubNode[] {
+    return this.childNodes;
+  }
+
   get firstChild(): StubNode | null {
     return this.childNodes[0] ?? null;
   }
@@ -164,7 +168,7 @@ interface Harness {
   flush(): Promise<void>;
 }
 
-function makeHarness(): Harness {
+function makeHarness(trackTitleRequests = false): Harness {
   const elements = new Map<string, StubNode>();
   const calls: PendingCall[] = [];
   const hashListeners: Array<() => void> = [];
@@ -223,6 +227,8 @@ function makeHarness(): Harness {
   };
 
   const fetchStub = (url: string): Promise<unknown> => {
+    if (url === '/health' && !trackTitleRequests)
+      return Promise.resolve({ ok: true, json: async () => ({ titles: [{ title: 38 }] }) });
     let settleResponse!: (response: unknown) => void;
     let failResponse!: (error: Error) => void;
     let settleBody!: (body: unknown) => void;
@@ -584,10 +590,24 @@ describe('UI route ownership (P1-02)', () => {
     expect(harness.element('section-citedby').allText).toBe('');
   });
 
+  it('offers named indexed titles on the initial Search page', async () => {
+    const harness = makeHarness(true);
+    expect(harness.calls[0]?.url).toBe('/health');
+    harness.calls[0]?.respond(true, { titles: [{ title: 48 }, { title: 35 }, { title: 1 }] });
+    await harness.flush();
+    const picker = harness.element('search-title');
+    expect(picker.options.map((option) => option.textContent)).toEqual([
+      'All indexed titles',
+      'Title 1 — General Provisions',
+      'Title 48 — Federal Acquisition Regulations System',
+    ]);
+    expect(picker.value).toBe('');
+  });
+
   it('keeps the selected title and hierarchy while browsing and opening a provision', async () => {
-    const harness = makeHarness();
+    const harness = makeHarness(true);
     await harness.navigate('#/browse');
-    harness.calls[0]?.respond(false, { error: 'invalid_input', message: 'Choose a CFR title' });
+    harness.calls[0]?.respond(true, { titles: [{ title: 48 }] });
     await harness.flush();
     harness.element('browse-title').value = '48';
     harness.element('browse-form').dispatch('submit');
@@ -622,7 +642,7 @@ describe('UI route ownership (P1-02)', () => {
   });
 
   it('on initial visit loads title picker without title-less browse, then descends into a subject group', async () => {
-    const harness = makeHarness();
+    const harness = makeHarness(true);
     await harness.navigate('#/browse');
     // Initial visit: load indexed titles, never send title-less /api/v1/browse.
     expect(harness.calls[0]?.url).toBe('/health');
@@ -695,7 +715,7 @@ describe('UI route ownership (P1-02)', () => {
   });
 
   it('does not let a late browse response push a level into the tree', async () => {
-    const harness = makeHarness();
+    const harness = makeHarness(true);
     await harness.navigate('#/browse');
     harness.calls[0]?.respond(true, {
       titles: [{ title: 38, label: "Title 38 — Pensions, Bonuses, and Veterans' Relief" }],
@@ -891,6 +911,8 @@ describe('UI demo notice and copy label (issue #315)', () => {
     // Browse payloads carry no demo field at all: they must leave the
     // banner standing rather than clear it.
     await harness.navigate('#/browse');
+    harness.element('browse-title').value = '38';
+    harness.element('browse-form').dispatch('submit');
     harness.calls[1]?.respond(true, {
       node: { type: 'chapter', identifier: 'I', label: 'I' },
       path: [],
@@ -1298,7 +1320,7 @@ describe('UI search part title', () => {
 
 describe('browse race reachability (P1-20261021-07 — the race is NOT reachable)', () => {
   it('empties the tree while a browse fetch is pending', async () => {
-    const harness = makeHarness();
+    const harness = makeHarness(true);
     await harness.navigate('#/browse');
     harness.calls[0]?.respond(true, {
       titles: [{ title: 38, label: "Title 38 — Pensions, Bonuses, and Veterans' Relief" }],
@@ -1334,7 +1356,7 @@ describe('browse race reachability (P1-20261021-07 — the race is NOT reachable
   });
 
   it('discards a pending browse fetch when the route is re-rendered', async () => {
-    const harness = makeHarness();
+    const harness = makeHarness(true);
     await harness.navigate('#/browse');
     harness.calls[0]?.respond(true, {
       titles: [{ title: 38, label: "Title 38 — Pensions, Bonuses, and Veterans' Relief" }],
