@@ -9,9 +9,9 @@ import { makeSection, openTempStore } from './helpers.js';
  *
  * Fixture revision is pinned by FIXTURE_ISSUE_DATE: every dated URL and
  * the status issue date must carry it, so a silent fixture drift fails
- * here instead of passing vaguely. Staged independently green: the
- * part-filter cases (`part: '1026'`) land with #301/#362, which widens
- * the part pattern — they are deliberately absent below until then.
+ * here instead of passing vaguely. The part-filter and part-scoped
+ * duplicate cases (#312 finish line) landed with #301's four-digit part
+ * support.
  */
 const FIXTURE_ISSUE_DATE = '2026-01-01';
 
@@ -52,6 +52,17 @@ const temp = openTempStore({
       heading: 'Duplicate in title thirty-eight.',
       text: 'Duplicate citation in title thirty-eight.',
       markdown: 'Duplicate citation in title thirty-eight.',
+    }),
+    // Stored part-scoped key: the same section number published twice in
+    // one title, disambiguated by sync with a ` (part N)` suffix.
+    makeSection({
+      citation: '4.125 (part 4)',
+      title: 38,
+      part: '4',
+      path: '/title:38/chapter:I/part:4/subpart:B',
+      heading: 'Part-scoped duplicate diagnosis.',
+      text: 'Part-scoped duplicate diagnosis text.',
+      markdown: 'Part-scoped duplicate diagnosis text.',
     }),
     makeSection({
       citation: '1.1',
@@ -121,6 +132,39 @@ describe('cross-title citation conformance (offline fixtures)', () => {
     const found = service.search({ query: 'widgets', title: 12 });
     expect(found.total).toBe(1);
     expect(found.hits.map((hit) => `${hit.title}:${hit.citation}`)).toEqual(['12:1026.17']);
+  });
+
+  it('round-trips search→read through a four-digit part filter', () => {
+    const found = service.search({ query: 'Boundary', title: 12, part: '1026' });
+    expect(found.hits.map((hit) => `${hit.title}:${hit.citation}`)).toEqual(['12:1026.17']);
+    // A part the title does not carry narrows the same query to nothing.
+    expect(service.search({ query: 'Boundary', title: 12, part: '9999' }).total).toBe(0);
+    const hit = found.hits[0];
+    const section = service.getSection(hit?.citation ?? '', hit?.title);
+    expect(section.title).toBe(12);
+    expect(section.citation).toBe('1026.17');
+    expect(section.part).toBe('1026');
+    expect(section.text).toContain('Boundary widgets');
+    expect(section.sourceUrlAtIndexDate).toContain(
+      `/on/${FIXTURE_ISSUE_DATE}/title-12/section-1026.17`,
+    );
+  });
+
+  it('round-trips a part-scoped duplicate through search→read with dated identity', () => {
+    const found = service.search({ query: 'Part-scoped duplicate', title: 38 });
+    expect(found.hits.map((hit) => hit.citation)).toContain('4.125 (part 4)');
+    const section = service.getSection('4.125 (part 4)', 38);
+    expect(section.title).toBe(38);
+    expect(section.citation).toBe('4.125 (part 4)');
+    expect(section.text).toContain('Part-scoped duplicate');
+    // Dated identity: the part-scoped key's upstream locator is ambiguous
+    // (the same citation names different texts), so the read carries the
+    // pinned issue date plus an explicit verification gap — never a dated
+    // permalink built from the synthetic label, which would 404 or worse,
+    // point at the sibling provision.
+    expect(section.issueDate).toBe(FIXTURE_ISSUE_DATE);
+    expect(section.sourceUrlAtIndexDate).toBeNull();
+    expect(section.sourceUrlGap).toContain('4.125');
   });
 
   it('fails explicitly when the requested evidence is absent', () => {
