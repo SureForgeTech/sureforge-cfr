@@ -170,7 +170,7 @@
   function loadTitleOptions() {
     if (titlesLoaded) return Promise.resolve(true);
     if (titlesLoading !== null) return titlesLoading;
-    titlesLoading = fetch('/health')
+    titlesLoading = fetch('/ui-titles.json')
       .then(function (response) {
         return response.ok ? response.json() : null;
       })

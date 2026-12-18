@@ -53,6 +53,7 @@ const METRICS_PATH = '/metrics';
 const UI_PATH = '/';
 const UI_JS_PATH = '/ui.js';
 const UI_CSS_PATH = '/ui.css';
+const UI_TITLES_PATH = '/ui-titles.json';
 const PLAYGROUND_PATH = '/playground';
 const VIBE_COMBINE_PATH = '/api/v1/vibe/combine';
 const API_INDEX_PATH = '/api/v1';
@@ -819,6 +820,16 @@ async function dispatch(
   upstreamGate: UpstreamGate,
 ): Promise<void> {
   const pathname = url.pathname;
+  if (pathname === UI_TITLES_PATH) {
+    sendJson(
+      req,
+      res,
+      200,
+      { titles: service.indexedTitles().map((title) => ({ title })) },
+      'no-store',
+    );
+    return;
+  }
   if (pathname === HEALTH_PATH) {
     const diskSnapshot = disk?.() ?? null;
     sendJson(
