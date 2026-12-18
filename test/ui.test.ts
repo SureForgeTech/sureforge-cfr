@@ -782,9 +782,27 @@ describe('UI copy-a-citation (M5 slice 1)', () => {
     const block = harness.element('citation-block');
     expect(block.value).toContain('38 C.F.R. § 4.130');
     expect(block.value).toContain('Schedule of ratings—Mental disorders.');
-    expect(block.value).toContain('issue date 2026-10-16');
+    expect(block.value).toContain('local index issue date 2026-10-16');
+    expect(block.value).toContain('not the annual CFR edition');
+    expect(block.value).not.toContain('STALE');
     // The DATED verification URL — the revision this text came from.
     expect(block.value).toContain('https://www.ecfr.gov/on/2026-10-16/title-38/section-4.130');
+  });
+
+  it('carries a stale notice in the copied block, before the verification link', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.130');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.130', 'Schedule of ratings—Mental disorders.'),
+      indexStale: true,
+    });
+    await harness.flush();
+    const lines = harness.element('citation-block').value.split('\n');
+    const staleAt = lines.findIndex((line) => line.includes('STALE'));
+    const verifyAt = lines.findIndex((line) => line.startsWith('Verify at the indexed revision:'));
+    expect(staleAt).toBeGreaterThanOrEqual(0);
+    expect(verifyAt).toBeGreaterThan(staleAt);
+    expect(harness.element('section-meta').allText).toContain('index stale');
   });
 
   it('states the verification gap when the section has no exact official link', async () => {
@@ -823,7 +841,9 @@ describe('UI copy-a-citation (M5 slice 1)', () => {
 
     const lines = harness.element('citation-block').value.split('\n');
     expect(lines[0]).toBe(display);
-    expect(lines[2]).toBe(`Source: 32 CFR ${citation} (issue date 2026-10-16)`);
+    expect(lines[2]).toBe(
+      `Source: local eCFR copy of 32 CFR ${citation} (local index issue date 2026-10-16) — not the annual CFR edition.`,
+    );
   });
 
   it('warns that image content is not included when the text carries the marker', async () => {
@@ -952,7 +972,9 @@ describe('UI demo notice and copy label (issue #315)', () => {
     expect(liveBlock).toContain('Verify at the indexed revision:');
     const liveLines = liveBlock.split('\n');
     expect(liveLines[0]).toBe('38 C.F.R. § 4.130');
-    expect(liveLines[2]).toBe('Source: 38 CFR 4.130 (issue date 2026-10-16)');
+    expect(liveLines[2]).toBe(
+      'Source: local eCFR copy of 38 CFR 4.130 (local index issue date 2026-10-16) — not the annual CFR edition.',
+    );
     expect(liveLines[3]).toBe(
       'Verify at the indexed revision: https://www.ecfr.gov/on/2026-10-16/title-38/section-4.130',
     );

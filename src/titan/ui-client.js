@@ -1162,9 +1162,26 @@
     if (typeof section.heading === 'string' && section.heading !== '') {
       lines.push(section.heading);
     }
+    // The source label names what this text IS: the local index's copy of
+    // the eCFR as of its issue date — not the annual CFR edition, whose
+    // text can differ. A copied citation must not blur the two.
     lines.push(
-      'Source: ' + authority + ' ' + citation + ' (issue date ' + String(section.issueDate) + ')',
+      'Source: local eCFR copy of ' +
+        authority +
+        ' ' +
+        citation +
+        ' (local index issue date ' +
+        String(section.issueDate) +
+        ') — not the annual CFR edition.',
     );
+    if (section.indexStale === true) {
+      // Stale text is a limitation like the demo/image ones below: it
+      // goes in the copied block BEFORE the verification link, so a
+      // copied citation can never shed the warning and keep the link.
+      lines.push(
+        'NOTE: STALE COPY — this local index is older than its freshness window, so this text may not be the current regulation; verify against the current eCFR before relying on this citation.',
+      );
+    }
     // The demo limitation goes BEFORE the verification link, so a copied
     // citation cannot carry a link that makes an abbreviated excerpt read
     // like sourced verbatim text.
