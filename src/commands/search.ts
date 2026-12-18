@@ -43,7 +43,12 @@ export async function runSearchCommand(
   query: string,
   options: SearchOptions = {},
 ): Promise<SearchResponse> {
-  const store = options.demo === true ? openDemoStore() : Store.open(config.indexPath);
+  // Startup open (issue #383): adopt a supported older schema in place;
+  // see runMcpCommand. Demo mode never touches the on-disk index.
+  const store =
+    options.demo === true
+      ? openDemoStore()
+      : Store.open(config.indexPath, { allowSchemaUpgrade: true });
   try {
     if (options.demo !== true) {
       await ensureIndex(store, config, logger);
