@@ -53,8 +53,9 @@ const temp = openTempStore({
       text: 'Duplicate citation in title thirty-eight.',
       markdown: 'Duplicate citation in title thirty-eight.',
     }),
-    // Stored part-scoped key: the same section number published twice in
-    // one title, disambiguated by sync with a ` (part N)` suffix.
+    // Stored part-scoped key shape: sync suffixes ` (part N)` onto a
+    // citation published twice in one title (here paired with the plain
+    // record so both read paths stay pinned side by side).
     makeSection({
       citation: '4.125 (part 4)',
       title: 38,
@@ -152,8 +153,9 @@ describe('cross-title citation conformance (offline fixtures)', () => {
 
   it('round-trips a part-scoped duplicate through search→read with dated identity', () => {
     const found = service.search({ query: 'Part-scoped duplicate', title: 38 });
-    expect(found.hits.map((hit) => hit.citation)).toContain('4.125 (part 4)');
-    const section = service.getSection('4.125 (part 4)', 38);
+    const hit = found.hits.find((candidate) => candidate.citation === '4.125 (part 4)');
+    expect(hit).toBeDefined();
+    const section = service.getSection(hit?.citation ?? '', hit?.title);
     expect(section.title).toBe(38);
     expect(section.citation).toBe('4.125 (part 4)');
     expect(section.text).toContain('Part-scoped duplicate');
@@ -163,8 +165,9 @@ describe('cross-title citation conformance (offline fixtures)', () => {
     // permalink built from the synthetic label, which would 404 or worse,
     // point at the sibling provision.
     expect(section.issueDate).toBe(FIXTURE_ISSUE_DATE);
+    expect(section.sourceUrl).toBeNull();
     expect(section.sourceUrlAtIndexDate).toBeNull();
-    expect(section.sourceUrlGap).toContain('4.125');
+    expect(section.sourceUrlGap).toContain('no exact official link');
   });
 
   it('fails explicitly when the requested evidence is absent', () => {
