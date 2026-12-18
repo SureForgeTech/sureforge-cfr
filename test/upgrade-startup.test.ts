@@ -353,6 +353,32 @@ describe('upgrade startup (issue #383)', () => {
     }
   });
 
+  it('repairs a legacy interrupted adoption that left an empty edge table', () => {
+    const v1 = makeV1File();
+    try {
+      // The pre-fix interrupted state: SCHEMA_SQL had already created the
+      // empty v3-shaped edge table, then the process died before adopting.
+      const raw = new DatabaseSync(v1.file);
+      raw.exec(`
+        CREATE TABLE section_references (
+          citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+          citing_title INTEGER NOT NULL DEFAULT 38,
+          cited_citation TEXT NOT NULL,
+          PRIMARY KEY (citing_id, cited_citation)
+        ) WITHOUT ROWID;
+      `);
+      raw.close();
+      const store = Store.open(v1.file, { allowSchemaUpgrade: true });
+      try {
+        expect(store.citedBy('4.125')).toEqual(['4.130']);
+      } finally {
+        store.close();
+      }
+    } finally {
+      v1.cleanup();
+    }
+  });
+
   it('a refused strict open leaves a schema-1 file byte-identical and unmigrated', () => {
     const v1 = makeV1File();
     try {

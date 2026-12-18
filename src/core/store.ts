@@ -617,8 +617,20 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
       // empty citedBy/citationSupport answers indefinitely (nothing repairs
       // them at startup — ensureIndex sees matching rows + fresh meta).
       // Rebuild the edges from the preserved row texts with the same
-      // extractReferences pass the rebuild path uses.
-      if (!hadEdges) backfillReferenceEdges(db);
+      // extractReferences pass the rebuild path uses. The empty-table arm
+      // also repairs a legacy interrupted adoption (pre-fix code created
+      // the empty table outside any transaction, then died).
+      const edgeCount = hadEdges
+        ? Number(
+            (
+              db.prepare('SELECT count(*) AS n FROM section_references').get() as Record<
+                string,
+                unknown
+              >
+            )['n'] ?? 0,
+          )
+        : 0;
+      if (!hadEdges || edgeCount === 0) backfillReferenceEdges(db);
       db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
       db.exec('COMMIT');
     } catch (error) {
@@ -904,6 +916,10 @@ function openDatabase(filePath: string, options: StoreOpenOptions): DatabaseSync
     // call SQL functions on our behalf, so the schema is not trusted. Set
     // before anything reads it.
     db.exec('PRAGMA trusted_schema = OFF');
+    // Wait for a concurrent writer (e.g. a second sync) instead of failing
+    // instantly with a cryptic SQLITE_BUSY — set before the first schema
+    // read below, so racing launches serialize instead of failing locked.
+    db.exec(`PRAGMA busy_timeout = ${options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS}`);
     refuseForeignDatabase(db);
     if (!readOnly && onDisk) tightenPermissions(filePath, 'file');
     // No journal-mode conversion here: it rewrites the file header, so it
@@ -914,9 +930,6 @@ function openDatabase(filePath: string, options: StoreOpenOptions): DatabaseSync
     // section_references ON DELETE CASCADE wipe depends on it — never let
     // that hinge on a driver default).
     db.exec('PRAGMA foreign_keys = ON');
-    // Wait for a concurrent writer (e.g. a second sync) instead of failing
-    // instantly with a cryptic SQLITE_BUSY.
-    db.exec(`PRAGMA busy_timeout = ${options.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS}`);
     assertQuickCheck(db);
     if (readOnly) {
       ensureReadOnlySchemaVersion(db);
