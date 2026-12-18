@@ -278,21 +278,35 @@
    * arrived, so a link with a stray `%` still opens. A malformed date is
    * ignored (no mismatch notice), never fatal.
    */
+  function isCalendarDate(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (match === null) return false;
+    const parsed = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+    return (
+      parsed.getUTCFullYear() === Number(match[1]) &&
+      parsed.getUTCMonth() === Number(match[2]) - 1 &&
+      parsed.getUTCDate() === Number(match[3])
+    );
+  }
+
   function parseSectionRoute(hash) {
     const rest = hash.slice(SECTION_ROUTE_PREFIX.length);
     const splitAt = rest.indexOf('?');
-    const raw = splitAt === -1 ? rest : rest.slice(0, splitAt);
+    // Only a `?` that actually carries a `date` parameter splits the
+    // route: a hand-typed old link like `#/section/4.125?foo` keeps its
+    // historical reading (the whole remainder is the citation).
+    const params = splitAt === -1 ? null : new URLSearchParams(rest.slice(splitAt + 1));
+    const wanted = params === null ? null : params.get('date');
+    const raw = wanted === null ? rest : rest.slice(0, splitAt);
     let citation;
     try {
       citation = decodeURIComponent(raw);
     } catch {
       citation = raw;
     }
-    let linkDate = null;
-    if (splitAt !== -1) {
-      const wanted = new URLSearchParams(rest.slice(splitAt + 1)).get('date');
-      if (wanted !== null && /^\d{4}-\d{2}-\d{2}$/.test(wanted)) linkDate = wanted;
-    }
+    // A date-shaped but impossible calendar date (2026-13-40) is ignored
+    // like any malformed date — never offered as a dated eCFR link.
+    const linkDate = wanted !== null && isCalendarDate(wanted) ? wanted : null;
     return { view: 'section', citation: citation, linkDate: linkDate };
   }
 
@@ -999,9 +1013,7 @@
     const hash =
       '#/section/' +
       encodeURIComponent(String(section.title) + ' CFR ' + String(section.citation)) +
-      (/^\d{4}-\d{2}-\d{2}$/.test(String(section.issueDate))
-        ? '?date=' + String(section.issueDate)
-        : '');
+      (isCalendarDate(String(section.issueDate)) ? '?date=' + String(section.issueDate) : '');
     const loc = window.location;
     const base =
       typeof loc.origin === 'string' && loc.origin !== ''
@@ -1021,11 +1033,18 @@
    */
   function fillDateMismatch(section, linkDate) {
     if (sectionDateMismatch === null) return;
+    const issueDate = String(section.issueDate);
+    if (linkDate === null || linkDate === issueDate) {
+      clear(sectionDateMismatch);
+      sectionDateMismatch.textContent = '';
+      sectionDateMismatch.hidden = true;
+      return;
+    }
+    // Unhide BEFORE populating (the applyDemoNotice pattern), so the
+    // role="status" region announces the mismatch when it appears.
+    sectionDateMismatch.hidden = false;
     clear(sectionDateMismatch);
     sectionDateMismatch.textContent = '';
-    sectionDateMismatch.hidden = true;
-    const issueDate = String(section.issueDate);
-    if (linkDate === null || linkDate === issueDate) return;
     sectionDateMismatch.appendChild(
       document.createTextNode(
         'This link was recorded for ' +
@@ -1053,7 +1072,6 @@
         document.createTextNode('No exact dated eCFR link is known for this provision.'),
       );
     }
-    sectionDateMismatch.hidden = false;
   }
 
   function fillCitationBlock(section) {

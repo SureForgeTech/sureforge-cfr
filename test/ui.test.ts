@@ -192,6 +192,8 @@ function makeHarness(trackTitleRequests = false): Harness {
 
   const location = {
     current: '',
+    origin: 'https://cfr.example',
+    pathname: '/',
     get hash(): string {
       return location.current;
     },
@@ -1700,7 +1702,7 @@ describe('UI shareable provision link (issue #369)', () => {
     harness.calls[0]?.respond(true, farBody('2026-01-01'));
     await harness.flush();
     expect(harness.calls[0]?.url).toContain(encodeURIComponent('48 CFR 52.219-9'));
-    expect(harness.element('section-link').value).toBe(FAR_LINK);
+    expect(harness.element('section-link').value).toBe('https://cfr.example/' + FAR_LINK);
     expect(harness.element('section-date-mismatch').hidden).toBe(true);
   });
 
@@ -1720,7 +1722,7 @@ describe('UI shareable provision link (issue #369)', () => {
     expect(anchor?.href).toBe('https://www.ecfr.gov/on/2026-01-01/title-48/section-52.219-9');
     expect(anchor?.href).not.toContain('#/section');
     expect(harness.element('section-link').value).toBe(
-      '#/section/48%20CFR%2052.219-9?date=2026-06-01',
+      'https://cfr.example/#/section/48%20CFR%2052.219-9?date=2026-06-01',
     );
   });
 
@@ -1730,7 +1732,7 @@ describe('UI shareable provision link (issue #369)', () => {
     harness.calls[0]?.respond(true, {
       ...sectionBody('4.125 (part 4)', 'Diagnosis of mental disorders.'),
       issueDate: '2026-01-01',
-      sourceUrlAtIndexDate: undefined,
+      sourceUrlAtIndexDate: null,
       sourceUrlGap: 'no exact official link for this part-qualified record',
     });
     await harness.flush();
@@ -1753,7 +1755,7 @@ describe('UI shareable provision link (issue #369)', () => {
     expect(harness.element('section-heading').textContent).toBe('Schedule of ratings.');
     expect(harness.element('section-date-mismatch').hidden).toBe(true);
     expect(harness.element('section-link').value).toBe(
-      '#/section/38%20CFR%204.130?date=2026-10-16',
+      'https://cfr.example/#/section/38%20CFR%204.130?date=2026-10-16',
     );
   });
 
@@ -1773,6 +1775,23 @@ describe('UI shareable provision link (issue #369)', () => {
     harness.calls[0]?.respond(false, { message: 'no such provision' });
     await harness.flush();
     expect(harness.element('section-error').textContent).toContain('4.125%zz');
+  });
+
+  it('ignores an impossible calendar date instead of minting a dated link', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/48%20CFR%2052.219-9?date=2026-13-40');
+    harness.calls[0]?.respond(true, farBody('2026-01-01'));
+    await harness.flush();
+    expect(harness.element('section-date-mismatch').hidden).toBe(true);
+  });
+
+  it('keeps the historical reading of a hand-typed suffix with no date parameter', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125?foo');
+    expect(harness.calls[0]?.url).toContain(encodeURIComponent('4.125?foo'));
+    harness.calls[0]?.respond(false, { message: 'no such provision' });
+    await harness.flush();
+    expect(harness.element('section-error').textContent).toContain('4.125?foo');
   });
 
   it('reopens the same link in a fresh tab and after Back/Forward', async () => {
