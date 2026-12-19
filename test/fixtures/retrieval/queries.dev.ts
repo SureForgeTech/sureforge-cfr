@@ -51,8 +51,10 @@ export interface RetrievalQuery {
   /**
    * Optional search scope (multi-title sets only): passed through to the
    * service search when set. Scoped expectations are keyed
-   * `"<title>:<citation>"` so a hit in the wrong authority never counts.
-   * The frozen sets leave both unset and keep bare-citation matching.
+   * `"<title>:<citation>"` so a hit in the wrong authority never counts;
+   * either field alone triggers qualified keys. Per-title aggregates
+   * (`byTitle`) key on `title` only. The frozen sets leave both unset
+   * and keep bare-citation matching.
    */
   readonly title?: number;
   readonly part?: string;

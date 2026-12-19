@@ -94,6 +94,9 @@ export function seedMultititleIndex(store: Store): void {
     store.setMeta(`title.${title}.synced_at`, new Date().toISOString());
     store.setMeta(`title.${title}.corpus_hash`, corpusHash(store.snapshotTextHashes(title)));
   }
+  // Legacy global receipt, mirroring production semantics (a Title 38
+  // rebuild writes the legacy keys): this is what runner provenance reads.
+  store.setMeta('corpus_hash', corpusHash(store.snapshotTextHashes(38)));
 }
 
 const SOURCE_DATE = MULTITITLE_FIXTURE_DATE;

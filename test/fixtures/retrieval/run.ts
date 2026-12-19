@@ -141,25 +141,26 @@ function median(values: readonly number[]): number {
  * reported as {@link QueryOutcome.latencyMs}.
  */
 export function evaluateQuery(service: CFRService, entry: RetrievalQuery): QueryOutcome {
-  const scoped = {
+  const searchScope = {
     query: entry.query,
     perPage: 5,
     ...(entry.title !== undefined ? { title: entry.title } : {}),
     ...(entry.part !== undefined ? { part: entry.part } : {}),
   };
-  service.search(scoped); // warm-up, discarded
+  service.search(searchScope); // warm-up, discarded
   const timings: number[] = [];
-  let result = service.search(scoped);
+  let result = service.search(searchScope);
   for (let i = 0; i < 2; i += 1) {
     const started = process.hrtime.bigint();
-    result = service.search(scoped);
+    result = service.search(searchScope);
     timings.push(Number(process.hrtime.bigint() - started) / 1e6);
   }
   // Scoped entries key hits by authority (`12:1026.17`); unscoped entries
   // keep the historical bare-citation keys the frozen sets were scored on.
+  const scoped = entry.title !== undefined || entry.part !== undefined;
   const top5 = result.hits
     .slice(0, 5)
-    .map((hit) => (entry.title !== undefined ? `${hit.title}:${hit.citation}` : hit.citation));
+    .map((hit) => (scoped ? `${hit.title}:${hit.citation}` : hit.citation));
   const ranks: Record<string, number> = {};
   for (const citation of entry.expected) {
     const index = top5.indexOf(citation);
@@ -184,6 +185,32 @@ export function evaluateQuery(service: CFRService, entry: RetrievalQuery): Query
 /** Whether the caller named a frozen set rather than passing its queries. */
 function isEvaluationSet(value: EvaluationSet | readonly RetrievalQuery[]): value is EvaluationSet {
   return typeof value === 'string';
+}
+
+/**
+ * Per-title aggregates over answerable scoped entries (denominators match
+ * the totals semantics). Returns undefined when no entry carries a title,
+ * or when no scoped entry is answerable — a degenerate empty section
+ * must never render.
+ */
+function aggregateByTitle(
+  entries: readonly RetrievalQuery[],
+  outcomes: readonly QueryOutcome[],
+): EvaluationReport['byTitle'] {
+  const byTitle: NonNullable<EvaluationReport['byTitle']> = {};
+  outcomes.forEach((outcome, index) => {
+    const title = entries[index]?.title;
+    if (title === undefined || outcome.expected.length === 0) return;
+    const key = String(title);
+    const existing = byTitle[key];
+    byTitle[key] = {
+      queries: (existing?.queries ?? 0) + 1,
+      recallAt5: (existing?.recallAt5 ?? 0) + (outcome.recallAt5 ? 1 : 0),
+      exactCitationSuccess:
+        (existing?.exactCitationSuccess ?? 0) + (outcome.topHitExpected ? 1 : 0),
+    };
+  });
+  return Object.keys(byTitle).length > 0 ? byTitle : undefined;
 }
 
 /**
@@ -223,22 +250,7 @@ export function evaluateSet(
     };
     byCategory[outcome.category] = bucket;
   }
-  const byTitle: EvaluationReport['byTitle'] = entries.some((e) => e.title !== undefined)
-    ? {}
-    : undefined;
-  outcomes.forEach((outcome, index) => {
-    const title = entries[index]?.title;
-    // Denominators match the totals semantics: answerable queries only.
-    if (byTitle === undefined || title === undefined || outcome.expected.length === 0) return;
-    const key = String(title);
-    const existing = byTitle[key];
-    byTitle[key] = {
-      queries: (existing?.queries ?? 0) + 1,
-      recallAt5: (existing?.recallAt5 ?? 0) + (outcome.recallAt5 ? 1 : 0),
-      exactCitationSuccess:
-        (existing?.exactCitationSuccess ?? 0) + (outcome.topHitExpected ? 1 : 0),
-    };
-  });
+  const byTitleFinal = aggregateByTitle(entries, outcomes);
   const sum = (values: readonly number[]): number => values.reduce((a, b) => a + b, 0);
   // The provenance pair must describe ONE index state, so both fields come
   // from a SINGLE meta snapshot (one SELECT over the meta table). NOT from
@@ -271,7 +283,7 @@ export function evaluateSet(
       noAnswerViolations: sum(noAnswerCases.map((o) => (o.noAnswerViolation ? 1 : 0))),
     },
     byCategory,
-    ...(byTitle !== undefined ? { byTitle } : {}),
+    ...(byTitleFinal !== undefined ? { byTitle: byTitleFinal } : {}),
     outcomes,
   };
 }

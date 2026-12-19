@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { CFRService } from '../src/core/service.js';
+import { corpusHash } from '../src/core/changes.js';
 import { Store } from '../src/core/store.js';
 import { evaluateQuery, evaluateSet } from './fixtures/retrieval/run.js';
 import {
@@ -64,7 +65,59 @@ describe('multi-title retrieval set (offline fixtures, issue #358)', () => {
     expect(report.totals.answerable).toBe(MULTITITLE_QUERIES.length - 1);
     expect(Object.keys(report.byTitle ?? {}).sort()).toEqual(['12', '32', '38', '48']);
     expect(report.byTitle?.['48']?.recallAt5).toBe(1);
-    expect(report.byTitle?.['12']?.queries).toBeGreaterThanOrEqual(3);
+    // Answerable-only denominators: Title 12 has exactly 3 scoped
+    // answerable queries (the absent case does not inflate the count).
+    expect(report.byTitle?.['12']?.queries).toBe(3);
+    expect(report.byTitle?.['32']?.queries).toBe(3);
+  });
+
+  it('the part filter actually narrows (wrong part finds nothing)', () => {
+    const wrongPart = evaluateQuery(service, {
+      query: 'open-end credit',
+      category: 'natural-phrasing',
+      title: 12,
+      part: '9999',
+      expected: ['12:1026.17'],
+      rationale: 'discriminating probe for part passthrough',
+      sourceDate: '2026-01-01',
+      adjudication: 'provisional',
+    });
+    expect(wrongPart.topHitExpected).toBe(false);
+    expect(wrongPart.recallAt5).toBe(false);
+  });
+
+  it('keys part-only scoped hits by authority too', () => {
+    const outcome = evaluateQuery(service, {
+      query: 'open-end credit',
+      category: 'natural-phrasing',
+      part: '1026',
+      expected: ['12:1026.17'],
+      rationale: 'part-only scope still keys hits by title',
+      sourceDate: '2026-01-01',
+      adjudication: 'provisional',
+    });
+    expect(outcome.top5[0]).toBe('12:1026.17');
+    expect(outcome.topHitExpected).toBe(true);
+  });
+
+  it('omits byTitle entirely when no scoped query is answerable', () => {
+    const report2 = evaluateSet(service, [
+      {
+        query: 'nonexistent zizzleplum topic',
+        category: 'no-answer',
+        title: 12,
+        expected: [],
+        rationale: 'degenerate scoped set',
+        sourceDate: '2026-01-01',
+        adjudication: 'provisional',
+      },
+    ]);
+    expect(report2.byTitle).toBeUndefined();
+  });
+
+  it('reports the fixture corpus receipt in provenance', () => {
+    expect(report.provenance.indexCorpusHash).toBe(corpusHash(temp.store.snapshotTextHashes(38)));
+    expect(report.provenance.indexCorpusHash).not.toBe('unknown');
   });
 
   it('keeps unscoped entries on the historical bare-citation outcome shape', () => {
