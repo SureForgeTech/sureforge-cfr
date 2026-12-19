@@ -24,7 +24,13 @@ the full-corpus measurements tracked in #307.
 - **Snapshot file size:** 40,960 bytes (SQLite page floor at this
   scale; dominated by fixed schema/FTS pages, not content).
 
-Process: build the snapshot, point `CFR_INDEX_PATH` at it with
+Process: build the snapshot with the builder, then seed per-title
+browse structures into its meta (`title.12.structure_json` and
+`title.38.structure_json`: minimal title→chapter→part→section node
+trees matching the fixture sections — the builder alone stores only
+`structure_json: '{}'` per title entries, and `service.browse`
+requires a parseable per-title structure, without which browse
+answers 404). Point `CFR_INDEX_PATH` at it with
 `CFR_TITLES=38,12,32,48` and `CFR_AUTO_SYNC=0`, start `serve`, wait
 for `/health`, then take median-of-5 timings per read.
 
@@ -60,7 +66,8 @@ Browser-facing (GET only, from `src/titan/http-server.ts`):
   the pilot can leave them unlinked (they are not part of the reader
   journey above). Nothing in the preview needs local-only file
   operations: no export/download-to-disk, no MCP stdio, no sync
-  endpoint. All state lives in the one snapshot file.
+  endpoint. Served state is the snapshot file plus its WAL sidecars
+  (`-wal`/`-shm`) while the server runs it read-write.
 
 ## Stale-data and refresh-failure rehearsal
 
@@ -70,7 +77,7 @@ Two fixture mutations of a snapshot copy, served with
 1. **Stale title:** Title 48's `synced_at` aged to 2000-01-01.
    `/health` reported top-level `status: "stale"`,
    `titles[title=48].stale: true` with its issue date and receipt
-   intact, other titles `ready` — and search in Title 48 still
+   intact, other titles `stale: false` — and search in Title 48 still
    answered (200). The preview keeps serving last-good data and names
    the stale title instead of failing or silently presenting it as
    current.
@@ -90,9 +97,12 @@ Two fixture mutations of a snapshot copy, served with
 - **Publish step:** build the next snapshot offline (sync into a
   fresh index file, or `cfr-free export` a standalone copy — export
   copies are the immutable-snapshot format `verify` and snapshot
-  comparison read), then atomically replace the served file and
-  restart (or point the next process at the new path). Never publish
-  a live WAL database directory by copying files individually.
+  comparison read). Stop the serving process (or start the next one
+  on the new path — the doc's alternative), then atomically replace
+  the served file, clearing any stale `-wal`/`-shm` sidecars from the
+  previous snapshot, and restart. Never publish a live WAL database
+  directory by copying files individually, and never rename over the
+  file while the old process still holds it open.
 - **Rollback:** keep the previous snapshot file; rolling back is
   repointing `CFR_INDEX_PATH` at it and restarting. Its per-title
   receipts in `/health` will differ — that difference is the rollback
