@@ -121,6 +121,7 @@ flowchart LR
     ECFR["eCFR versioner API<br/>src/core/ecfr.ts"]
     SYNC["sync pipeline<br/>src/core/sync.ts"]
     CLI --> SVC
+    CLI --> SYNC
     MCP --> SVC
     HTTP --> SVC
     SVC --> STORE
@@ -603,7 +604,8 @@ flowchart TD
     Z -->|"yes"| DM["open demo store<br/>no on-disk index, no ensureIndex"]
     Z -->|"no"| B["Open index<br/>adopt older schema in place, transactional"]
     DM --> S
-    B --> C{"index empty?"}
+    B --> R["Repair current-version objects if needed<br/>edges + FTS, startup opens only"]
+    R --> C{"index empty?"}
     C -->|"yes"| D{"auto-sync on?"}
     D -->|"no"| E["exit 3: run cfr-free sync first"]
     D -->|"yes"| F["sync configured titles"]
