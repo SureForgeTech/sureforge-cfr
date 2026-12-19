@@ -1,8 +1,9 @@
 # First 10 minutes with cfr-free
 
 From “I want to look something up in the Code of Federal Regulations” to “I
-have a ranked hit and the provision text behind it” (walking through Title 38,
-the default title; set `CFR_TITLES` on `main` to index additional CFR titles).
+have a ranked hit and the provision text behind it” (walking through Title 38
+as the example; by default sync indexes every active title — set `CFR_TITLES`
+to scope it down).
 
 This is a path, not a reference: the [README](../README.md) stays the canonical
 document for options, configuration, the API contract and the MCP tools. The
@@ -41,18 +42,19 @@ Three things the README records, kept here so they are not lost along the way:
   leaves a command on PATH that does not run (measured; the README has the
   details). Use `npx`, a project-local install, the npm route or Docker.
 - **The routes are not all the same version of the tool**: npm gives the
-  latest **published** release (`0.2.2`, checked 2026-12-11, which covers
-  Title 38), the GitHub route compiles the default branch (`0.2.3` at this
-  commit, including multi-title sync, search, section reads, and export via
-  `CFR_TITLES`), a checkout runs the tree you have, and the Docker image
-  carries whatever its tag was built from. The differences are small today,
-  but a step's output can differ from the examples below.
+  latest **published** release (`0.2.5`, checked 2026-12-19, which syncs every
+  active title by default), the GitHub route compiles the default branch
+  (the version in that tree's `package.json`, including multi-title sync,
+  search, section reads, and export via `CFR_TITLES`), a checkout runs the
+  tree you have, and the Docker image carries whatever its tag was built
+  from. A step's output can differ from the examples below when the version
+  you run differs from the one quoted here.
 
 **The rest of this guide uses the npm route** (`npx -y cfr-free`), because it
 needs neither a compiler nor a checkout:
 
 ```bash
-npx -y cfr-free version    # -> 0.2.2   (the latest published release)
+npx -y cfr-free version    # prints the latest published release's version
 ```
 
 If you took another route, every step below still applies — swap `npx -y cfr-free`
@@ -67,13 +69,15 @@ README’s [Docker section](../README.md#docker).
 npx -y cfr-free sync
 ```
 
-This is the step that downloads the corpus: it pulls Title 38 by default (or
-the comma-separated CFR titles 1–50 named in `CFR_TITLES` on `main`, such as
-`CFR_TITLES=38,32`) from the
+This is the step that downloads the corpus: it pulls every active title by
+default (or the comma-separated CFR titles 1–50 named in `CFR_TITLES`, such
+as `CFR_TITLES=38,32`, to scope it down) from the
 [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1) and writes one
 SQLite file — `~/.cfr-free/index.sqlite` by default (`CFR_INDEX_PATH` moves
-it; see [Configuration](../README.md#configuration)). The README records the
-transfer as ~2–3 MB and about 5 s on the maintainer’s machine.
+it; see [Configuration](../README.md#configuration)). How long that takes
+depends on the title set and your network; scoped to one title it is a
+single-digit-seconds fetch on a typical connection, and the full-catalog
+measurement is tracked on issue #307.
 
 The command writes one line to stdout:
 
@@ -147,8 +151,9 @@ then ask it what it has:
 curl -s http://127.0.0.1:8787/health
 ```
 
-`status` is the **server’s** health — `ok` means the HTTP surface is up, and
-says nothing about the index. The index’s own condition is in the other
+`status` is the readiness verdict — `ready`, `stale`, `degraded`
+(structure drift) or `empty`, computed from the index (see `service.health()`),
+not a bare up/down. The index’s own condition is in the other
 fields: `issueDate`, `syncedAt`, `sections`, `appendices`, `stale`,
 `maxAgeDays`, `parserVersion`, `structureDrift`, `lastChanges` and
 `corpusHash` (plus `diskFree`/`diskTotal` where the platform provides them).
@@ -237,7 +242,7 @@ the same block the web UI’s copy button fills in:
 ```text
 38 C.F.R. § 3.310
 Disabilities that are proximately due to, or aggravated by, service-connected disease or injury.
-Source: 38 CFR 3.310 (issue date 2026-10-27)
+Source: local eCFR copy of 38 CFR 3.310 (local index issue date 2026-10-27) — not the annual CFR edition.
 Verify at the indexed revision: https://www.ecfr.gov/on/2026-10-27/title-38/section-3.310
 ```
 
@@ -279,8 +284,9 @@ The README’s [exit codes](../README.md#exit-codes) table is the full list.
 
 ## What this guide does not claim
 
-- **No timings.** The ~2–3 MB and ~5 s figures are the README’s, from the
-  maintainer’s machine; your network decides.
+- **No timings.** Sync fetches every active title by default, so duration
+  and transfer size depend on the title scope and your network; scoped to
+  Title 38 it is a few MB and a few seconds on a typical connection.
 - **No usability testing.** Neither this guide nor the routes it lists were
   tested with people. The README’s
   [smoke checklist](../README.md#verify-the-install-smoke-checklist) ran its
