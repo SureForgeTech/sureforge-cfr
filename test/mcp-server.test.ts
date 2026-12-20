@@ -76,6 +76,7 @@ describe('MCP server (in-memory transport)', () => {
       'browse_title38',
       'compare_snapshots',
       'get_section',
+      'get_sections',
       'health',
       'index_status',
       'list_parts',
@@ -1064,6 +1065,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       const args: Record<string, Record<string, unknown>> = {
         search_regulations: { query: 'mental disorder' },
         get_section: { citation: '4.130' },
+        get_sections: { citations: ['4.130'] },
         browse_title38: {},
         index_status: {},
         health: {},
@@ -1113,6 +1115,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
         'diff_issues',
         'get_section',
         'get_section_at',
+        'get_sections',
         'health',
         'index_status',
         'list_parts',
@@ -1133,7 +1136,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
     try {
       const names = (await withoutClient.client.listTools()).tools.map((tool) => tool.name);
       expect(names).not.toContain('diff_issues');
-      expect(names).toHaveLength(8);
+      expect(names).toHaveLength(9);
     } finally {
       await withoutClient.close();
     }
@@ -1448,6 +1451,7 @@ describe('MCP redline tool (ecfr injected)', () => {
         'diff_issues',
         'get_section',
         'get_section_at',
+        'get_sections',
         'health',
         'index_status',
         'list_parts',
@@ -1469,7 +1473,7 @@ describe('MCP redline tool (ecfr injected)', () => {
       const names = (await withoutClient.client.listTools()).tools.map((tool) => tool.name);
       expect(names).not.toContain('redline');
       expect(names).not.toContain('diff_issues');
-      expect(names).toHaveLength(8);
+      expect(names).toHaveLength(9);
     } finally {
       await withoutClient.close();
     }
@@ -1680,12 +1684,13 @@ describe('MCP surface contracts', () => {
           { from_date: '2026-01-01', to_date: '2026-06-01', citation: '4.125' },
           'internal server error',
         ],
+        ['get_sections', { citations: ['4.125'] }, 'internal server error'],
       ];
       // The list must cover every registered tool, or the contract is only
       // proven for the ones it names.
       const listed = (await probe.client.listTools()).tools.map((tool) => tool.name).sort();
       expect(calls.map(([name]) => name).sort()).toEqual(listed);
-      expect(listed).toHaveLength(11);
+      expect(listed).toHaveLength(12);
       for (const [name, args, expected] of calls) {
         const result = (await probe.client.callTool({ name, arguments: args })) as ToolCallResult;
         expect(result.isError, name).toBe(true);

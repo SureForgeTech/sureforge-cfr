@@ -443,6 +443,67 @@ paths:
           required: false
           description: 'The CFR title to read within — a title number (e.g. 32). If omitted, the read uses the title named in the citation or resolves a unique match across the index. An ambiguous bare citation returns 400 invalid_input. A miss returns 404 not_found. The value `all` is reserved for searches.'
           schema: { type: string, pattern: '^([1-9]|[1-4][0-9]|50)$' }
+  /api/v1/sections/batch:
+    # source: src/titan/http-server.ts#dispatch (router), handleSectionsBatch
+    get:
+      summary: Batch section lookup (up to 20 citations)
+      responses:
+        '200':
+          description: 'Per-item batch lookup results (deduplicated, preserving request order). Cache-Control: public, max-age=3600.'
+          headers:
+            ETag:
+              description: 'Strong validator over the response payload.'
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchSectionsResponse' }
+        '304': { $ref: '#/components/responses/NotModified' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '414': { $ref: '#/components/responses/UriTooLong' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
+        - name: citations
+          in: query
+          required: true
+          description: 'Comma-separated list of 1–20 CFR citations (e.g. 3.303,4.130 or 38 CFR 3.303,28 CFR 16.3).'
+          schema: { type: string }
+        - name: title
+          in: query
+          required: false
+          description: 'Optional default CFR title (1–50) for bare citations.'
+          schema: { type: string, pattern: '^([1-9]|[1-4][0-9]|50)$' }
+    head:
+      summary: Headers-only batch section lookup probe
+      responses:
+        '200':
+          description: 'Status and headers as GET, empty body.'
+        '304': { $ref: '#/components/responses/NotModified' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '414': { $ref: '#/components/responses/UriTooLong' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+      parameters:
+        - name: If-None-Match
+          in: header
+          required: false
+          schema: { type: string }
+        - name: citations
+          in: query
+          required: true
+          description: 'Comma-separated list of 1–20 CFR citations.'
+          schema: { type: string }
+        - name: title
+          in: query
+          required: false
+          description: 'Optional default CFR title (1–50) for bare citations.'
+          schema: { type: string, pattern: '^([1-9]|[1-4][0-9]|50)$' }
   /api/v1/browse:
     # source: src/titan/http-server.ts#dispatch (router), handleBrowse (revalidatable send)
     get:
@@ -1054,6 +1115,38 @@ components:
             description: 'The part title from the index structure tree, without the "Part N—" prefix; null when unknown.',
           }
       additionalProperties: false
+    BatchSectionsResponse:
+      type: object
+      additionalProperties: false
+      required: [requested, found, missing, results]
+      properties:
+        requested: { type: integer }
+        found: { type: integer }
+        missing: { type: integer }
+        results:
+          type: array
+          items:
+            oneOf:
+              - type: object
+                additionalProperties: false
+                required: [query, ok, section]
+                properties:
+                  query: { type: string }
+                  ok: { type: boolean, enum: [true] }
+                  section: { $ref: '#/components/schemas/SectionDetail' }
+              - type: object
+                additionalProperties: false
+                required: [query, ok, error]
+                properties:
+                  query: { type: string }
+                  ok: { type: boolean, enum: [false] }
+                  error:
+                    type: object
+                    additionalProperties: false
+                    required: [code, message]
+                    properties:
+                      code: { type: string }
+                      message: { type: string }
     SectionDetail:
       type: object
       required:

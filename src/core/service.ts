@@ -247,6 +247,30 @@ export interface CrossTitleReference {
   readonly ecfrUrl: string;
 }
 
+export const MAX_BATCH_CITATIONS = 20;
+
+export type BatchSectionItem =
+  | {
+      readonly query: string;
+      readonly ok: true;
+      readonly section: SectionDetail;
+    }
+  | {
+      readonly query: string;
+      readonly ok: false;
+      readonly error: {
+        readonly code: string;
+        readonly message: string;
+      };
+    };
+
+export interface BatchSectionsResponse {
+  readonly requested: number;
+  readonly found: number;
+  readonly missing: number;
+  readonly results: ReadonlyArray<BatchSectionItem>;
+}
+
 export interface SectionDetail {
   /**
    * The CFR title this provision belongs to.
@@ -1163,6 +1187,57 @@ export class CFRService {
       indexStale: status.stale,
       notice: noticeFor(status, row.title),
       demo: this.demo,
+    };
+  }
+
+  /**
+   * Fetch up to {@link MAX_BATCH_CITATIONS} sections in one offline round-trip.
+   * Deduplicates citations preserving order and captures per-item lookup errors
+   * without failing the entire batch.
+   */
+  getSectionsBatch(citations: readonly string[], title?: number | string): BatchSectionsResponse {
+    const cleaned: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of citations) {
+      const trimmed = raw.trim();
+      if (trimmed === '') continue;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cleaned.push(trimmed);
+    }
+    if (cleaned.length === 0) {
+      throw new ServiceError(
+        'citations must contain at least one non-empty citation',
+        'invalid_input',
+      );
+    }
+    if (cleaned.length > MAX_BATCH_CITATIONS) {
+      throw new ServiceError(
+        `batch lookup supports at most ${MAX_BATCH_CITATIONS} citations per request`,
+        'invalid_input',
+      );
+    }
+    const results: BatchSectionItem[] = [];
+    let found = 0;
+    for (const query of cleaned) {
+      try {
+        const section = this.getSection(query, title);
+        results.push({ query, ok: true, section });
+        found += 1;
+      } catch (error) {
+        if (error instanceof ServiceError) {
+          results.push({ query, ok: false, error: { code: error.code, message: error.message } });
+          continue;
+        }
+        throw error;
+      }
+    }
+    return {
+      requested: cleaned.length,
+      found,
+      missing: cleaned.length - found,
+      results,
     };
   }
 

@@ -44,6 +44,7 @@ const NOSNIFF = 'X-Content-Type-Options';
  */
 const REFERRER_POLICY = 'referrer-policy';
 const SEARCH_PREFIX = '/api/v1/search';
+const SECTIONS_BATCH_PATH = '/api/v1/sections/batch';
 const SECTIONS_PREFIX = '/api/v1/sections/';
 const BROWSE_PATH = '/api/v1/browse';
 const DIFF_PATH = '/api/v1/diff';
@@ -403,6 +404,30 @@ function handleVibeCombine(req: http.IncomingMessage, res: http.ServerResponse, 
   sendJson(req, res, 200, { ...result }, 'public, max-age=3600');
 }
 
+function handleSectionsBatch(
+  service: CFRService,
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  url: URL,
+): void {
+  const raw = url.searchParams.get('citations');
+  if (raw === null || raw.trim() === '') {
+    sendJson(
+      req,
+      res,
+      400,
+      errorBody('invalid_input', 'citations query parameter is required (comma-separated)'),
+    );
+    return;
+  }
+  const citations = raw
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item !== '');
+  const batch = service.getSectionsBatch(citations, url.searchParams.get('title') ?? undefined);
+  sendJson(req, res, 200, { ...batch }, 'public, max-age=3600', REVALIDATABLE);
+}
+
 function handleSection(
   service: CFRService,
   req: http.IncomingMessage,
@@ -410,6 +435,10 @@ function handleSection(
   pathname: string,
   url: URL,
 ): void {
+  if (pathname === SECTIONS_BATCH_PATH) {
+    handleSectionsBatch(service, req, res, url);
+    return;
+  }
   const raw = pathname.slice(SECTIONS_PREFIX.length);
   let citation: string;
   try {
@@ -701,6 +730,12 @@ const ROUTE_INDEX: JsonBody = {
       path: '/api/v1/sections/{citation}',
       summary: 'One provision by citation.',
       required: ['citation'],
+    },
+    {
+      method: 'GET',
+      path: '/api/v1/sections/batch',
+      summary: 'Up to 20 provisions by comma-separated citations.',
+      required: ['citations'],
     },
     {
       method: 'GET',
