@@ -173,6 +173,7 @@ interface Harness {
 function makeHarness(
   trackTitleRequests = false,
   locationOverrides: { origin?: string; pathname?: string } = {},
+  storage?: Map<string, string>,
 ): Harness {
   const elements = new Map<string, StubNode>();
   const calls: PendingCall[] = [];
@@ -279,12 +280,21 @@ function makeHarness(
     },
   };
 
+  const storageMap = storage ?? new Map<string, string>();
+  const localStorageStub = {
+    getItem: (key: string): string | null => storageMap.get(key) ?? null,
+    setItem: (key: string, value: string): void => {
+      storageMap.set(key, value);
+    },
+  };
+
   runInNewContext(UI_JS, {
     window: windowStub,
     document: documentStub,
     fetch: fetchStub,
     URLSearchParams,
     navigator: navigatorStub,
+    localStorage: localStorageStub,
     console,
   });
 
@@ -2310,5 +2320,48 @@ describe('UI shareable provision link (issue #369)', () => {
     expect(harness.hash()).toBe('#/search');
     await harness.flush();
     expect(harness.focused()?.id).toBe('q');
+  });
+
+  it('pins provisions to localStorage, persists across reloads, exports Markdown packet with demo warning, and clears', async () => {
+    const sharedStorage = new Map<string, string>();
+    const harness = makeHarness(false, {}, sharedStorage);
+    await harness.navigate('#/section/38%20CFR%203.303');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('3.303', 'Principles relating to service connection.'),
+      demo: true,
+      sourceUrlAtIndexDate: 'https://www.ecfr.gov/on/2026-04-01/title-38/section-3.303',
+    });
+    await harness.flush();
+
+    const pinBtn = harness.element('pin-section');
+    expect(pinBtn.textContent).toBe('Pin provision');
+    pinBtn.dispatch('click');
+    expect(pinBtn.textContent).toBe('Unpin provision');
+    expect(harness.element('pinboard').hidden).toBe(false);
+    expect(harness.element('pinboard-count').textContent).toBe('1');
+    expect(harness.element('pinboard-list').allText).toContain(
+      '38 CFR § 3.303 — Principles relating to service connection.',
+    );
+
+    // Reload with same storage: pinned provision is restored automatically.
+    const reloaded = makeHarness(false, {}, sharedStorage);
+    expect(reloaded.element('pinboard').hidden).toBe(false);
+    expect(reloaded.element('pinboard-count').textContent).toBe('1');
+
+    // Copy Markdown research packet: includes demo warning, citation, and verification URL.
+    reloaded.element('copy-packet').dispatch('click');
+    await reloaded.flush();
+    const packet = reloaded.element('pinboard-packet').value;
+    expect(reloaded.element('pinboard-packet').hidden).toBe(false);
+    expect(packet).toContain('# CFR Research Packet');
+    expect(packet).toContain('Warning: demo material');
+    expect(packet).toContain('## 38 CFR § 3.303 — Principles relating to service connection.');
+    expect(packet).toContain('https://www.ecfr.gov/on/2026-04-01/title-38/section-3.303');
+    expect(reloaded.clipboardWrites[reloaded.clipboardWrites.length - 1]).toBe(packet);
+
+    // Clear pins hides the pinboard and clears persisted items.
+    reloaded.element('clear-pins').dispatch('click');
+    expect(reloaded.element('pinboard').hidden).toBe(true);
+    expect(reloaded.element('pinboard-count').textContent).toBe('0');
   });
 });

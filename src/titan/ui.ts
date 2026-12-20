@@ -132,6 +132,7 @@ function shell(demoNotice: string): string {
           <input id="section-link" type="text" readonly size="72"></p>
         <p id="section-compare"><a id="section-compare-link" href="#/redline">Compare versions</a></p>
         <p id="section-copy"><button type="button" id="copy-citation">Copy citation</button>
+          <button type="button" id="pin-section" aria-pressed="false" disabled>Pin provision</button>
           <span id="copy-status" role="status"></span></p>
         <textarea id="citation-block" rows="6" readonly tabindex="-1"
                   aria-label="Citation block to copy"></textarea>
@@ -175,6 +176,19 @@ function shell(demoNotice: string): string {
         <h2 id="redline-heading" tabindex="-1"></h2>
         <p id="redline-meta" class="breadcrumb"></p>
         <pre id="redline-output" aria-label="Line-level redline"></pre>
+      </section>
+      <section id="pinboard" class="pinboard" aria-label="Pinned provisions" hidden>
+        <div class="pinboard-header">
+          <h3>Pinned provisions (<span id="pinboard-count">0</span>)</h3>
+          <div class="pinboard-actions">
+            <button type="button" id="copy-packet">Copy research packet</button>
+            <button type="button" id="clear-pins">Clear pins</button>
+          </div>
+        </div>
+        <p id="pinboard-status" role="status"></p>
+        <ul id="pinboard-list"></ul>
+        <textarea id="pinboard-packet" rows="8" readonly hidden
+                  aria-label="Markdown research packet"></textarea>
       </section>
     </main>
     <script src="/ui.js"></script>
