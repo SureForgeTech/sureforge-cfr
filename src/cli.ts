@@ -287,6 +287,8 @@ export type ParsedCommand =
       readonly exportPath: string;
       readonly exportFormat?: 'jsonl' | 'md';
       readonly title?: number | undefined;
+      readonly part?: string | undefined;
+      readonly citations?: readonly string[] | undefined;
     }
   | {
       readonly command: 'verify';
@@ -364,31 +366,68 @@ export type ParsedCommand =
       >;
     };
 
-/** Validate `export`'s required target path and optional output format. */
+function applyExportFlag(
+  name: string,
+  val: string | undefined,
+  fromNext: boolean,
+  state: { title?: number; part?: string; citations: string[] },
+): void {
+  if (name === '--title') {
+    if (val === undefined || (fromNext && val.startsWith('-'))) {
+      throw new CliError('--title requires a CFR title number (1-50)');
+    }
+    state.title = parseCfrTitleNumber(val);
+    return;
+  }
+  if (name === '--part') {
+    if (val === undefined || !PART_NUMBER_PATTERN.test(val)) {
+      throw new CliError('--part requires a CFR part number (e.g. --part 4)');
+    }
+    state.part = normalizePartNumber(val);
+    return;
+  }
+  if (val === undefined || (fromNext && val.startsWith('-'))) {
+    throw new CliError('--citation requires one or more comma-separated citations');
+  }
+  const items = val
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.replace(/^§+\s*/, '') !== '');
+  if (items.length === 0) {
+    throw new CliError('--citation requires one or more comma-separated citations');
+  }
+  state.citations.push(...items);
+}
+
+function parseExportFlag(
+  arg: string,
+  next: string | undefined,
+  state: { title?: number; part?: string; citations: string[] },
+): number {
+  const eq = arg.indexOf('=');
+  const name = eq === -1 ? arg : arg.slice(0, eq);
+  if (name !== '--title' && name !== '--part' && name !== '--citation') {
+    throw new CliError(
+      'export requires exactly one target path (e.g. `cfr-free export ./backup.sqlite`)',
+    );
+  }
+  const attached = eq === -1 ? undefined : arg.slice(eq + 1);
+  applyExportFlag(name, attached ?? next, attached === undefined, state);
+  return attached === undefined ? 2 : 1;
+}
+
+/** Validate `export`'s required target path, optional output format, and optional filters. */
 function parseExportTarget(rest: readonly string[]): ParsedCommand {
   const positionals: string[] = [];
-  let title: number | undefined;
-  for (let index = 0; index < rest.length; index += 1) {
+  const state: { title?: number; part?: string; citations: string[] } = { citations: [] };
+  for (let index = 0; index < rest.length;) {
     const arg = rest[index] as string;
-    if (arg === '--title') {
-      const value = rest[index + 1];
-      if (value === undefined || value.startsWith('-')) {
-        throw new CliError('--title requires a CFR title number (1-50)');
-      }
-      title = parseCfrTitleNumber(value);
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith('--title=')) {
-      title = parseCfrTitleNumber(arg.slice('--title='.length));
-      continue;
-    }
     if (arg.startsWith('-')) {
-      throw new CliError(
-        'export requires exactly one target path (e.g. `cfr-free export ./backup.sqlite`)',
-      );
+      index += parseExportFlag(arg, rest[index + 1], state);
+      continue;
     }
     positionals.push(arg);
+    index += 1;
   }
   const target = positionals[0];
   const format = positionals[1];
@@ -406,7 +445,9 @@ function parseExportTarget(rest: readonly string[]): ParsedCommand {
     command: 'export',
     exportPath: target,
     ...(format === undefined ? {} : { exportFormat: format as 'jsonl' | 'md' }),
-    ...(title === undefined ? {} : { title }),
+    ...(state.title === undefined ? {} : { title: state.title }),
+    ...(state.part === undefined ? {} : { part: state.part }),
+    ...(state.citations.length === 0 ? {} : { citations: state.citations }),
   };
 }
 
@@ -1505,6 +1546,8 @@ async function dispatchConfigCommand(
   if (command === 'export') {
     const report = runExportCommand(config, parsed.exportPath, logger, parsed.exportFormat, {
       title: parsed.title,
+      part: parsed.part,
+      citations: parsed.citations,
     });
     io.out(formatExportReport(report));
     return 0;

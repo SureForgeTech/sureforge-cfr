@@ -6,10 +6,17 @@ import { CommandError, EXIT } from '../exit-codes.js';
 import type { Logger } from '../logger.js';
 import { Store } from '../core/store.js';
 import type { SectionRow } from '../core/store.js';
+import { normalizePartNumber } from '../core/part-number.js';
 import { DEFAULT_TITLE } from '../core/titles.js';
 
 /** Optional export formats; the format-less default is the sqlite snapshot. */
 export type ExportOutputFormat = 'jsonl' | 'md';
+
+export interface ExportFilterOptions {
+  readonly title?: number | undefined;
+  readonly part?: string | undefined;
+  readonly citations?: readonly string[] | undefined;
+}
 
 export interface ExportReport {
   readonly path: string;
@@ -68,11 +75,31 @@ function toJsonlLine(row: SectionRow): string {
  * reconcile with the refuse-to-overwrite contract). No pretty-printing:
  * compact lines are the ingest contract.
  */
-function writeJsonl(store: Store, target: string, title?: number): ExportContents {
-  const rows =
-    title === undefined
-      ? store.allSections()
-      : store.allSections().filter((row) => row.title === title);
+function filterExportRows(store: Store, options: ExportFilterOptions): SectionRow[] {
+  let rows = store.allSections();
+  if (options.title !== undefined) {
+    rows = rows.filter((row) => row.title === options.title);
+  }
+  if (options.part !== undefined) {
+    const wantedPart = normalizePartNumber(options.part);
+    rows = rows.filter((row) => row.part === wantedPart);
+  }
+  if (options.citations !== undefined && options.citations.length > 0) {
+    const wanted = new Set(
+      options.citations.map((item) =>
+        item
+          .trim()
+          .replace(/^§+\s*/, '')
+          .toLowerCase(),
+      ),
+    );
+    rows = rows.filter((row) => wanted.has(row.citation.toLowerCase()));
+  }
+  return rows;
+}
+
+function writeJsonl(store: Store, target: string, options: ExportFilterOptions): ExportContents {
+  const rows = filterExportRows(store, options);
   const chunks: string[] = rows.map(toJsonlLine);
   writeExclusive(target, chunks.join(''));
   return { provisions: rows.length, titles: titlesOf(rows) };
@@ -166,11 +193,8 @@ interface ExportContents {
  *
  * Same chunk-array + single-write choice (and peak) as {@link writeJsonl}.
  */
-function writeMarkdown(store: Store, target: string, title?: number): ExportContents {
-  const rows =
-    title === undefined
-      ? store.allSections()
-      : store.allSections().filter((row) => row.title === title);
+function writeMarkdown(store: Store, target: string, options: ExportFilterOptions): ExportContents {
+  const rows = filterExportRows(store, options);
   const chunks: string[] = [markdownHeader(store, rows)];
   for (const row of rows) {
     // Exactly one newline joins text to the separator: append only when the
@@ -279,7 +303,7 @@ export function runExportCommand(
   target: string,
   logger: Logger,
   format?: ExportOutputFormat,
-  options: { readonly title?: number | undefined } = {},
+  options: ExportFilterOptions = {},
 ): ExportReport {
   if (!existsSync(config.indexPath)) {
     throw new CommandError(
@@ -299,9 +323,13 @@ export function runExportCommand(
     );
   }
 
-  if (options.title !== undefined && format === undefined) {
+  const hasFilter =
+    options.title !== undefined ||
+    options.part !== undefined ||
+    (options.citations !== undefined && options.citations.length > 0);
+  if (hasFilter && format === undefined) {
     throw new CommandError(
-      'sqlite export copies the whole index; use jsonl or md format to export one title (e.g. `cfr-free export out.jsonl --title 12`)',
+      'sqlite export copies the whole index; use jsonl or md format to filter by title, part, or citation (e.g. `cfr-free export out.jsonl jsonl --title 12`)',
       EXIT.USAGE,
     );
   }
@@ -317,9 +345,9 @@ export function runExportCommand(
       // are the store's — read in ONE statement, where its count always was.
       contents = store.storeSummary();
     } else if (format === 'jsonl') {
-      contents = writeJsonl(store, target, options.title);
+      contents = writeJsonl(store, target, options);
     } else {
-      contents = writeMarkdown(store, target, options.title);
+      contents = writeMarkdown(store, target, options);
     }
   } finally {
     store.close();
