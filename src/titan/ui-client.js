@@ -1183,6 +1183,7 @@
    */
   function fillReferences(section) {
     const references = Array.isArray(section.references) ? section.references : [];
+    const crossReferences = Array.isArray(section.crossReferences) ? section.crossReferences : [];
     for (let i = 0; i < references.length; i += 1) {
       const reference = references[i];
       const item = document.createElement('li');
@@ -1193,7 +1194,45 @@
       }
       sectionReferences.appendChild(item);
     }
-    if (references.length === 0) sectionReferences.appendChild(el('li', '', 'None indexed.'));
+    for (let j = 0; j < crossReferences.length; j += 1) {
+      const cross = crossReferences[j];
+      const item = document.createElement('li');
+      const label = cross.title + ' CFR ' + cross.citation;
+      if (cross.available === true) {
+        const link = document.createElement('a');
+        link.href = sectionHref(label);
+        link.textContent = label;
+        item.appendChild(link);
+      } else if (Array.isArray(cross.candidates) && cross.candidates.length > 0) {
+        item.appendChild(document.createTextNode(label + ' (multiple parts: '));
+        for (let k = 0; k < cross.candidates.length; k += 1) {
+          if (k > 0) item.appendChild(document.createTextNode(', '));
+          const candidate = String(cross.candidates[k]);
+          const link = document.createElement('a');
+          link.href = sectionHref(cross.title + ' CFR ' + candidate);
+          link.textContent = candidate;
+          item.appendChild(link);
+        }
+        item.appendChild(document.createTextNode(')'));
+      } else {
+        item.appendChild(
+          document.createTextNode(label + ' (not in this copy — Title ' + cross.title + ')'),
+        );
+        if (typeof cross.ecfrUrl === 'string' && cross.ecfrUrl !== '') {
+          item.appendChild(document.createTextNode(' · '));
+          const ext = document.createElement('a');
+          ext.href = cross.ecfrUrl;
+          ext.target = '_blank';
+          ext.rel = 'noopener noreferrer';
+          ext.textContent = 'Open on eCFR';
+          item.appendChild(ext);
+        }
+      }
+      sectionReferences.appendChild(item);
+    }
+    if (references.length === 0 && crossReferences.length === 0) {
+      sectionReferences.appendChild(el('li', '', 'None indexed.'));
+    }
   }
 
   /** The provisions that cite this one. */

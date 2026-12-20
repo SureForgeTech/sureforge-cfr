@@ -70,3 +70,50 @@ export function extractReferences(text: string, title: number = 38): string[] {
   }
   return [...found].sort();
 }
+
+export interface CrossTitleReferenceRef {
+  readonly title: number;
+  readonly citation: string;
+}
+
+/**
+ * Extract explicit cross-title citations (`N CFR X.Y`) from regulatory text
+ * where `N` is a valid CFR title (1–50) different from `citingTitle`.
+ *
+ * Bare `§`-form references stay title-local and are never emitted here.
+ * Reuses the same flat bounded `INLINE_CFR_RE` pattern as
+ * {@link extractReferences} to remain linear-time and statically auditable.
+ *
+ * @returns Deduplicated, sorted `{ title, citation }` entries (≤ 50).
+ */
+export function extractCrossTitleReferences(
+  text: string,
+  citingTitle: number = 38,
+): CrossTitleReferenceRef[] {
+  const seen = new Map<string, CrossTitleReferenceRef>();
+  INLINE_CFR_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = INLINE_CFR_RE.exec(text)) !== null) {
+    const namedTitle = Number(match[1]);
+    const rawCitation = match[2];
+    if (
+      !Number.isInteger(namedTitle) ||
+      namedTitle < 1 ||
+      namedTitle > 50 ||
+      namedTitle === citingTitle ||
+      rawCitation === undefined
+    ) {
+      continue;
+    }
+    const citation = rawCitation.trim().toLowerCase();
+    if (!ITEM_RE.test(citation)) continue;
+    const key = `${namedTitle}:${citation}`;
+    if (!seen.has(key)) {
+      seen.set(key, { title: namedTitle, citation });
+    }
+    if (seen.size >= REFERENCE_CAP) break;
+  }
+  return [...seen.values()].sort(
+    (left, right) => left.title - right.title || left.citation.localeCompare(right.citation),
+  );
+}
