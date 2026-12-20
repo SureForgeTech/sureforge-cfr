@@ -14,8 +14,9 @@ info:
     GET-only JSON surface over the local CFR index (all indexed titles by default;
     additional synced titles via `title=N|all` on search and `title=N` (or an
     explicit `<N> CFR …` citation) on section reads; plus `/api/v1/diff` and
-    `/api/v1/redline`, the two Title 38 routes that fetch from eCFR on demand
-    instead of reading the index). Design authority:
+    `/api/v1/redline`, the two eCFR-backed routes that fetch from eCFR on demand
+    instead of reading the index (each takes an optional `title`, required when
+    the index or citation cannot identify one). Design authority:
     [docs/SPEC.md §5](docs/SPEC.md#5-titan-http-api-get-only-json-bind-127001).
     No request bodies, no auth (loopback bind by default; `CFR_ALLOW_REMOTE=1`
     is required to expose it); every `GET` route has a `HEAD` twin with
@@ -27,8 +28,9 @@ info:
     what lets the gate's linter and formatter see them, and the build copies
     them into dist/ so the server can serve them; the
     document ships a strict Content-Security-Policy and zero inline script).
-    The three index-backed reads (`/api/v1/search`, `/api/v1/sections/{citation}`,
-    `/api/v1/browse`) carry a strong `ETag` over the response payload and answer
+    The four index-backed reads (`/api/v1/search`, `/api/v1/sections/{citation}`,
+    `/api/v1/sections/batch`, `/api/v1/browse`) carry a strong `ETag` over the
+    response payload and answer
     a matching `If-None-Match` with a bodyless `304` (RFC 9110 §13.1.2); the
     eCFR-fetching routes, `/health`, `/metrics` and every error response carry
     no validator.
@@ -325,7 +327,7 @@ paths:
         - name: semantic
           in: query
           required: false
-          description: "Enable clinical symptom-to-code semantic query expansion. The mapping is Title 38's: it applies when `title` is absent or 38, and is ignored for any other title and for `all`."
+          description: "Enable clinical symptom-to-code semantic query expansion. The mapping is Title 38's: it applies only for an explicit `title=38`; it is ignored for any other title and for `all` (the default when `title` is omitted)."
           schema: { type: string, enum: ['0', '1', 'true', 'false'] }
     head:
       summary: Headers-only search probe
@@ -376,7 +378,7 @@ paths:
         - name: semantic
           in: query
           required: false
-          description: "Enable clinical symptom-to-code semantic query expansion. The mapping is Title 38's: it applies when `title` is absent or 38, and is ignored for any other title and for `all`."
+          description: "Enable clinical symptom-to-code semantic query expansion. The mapping is Title 38's: it applies only for an explicit `title=38`; it is ignored for any other title and for `all` (the default when `title` is omitted)."
           schema: { type: string, enum: ['0', '1', 'true', 'false'] }
   /api/v1/sections/{citation}:
     # source: src/titan/http-server.ts#dispatch (router), handleSection (revalidatable send)
@@ -384,7 +386,7 @@ paths:
       summary: Full text of one section or appendix
       responses:
         '200':
-          description: 'Markdown + text + metadata + cross-references, and the CFR title the provision belongs to. With no title in the request or citation text, the read checks only Title 38. A miss returns 404 not_found with title=N guidance for any other stored titles holding the citation. Cache-Control: public, max-age=3600.'
+          description: 'Markdown + text + metadata + cross-references, and the CFR title the provision belongs to. With no title in the request or citation text, a unique indexed match is returned; ambiguous citations return 400 invalid_input with the matching authorities. A miss returns 404 not_found with title=N guidance for any other stored titles holding the citation. Cache-Control: public, max-age=3600.'
           headers:
             ETag:
               description: 'Strong validator over the response payload — a quoted sha256 of the exact response bytes ("sha256-<hex>", src/titan/http-server.ts#etagFor). Send it back as If-None-Match to revalidate.'

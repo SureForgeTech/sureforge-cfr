@@ -963,11 +963,6 @@ export function registerTools(
       }),
   );
 
-  // Registered only when an eCFR client is injected: without one there is no
-  // honest way to serve a point-in-time read, diff or redline, so the tools
-  // stay off the server's tools/list instead of existing as guaranteed
-  // failures.
-  const ecfr = deps?.ecfr;
   server.registerTool(
     'get_sections',
     {
@@ -1087,6 +1082,11 @@ export function registerTools(
       }),
   );
 
+  // Registered only when an eCFR client is injected: without one there is no
+  // honest way to serve a point-in-time read, diff or redline, so the tools
+  // stay off the server's tools/list instead of existing as guaranteed
+  // failures.
+  const ecfr = deps?.ecfr;
   if (ecfr !== undefined) {
     server.registerTool(
       'get_section_at',
