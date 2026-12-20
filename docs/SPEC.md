@@ -60,18 +60,22 @@ interactive visual browser sandbox.
 range is refused before the index is opened, so a rejected query costs no
 sync.
 
-`cfr-free get <citation>` reads one indexed provision offline (`--format
+`cfr-free get <citation>` reads one indexed provision (`--format
 md|text|json`, `--refs`, `--cited-by`, `--title N`, `--demo`). `cfr-free refs
 <citation>` projects the same read into a citation graph — outgoing same-title
 and cross-title references, incoming `citedBy`, Structural Citation Support
 counts and statutory authority links — with `--json`, `--title N` and
-`--demo`. `cfr-free cite-check [path] --text "..."` verifies explicit and bare
-citations against the local index, reporting verified/missing/unindexed_title/
-ambiguous entries; input over 200 000 characters is rejected, at most 100
-unique citations are checked (`summary.truncated` is true past that), and the
-CLI exits 1 when any citation is missing or ambiguous. `cfr-free doctor
-[--json]` runs offline checks for Node.js ≥ 22.16, index open/integrity, index
-file permissions and MCP client configuration, exiting 1 on an error check.
+`--demo`. `cfr-free cite-check ( <path> | --text "..." )` verifies explicit
+and bare citations against the local index, reporting
+verified/missing/unindexed_title/ambiguous entries; input over 200 000
+characters is rejected, at most 100 unique citations are checked
+(`summary.truncated` is true past that), and the CLI exits 1 when any citation
+is missing or ambiguous. Like `search`, `get`, `refs` and `cite-check` run
+the startup readiness refresh when configured titles are missing or stale
+unless `CFR_AUTO_SYNC=0` (a failed refresh falls back to the existing rows);
+`--demo` reads the offline demo data. `cfr-free doctor [--json]` runs offline
+checks for Node.js ≥ 22.16, index open/integrity, index file permissions and
+MCP client configuration, exiting 1 on an error check.
 `cfr-free export` filters `--title N`, `--part P` and `--citation C[,C...]`
 apply to jsonl/md exports only (a sqlite snapshot refuses filters).
 `cfr-free verify [snapshot] [--title N|all]` verifies every stored title by

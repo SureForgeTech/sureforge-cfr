@@ -367,15 +367,15 @@ describe('parseArgs', () => {
     // command with a parser but no USAGE entry is invisible in `--help` and
     // its `cfr-free <cmd> --help` cannot print a synopsis. `cite-check` was
     // exactly that omission.
-    const subcommandAliases = new Set(['vibe-rules', 'vibe-prompt', 'vibe-ui', 'vibe-combine']);
+    const vibeAliases = new Set(['vibe-rules', 'vibe-prompt', 'vibe-ui', 'vibe-combine']);
     for (const command of COMMAND_NAMES) {
-      if (subcommandAliases.has(command)) continue;
+      const canonical = vibeAliases.has(command) ? 'vibe' : command;
       const synopsis =
-        command === 'mcp'
+        canonical === 'mcp'
           ? 'cfr-free [mcp]'
-          : command === 'mcp-install'
+          : canonical === 'mcp-install'
             ? 'cfr-free mcp install'
-            : `cfr-free ${command}`;
+            : `cfr-free ${canonical}`;
       expect(USAGE, `USAGE must advertise ${command}`).toContain(synopsis);
       expect(parseArgs([command, '--help']), `cfr-free ${command} --help`).toEqual({
         command: 'help',
@@ -389,7 +389,7 @@ describe('parseArgs', () => {
     const { out, io, err } = makeIo();
     const code = await main(['cite-check', '--help'], io);
     expect(code).toBe(0);
-    expect(out.join('')).toContain('cfr-free cite-check [path] [--text');
+    expect(out.join('')).toContain('cfr-free cite-check (<path> | --text');
     expect(err.join('')).toBe('');
   });
 

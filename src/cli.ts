@@ -77,7 +77,7 @@ Usage:
                           Read one indexed CFR provision directly from the terminal
   cfr-free refs <citation> [--title N] [--json] [--demo]
                           Show outgoing, cross-title, incoming, and statutory citation links
-  cfr-free cite-check [path] [--text "..."] [--title N] [--json] [--demo]
+  cfr-free cite-check (<path> | --text "...") [--title N] [--json] [--demo]
                           Verify CFR citations in text or a file against the local index
   cfr-free doctor [--json]
                           Check Node version, index health, permissions, and MCP client config
@@ -143,6 +143,9 @@ function usageEntry(lines: readonly string[], wanted: string): readonly string[]
   return entry;
 }
 
+/** Aliases that share the `cfr-free vibe <subcommand>` usage entry. */
+const VIBE_SUBCOMMAND_ALIASES = new Set(['vibe-rules', 'vibe-prompt', 'vibe-ui', 'vibe-combine']);
+
 /**
  * The usage text for one command: its own entry, plus the sections every
  * command shares (the environment variables and the exit codes).
@@ -153,12 +156,13 @@ function usageEntry(lines: readonly string[], wanted: string): readonly string[]
  * thing the tool refused to say.
  */
 export function commandUsage(command: string): string {
+  const canonical = VIBE_SUBCOMMAND_ALIASES.has(command) ? 'vibe' : command;
   const wanted =
-    command === 'mcp'
+    canonical === 'mcp'
       ? 'cfr-free [mcp]'
-      : command === 'mcp-install'
+      : canonical === 'mcp-install'
         ? 'cfr-free mcp install'
-        : `cfr-free ${command}`;
+        : `cfr-free ${canonical}`;
   const picked: string[] = [];
   for (const section of usageSections()) {
     if (section.heading === 'Usage:') {

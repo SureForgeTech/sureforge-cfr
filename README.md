@@ -41,11 +41,16 @@ no API keys, no telemetry — one Node process and one SQLite file.
   provision as it stood at a date), `diff_issues`, `redline`).
 - **HTTP JSON API** for scripts and apps: search, single and batch section
   reads, browse the CFR hierarchy, health check, Prometheus metrics.
-- **Offline reading and citation checks:** `cfr-free get` reads one provision
+- **Reading and citation checks:** `cfr-free get` reads one provision
   directly, `cfr-free refs` shows outgoing, cross-title, incoming and
   statutory citation links, `cfr-free cite-check` verifies citations in text
-  or a file against the local index, and `cfr-free doctor` checks Node
-  readiness, index health and permissions, and MCP client configuration.
+  or a file against the local index, and `cfr-free doctor` runs offline
+  readiness checks for Node, the index and MCP client configuration. Like
+  `search`, `get`, `refs` and `cite-check` run the startup readiness refresh
+  when a configured title is missing or stale; with an already-populated
+  index and `CFR_AUTO_SYNC=0` they read the local index without network
+  access, and `--demo` reads offline demo data. A failed refresh falls back to
+  the existing rows with a warning.
 - **Measured retrieval**: a frozen query set and runner score the search
   over citations, abbreviations and plain-language questions — see
   `docs/research/retrieval-baseline-2026-10-20.md`.
@@ -69,8 +74,8 @@ no API keys, no telemetry — one Node process and one SQLite file.
   and bounded text-change hunks.
 - **Verifiable copies**: `cfr-free verify [snapshot]` checks that a local index
   or a stored snapshot opens cleanly and that the corpus receipt it records
-  still describes its own Title 38 rows — offline, and without touching the
-  file it reads.
+  still describes each stored title's own rows — offline, and without touching
+  the file it reads.
 
 ## Requirements
 
@@ -80,7 +85,7 @@ no API keys, no telemetry — one Node process and one SQLite file.
   `cfr-free redline` and `cfr-free historical` (sync fetches every active title by default — scope it with
   `CFR_TITLES`; the two-date views fetch twice); the startup
   refresh — of an empty index, or of a configured title that is missing
-  or stale — by `search`, `serve` and `mcp`
+  or stale — by `search`, `get`, `refs`, `cite-check`, `serve` and `mcp`
   (unless `CFR_AUTO_SYNC=0`); the opt-in periodic re-sync in `serve`
   and `mcp` when `CFR_REFRESH_HOURS` is set (default 0 = off);
   `serve`'s `/api/v1/diff` and `/api/v1/redline` routes; and `mcp`'s
@@ -257,8 +262,11 @@ CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js sync   # then delete the f
 
 ### Reading, checking and diagnosing from the command line
 
-`cfr-free get` reads one indexed provision directly from the terminal.
-`--format text|json` changes the output from the default Markdown,
+`cfr-free get` reads one indexed provision directly from the terminal. Like
+`search`, `get`, `refs` and `cite-check` run the startup readiness refresh
+when configured titles are missing or stale unless `CFR_AUTO_SYNC=0`, and
+`--demo` reads the offline demo data. `--format text|json` changes the output
+from the default Markdown,
 `--refs` and `--cited-by` add the citation context, `--title N` disambiguates
 a citation held by more than one title, and `--demo` reads the offline demo
 material instead of the local index:
@@ -280,7 +288,7 @@ cfr-free refs "32 CFR 70.1" --json
 ```
 
 `cfr-free cite-check` verifies explicit (`N CFR X.Y`) and bare (`§ X.Y`)
-citations in a file or `--text` against the local index. Each citation is
+citations in a file or `--text` (provide exactly one) against the local index. Each citation is
 reported as verified, missing, in an unindexed title, or ambiguous; text
 over 200 000 characters is refused, and extraction stops at 100 unique
 citations with `truncated: true` in the report. The CLI exits 1 when any
