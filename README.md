@@ -28,15 +28,24 @@ no API keys, no telemetry — one Node process and one SQLite file.
   fetched or transcribed — the service stays fully offline.
 - **Read-only web UI** (search, browse, section reads, line-level redlines,
   copy-a-citation) over the same JSON API — rating tables keep their
-  structure, and the whole UI is reachable from the keyboard.
-- **MCP server** with eleven read-only tools any MCP client can use: eight
+  structure, statutory authority links appear in the provision reader,
+  internal cross-reference links preview on hover or focus, the whole UI is
+  reachable from the keyboard (with `/`, `c`, and `j`/`k` shortcuts), a print
+  stylesheet supports printing, and a browser-local pinboard exports a
+  Markdown research packet.
+- **MCP server** with thirteen read-only tools any MCP client can use: ten
   offline index-backed ones (`search_regulations`, `get_section`,
-  `browse_title38`, `browse_cfr`, `index_status`, `list_parts`, `health`,
-  `compare_snapshots`) plus three that fetch the live eCFR versioner on
-  demand (`get_section_at` (one provision as it stood at a date),
-  `diff_issues`, `redline`).
-- **HTTP JSON API** for scripts and apps: search, read sections, browse the
-  CFR hierarchy, health check, Prometheus metrics.
+  `get_sections`, `verify_citations`, `browse_title38`, `browse_cfr`,
+  `index_status`, `list_parts`, `health`, `compare_snapshots`) plus three
+  that fetch the live eCFR versioner on demand (`get_section_at` (one
+  provision as it stood at a date), `diff_issues`, `redline`).
+- **HTTP JSON API** for scripts and apps: search, single and batch section
+  reads, browse the CFR hierarchy, health check, Prometheus metrics.
+- **Offline reading and citation checks:** `cfr-free get` reads one provision
+  directly, `cfr-free refs` shows outgoing, cross-title, incoming and
+  statutory citation links, `cfr-free cite-check` verifies citations in text
+  or a file against the local index, and `cfr-free doctor` checks Node
+  readiness, index health and permissions, and MCP client configuration.
 - **Measured retrieval**: a frozen query set and runner score the search
   over citations, abbreviations and plain-language questions — see
   `docs/research/retrieval-baseline-2026-10-20.md`.
@@ -52,7 +61,9 @@ no API keys, no telemetry — one Node process and one SQLite file.
   a citation, include the title or use a title-qualified result.
 - **Backup-friendly**: `cfr-free export <path> [jsonl|md]` writes a consistent
   snapshot of the index you can copy anywhere (sqlite default; `jsonl` and `md`
-  for pipeline ingestion). `cfr-free compare <from> <to>` and the
+  for pipeline ingestion; those two formats also accept `--title`, `--part`
+  and `--citation` filters, while a sqlite snapshot always copies the whole
+  index). `cfr-free compare <from> <to>` and the
   `compare_snapshots` MCP tool compare two stored SQLite snapshots offline,
   reporting added, removed and changed provisions with dated source links
   and bounded text-change hunks.
@@ -244,10 +255,58 @@ somewhere else:
 CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js sync   # then delete the file
 ```
 
+### Reading, checking and diagnosing from the command line
+
+`cfr-free get` reads one indexed provision directly from the terminal.
+`--format text|json` changes the output from the default Markdown,
+`--refs` and `--cited-by` add the citation context, `--title N` disambiguates
+a citation held by more than one title, and `--demo` reads the offline demo
+material instead of the local index:
+
+```bash
+cfr-free get "38 CFR 4.125"
+cfr-free get 4.125 --format json --refs --cited-by
+cfr-free get 70.1 --title 32 --format text
+```
+
+`cfr-free refs` reshapes the same provision into its citation graph —
+outgoing same-title and cross-title references, incoming `citedBy`,
+Structural Citation Support counts and statutory authority links — with
+`--json` for scripts:
+
+```bash
+cfr-free refs "38 CFR 4.130"
+cfr-free refs "32 CFR 70.1" --json
+```
+
+`cfr-free cite-check` verifies explicit (`N CFR X.Y`) and bare (`§ X.Y`)
+citations in a file or `--text` against the local index. Each citation is
+reported as verified, missing, in an unindexed title, or ambiguous; text
+over 200 000 characters is refused, and extraction stops at 100 unique
+citations with `truncated: true` in the report. The CLI exits 1 when any
+citation is missing or ambiguous:
+
+```bash
+cfr-free cite-check notes.md
+cfr-free cite-check --text "See 38 CFR 4.130 and 28 CFR 16.3."
+cfr-free cite-check notes.md --json --title 38
+```
+
+`cfr-free doctor` runs offline readiness checks — Node.js version (at least
+22.16), index open/integrity, index file permissions, and MCP client
+configuration — and exits 1 when a check reports an error:
+
+```bash
+cfr-free doctor
+cfr-free doctor --json
+```
+
 ### Verifying an index or a snapshot
 
 `cfr-free verify` answers two questions about a local file: is it usable, and
-does the corpus receipt it records still describe its own Title 38 rows?
+does the corpus receipt recorded for each verified title still describe its
+own rows? With no `--title` (or with `--title all`) it verifies every stored
+title, printing one block per title; `--title N` verifies one title.
 Verification runs offline and leaves the main database file and its
 permissions intact. The configured index is read with SQLite's WAL protocol
 while sync or serve is running. SQLite can update shared memory in the
@@ -258,6 +317,7 @@ without journal sidecars and is opened immutably.
 ```bash
 cfr-free verify                     # the index at CFR_INDEX_PATH
 cfr-free verify ./backup.sqlite     # a stored snapshot instead
+cfr-free verify --title 38          # one stored title
 ```
 
 ```
@@ -269,9 +329,9 @@ verified /home/you/.cfr-free/index.sqlite
   note: a receipt over this index that detects ACCIDENTAL corruption of the local copy — not a signature, and no claim about the upstream text
 ```
 
-The receipt is the SHA-256 digest of the file's Title 38 per-provision
-content hashes. Verify reads `title.38.corpus_hash` first and falls back to
-the legacy `corpus_hash` key. Comparing the recorded and recomputed
+The receipt is the SHA-256 digest of a title's per-provision content hashes.
+Verify reads `title.<N>.corpus_hash` first and falls back to the legacy
+`corpus_hash` key for Title 38. Comparing the recorded and recomputed
 digests can detect changes such as a truncated or edited row. If the receipt
 is **absent**, the file is readable and usable, but the report cannot
 establish whether its rows are the ones a sync wrote.
@@ -482,21 +542,23 @@ the written JSON only, not validated live in an editor.
 
 ### MCP tools
 
-| Tool                 | Arguments                                                                               | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_regulations` | `query`, `page?`, `per_page?`, `part?`, `kind?`, `chapter?`, `title?`                   | Ranked hits: citation (+ `38 C.F.R. §` display form, ecfr.gov link), heading, snippet, score, matches — with exact-citation pinning, `"quoted phrase"` search, and Title 38 claims-acronym expansion (PTSD, SMC). Each response also carries `matchedTerms`/`unmatchedTerms`: the query's content words the returned hits did and did not answer. `title` selects the CFR title (the default is `all`, which searches every stored title), and every hit carries the title it belongs to |
-| `get_section`        | `citation` (e.g. `38 CFR 4.125`), `title?`                                              | Full section text as markdown + ecfr.gov link + cross-references with availability flags. `title` names the CFR title to read within. With no title in the request or citation text, a unique match is returned across the index. Ambiguous citations require a title.                                                                                                                                                                                                                   |
-| `browse_title38`     | `chapter?`, `part?`, `subpart?`, `subject_group?`, `title?`, `subtitle?`, `subchapter?` | Children of the requested hierarchy level in Title 38 unless `title` overrides (a `subject_group` holds the sections of one regulatory subject)                                                                                                                                                                                                                                                                                                                                          |
-| `browse_cfr`         | `title?`, `subtitle?`, `subchapter?`, `chapter?`, `part?`, `subpart?`, `subject_group?` | Children of the requested hierarchy level in the named title (required unless exactly one title is indexed)                                                                                                                                                                                                                                                                                                                                                                              |
-| `index_status`       | —                                                                                       | Issue date, last sync, row counts, staleness, drift flag, corpus receipt hash, and what the last sync amended/added/removed                                                                                                                                                                                                                                                                                                                                                              |
-| `list_parts`         | `title?`                                                                                | Parts in the index with titles and section/appendix counts                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `health`             | —                                                                                       | One-call readiness verdict: `ready`, `stale`, `degraded` (structure drift), or `empty`                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `compare_snapshots`  | `from_snapshot`, `to_snapshot`, `part?`, `title?`                                       | Offline comparison of two stored index snapshots: added/removed/changed provisions with both recorded issue dates, hierarchy, dated ecfr.gov permalinks, image-content flags and bounded text-change hunks                                                                                                                                                                                                                                                                               |
-| `get_section_at`     | `at_date` (YYYY-MM-DD), `citation`, `title?`                                            | One provision as it stood at a date: the eCFR revision in force then, fetched from eCFR on demand (no local index; a short-lived in-memory memo may reuse a document fetched moments ago; the point-in-time archive starts 2017-01-01)                                                                                                                                                                                                                                                   |
-| `diff_issues`        | `from_date`, `to_date`, `title?`                                                        | Provision-level diff between two eCFR issue dates: changed/added/removed citations (capped, with a truncation flag)                                                                                                                                                                                                                                                                                                                                                                      |
-| `redline`            | `from_date`, `to_date`, `citation`, `title?`                                            | Line-level redline of one provision between two eCFR issue dates: status, both sides' text, and per-line hunks                                                                                                                                                                                                                                                                                                                                                                           |
+| Tool                 | Arguments                                                                               | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_regulations` | `query`, `page?`, `per_page?`, `part?`, `kind?`, `chapter?`, `title?`                   | Ranked hits: citation (+ `38 C.F.R. §` display form, ecfr.gov link), heading, snippet, score, matches — with exact-citation pinning, `"quoted phrase"` search, and Title 38 claims-acronym expansion (PTSD, SMC). Each response also carries `matchedTerms`/`unmatchedTerms`: the query's content words the returned hits did and did not answer. `title` selects the CFR title (the default is `all`, which searches every stored title), and every hit carries the title it belongs to                                                 |
+| `get_section`        | `citation` (e.g. `38 CFR 4.125`), `title?`                                              | Full section text as markdown + ecfr.gov link + same-title `references[]` and explicit cross-title `crossReferences[]` with availability flags, `citedBy[]`, `citationSupport` diagnostics, `statutoryAuthority[]` (U.S. Code authority notes with scope and OLRC links where supported), and `truncated` when the 100 000-character body cap cut the text. `title` names the CFR title to read within. With no title in the request or citation text, a unique match is returned across the index. Ambiguous citations require a title. |
+| `get_sections`       | `citations` (1–20), `title?`                                                            | Offline batch lookup of up to 20 citations in one round-trip: deduplicated in request order, with `requested`/`found`/`missing` counts and per-item `results[]` carrying either `ok: true` and the full provision or `ok: false` and that item's error, so one miss does not fail the batch                                                                                                                                                                                                                                              |
+| `verify_citations`   | `text` (up to 200 000 characters), `default_title?`                                     | Offline scan of explicit `N CFR X.Y` and bare `§ X.Y` citations: `summary` counts plus `citations[]` with each raw citation, title, citation, status (`verified`/`missing`/`unindexed_title`/`ambiguous`), and for verified entries the heading, issue date and eCFR URLs; `summary.truncated` is true past 100 unique citations                                                                                                                                                                                                         |
+| `browse_title38`     | `chapter?`, `part?`, `subpart?`, `subject_group?`, `title?`, `subtitle?`, `subchapter?` | Children of the requested hierarchy level in Title 38 unless `title` overrides (a `subject_group` holds the sections of one regulatory subject)                                                                                                                                                                                                                                                                                                                                                                                          |
+| `browse_cfr`         | `title?`, `subtitle?`, `subchapter?`, `chapter?`, `part?`, `subpart?`, `subject_group?` | Children of the requested hierarchy level in the named title (required unless exactly one title is indexed)                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `index_status`       | —                                                                                       | Issue date, last sync, row counts, staleness, drift flag, corpus receipt hash, and what the last sync amended/added/removed                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `list_parts`         | `title?`                                                                                | Parts in the index with titles and section/appendix counts                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `health`             | —                                                                                       | One-call readiness verdict: `ready`, `stale`, `degraded` (structure drift), or `empty`                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `compare_snapshots`  | `from_snapshot`, `to_snapshot`, `part?`, `title?`                                       | Offline comparison of two stored index snapshots: added/removed/changed provisions with both recorded issue dates, hierarchy, dated ecfr.gov permalinks, image-content flags and bounded text-change hunks                                                                                                                                                                                                                                                                                                                               |
+| `get_section_at`     | `at_date` (YYYY-MM-DD), `citation`, `title?`                                            | One provision as it stood at a date: the eCFR revision in force then, fetched from eCFR on demand (no local index; a short-lived in-memory memo may reuse a document fetched moments ago; the point-in-time archive starts 2017-01-01)                                                                                                                                                                                                                                                                                                   |
+| `diff_issues`        | `from_date`, `to_date`, `title?`                                                        | Provision-level diff between two eCFR issue dates: changed/added/removed citations (capped, with a truncation flag)                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `redline`            | `from_date`, `to_date`, `citation`, `title?`                                            | Line-level redline of one provision between two eCFR issue dates: status, both sides' text, and per-line hunks                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
-All tools are **read-only**; the eight index tools query only the local index
+All tools are **read-only**; the ten index tools query only the local index
 and never hit the network (`compare_snapshots` reads two stored SQLite
 snapshots and never contacts eCFR), while `get_section_at`, `diff_issues` and
 `redline` fetch from eCFR on demand (a point-in-time revision, or two issue
@@ -524,6 +586,7 @@ follow cross-references → paste-ready citations with source URLs.
 | `GET` / `HEAD` | `/metrics`                   | — (Prometheus text format)                                                     |
 | `GET` / `HEAD` | `/api/v1/search`             | `q` (required), `page`, `per_page`, `part`, `kind`, `chapter`, `title`         |
 | `GET` / `HEAD` | `/api/v1/sections/:citation` | — (URL-encode citations with spaces), `title`                                  |
+| `GET` / `HEAD` | `/api/v1/sections/batch`     | `citations` (required, comma-separated 1–20), `title`                          |
 | `GET` / `HEAD` | `/api/v1/browse`             | `title`, `subtitle`, `subchapter`, `chapter`, `part`, `subpart`, `subjgrp`     |
 | `GET` / `HEAD` | `/api/v1/diff`               | `from`, `to` (both required), `title` (fetches from eCFR on demand)            |
 | `GET` / `HEAD` | `/api/v1/redline`            | `from`, `to`, `citation` (all required), `title` (fetches from eCFR on demand) |
@@ -534,15 +597,21 @@ has one indexed match. When several titles hold that citation, include the
 title in the request or citation text. Browse and date comparisons need a
 title when the index or citation cannot identify one.
 
+`/api/v1/sections/batch` returns up to 20 provisions in one round-trip: the
+response carries `requested`, `found` and `missing` counts plus `results[]`
+in request order (deduplicated), where each item is either `ok: true` with
+the full section detail or `ok: false` with its own error so one miss does
+not fail the batch.
+
 `/health` and `/metrics` additionally expose `diskFree`/`diskTotal` and the
 `cfr_free_disk_free_bytes`/`cfr_free_disk_total_bytes` gauges when the platform
 provides `fs.statfs` (as of boot or last refresh round); omitted otherwise.
 
-The three index-backed reads (`/api/v1/search`, `/api/v1/sections/:citation`,
-`/api/v1/browse`) send a strong `ETag` over the response payload. Resend it as
-`If-None-Match` and the server answers `304 Not Modified` with no body when the
-text has not changed, so a client can confirm the provision it quotes without
-downloading it again:
+The four index-backed reads (`/api/v1/search`, `/api/v1/sections/:citation`,
+`/api/v1/sections/batch`, `/api/v1/browse`) send a strong `ETag` over the
+response payload. Resend it as `If-None-Match` and the server answers
+`304 Not Modified` with no body when the text has not changed, so a client
+can confirm the provision it quotes without downloading it again:
 
 ```bash
 etag=$(curl -sD - -o /dev/null 'http://127.0.0.1:8787/api/v1/sections/4.125' \
@@ -557,6 +626,7 @@ curl -s -o /dev/null -w '%{http_code}\n' -H "If-None-Match: $etag" \
 ```bash
 curl 'http://127.0.0.1:8787/api/v1/search?q=traumatic%20brain%20injury&part=4'
 curl 'http://127.0.0.1:8787/api/v1/sections/4.125'
+curl 'http://127.0.0.1:8787/api/v1/sections/batch?citations=4.125,4.130'
 curl 'http://127.0.0.1:8787/api/v1/browse?chapter=I&part=17'
 curl 'http://127.0.0.1:8787/metrics'
 ```
@@ -572,8 +642,11 @@ non-loopback address you must put it behind your own reverse proxy/auth
 (`CFR_ALLOW_REMOTE=1` is required to allow that, as an explicit opt-in).
 
 The serve root `/` also serves a **read-only web UI** (search + section
-reader with chapter/part browse + a redline view, over the same JSON API, hash-routed) — no auth, loopback bind by
-default like the rest of the surface.
+reader with chapter/part browse + a redline view, over the same JSON API,
+hash-routed), including statutory authority links, hover/focus previews of
+cross-references, keyboard shortcuts, a print stylesheet, and a
+browser-local pinboard that exports a Markdown research packet — no auth,
+loopback bind by default like the rest of the surface.
 
 The XML parser escapes inline links, reference links, images, raw HTML and
 angle-bracket autolinks in the Markdown body. Bare URLs are preserved.
@@ -660,9 +733,10 @@ eCFR API ──sync──▶ SQLite (sections + FTS5 + structure meta)
 - `src/core/` — eCFR client, XML parser, FTS5 store, sync, service facade
 - `src/mcp/` — MCP server and tool registrations
 - `src/titan/` — HTTP JSON API
-- `src/commands/` — one entrypoint per subcommand: `mcp`, `sync`, `diff`,
-  `compare`, `redline`, `historical`, `search`, `serve`, `export`, `verify` (`help` and
-  `version` dispatch from `src/cli.ts`)
+- `src/commands/` — one entrypoint per subcommand: `mcp`, `mcp install`,
+  `sync`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
+  `refs`, `cite-check`, `doctor`, `serve`, `export`, `verify`, and the
+  `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
 - `docs/SPEC.md` — the design authority; `docs/research/delivery-log.md` —
   the review dispositions and the closed delivery record
 

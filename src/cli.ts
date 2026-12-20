@@ -69,12 +69,16 @@ Usage:
   cfr-free demo           Instant offline demo server with core rating schedules
   cfr-free export <path> [jsonl|md]  Snapshot the index (sqlite default;
                                      jsonl/md for pipeline ingestion)
-  cfr-free verify [snapshot]  Verify the index or a stored snapshot: schema
+                                     Filters (jsonl/md only): --title N, --part P,
+                                     --citation C[,C...]
+  cfr-free verify [snapshot] [--title N|all]  Verify the index or a stored snapshot: schema
                               check, provision counts, issue date, corpus receipt
   cfr-free get <citation> [--title N] [--format md|text|json] [--refs] [--cited-by] [--demo]
                           Read one indexed CFR provision directly from the terminal
   cfr-free refs <citation> [--title N] [--json] [--demo]
                           Show outgoing, cross-title, incoming, and statutory citation links
+  cfr-free cite-check [path] [--text "..."] [--title N] [--json] [--demo]
+                          Verify CFR citations in text or a file against the local index
   cfr-free doctor [--json]
                           Check Node version, index health, permissions, and MCP client config
   cfr-free help           Show this help
@@ -149,7 +153,12 @@ function usageEntry(lines: readonly string[], wanted: string): readonly string[]
  * thing the tool refused to say.
  */
 export function commandUsage(command: string): string {
-  const wanted = command === 'mcp' ? 'cfr-free [mcp]' : `cfr-free ${command}`;
+  const wanted =
+    command === 'mcp'
+      ? 'cfr-free [mcp]'
+      : command === 'mcp-install'
+        ? 'cfr-free mcp install'
+        : `cfr-free ${command}`;
   const picked: string[] = [];
   for (const section of usageSections()) {
     if (section.heading === 'Usage:') {
@@ -168,28 +177,6 @@ export function commandUsage(command: string): string {
 function asksForHelp(args: readonly string[]): boolean {
   return args.some((arg) => arg === '--help' || arg === '-h');
 }
-
-/** The commands that have their own usage text. */
-const KNOWN_COMMANDS = new Set([
-  'mcp',
-  'mcp-install',
-  'vibe',
-  'demo',
-  'sync',
-  'diff',
-  'compare',
-  'redline',
-  'historical',
-  'search',
-  'get',
-  'refs',
-  'doctor',
-  'serve',
-  'export',
-  'verify',
-  'help',
-  'version',
-]);
 
 /** Raised for bad CLI usage (exit code 2). */
 export class CliError extends CommandError {
@@ -1200,13 +1187,18 @@ const ARG_PARSERS = new Map<string, (rest: readonly string[]) => ParsedCommand>(
   ['demo', parseDemoCommandArgs],
 ]);
 
+/** Every command name the argument parser accepts. */
+export const COMMAND_NAMES: readonly string[] = [...ARG_PARSERS.keys()];
+
 /** Parse argv (without node/script) into a command. Default: `mcp`. */
 export function parseArgs(argv: readonly string[]): ParsedCommand {
   const [first, ...rest] = argv;
   if (first === undefined) return { command: 'mcp' };
   const global = GLOBAL_COMMANDS.get(first);
   if (global !== undefined) return { ...global };
-  if (asksForHelp(rest) && KNOWN_COMMANDS.has(first)) return { command: 'help', topic: first };
+  // Checking the parser map itself keeps --help available for every command
+  // that exists, instead of a second hand-maintained list that can drift.
+  if (asksForHelp(rest) && ARG_PARSERS.has(first)) return { command: 'help', topic: first };
   const parseArgv = ARG_PARSERS.get(first);
   if (parseArgv !== undefined) return parseArgv(rest);
   if (first.startsWith('-')) throw new CliError(`unknown option: ${first} (try --help)`);

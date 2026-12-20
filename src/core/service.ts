@@ -697,9 +697,10 @@ function noticeFor(
 /**
  * Read-only operations over the local index.
  *
- * The index holds every enabled CFR title's rows; every read is scoped to
- * the title the caller names or defaults to Title 38. Search can also span
- * all stored titles (multi-title design, 2026-11-13).
+ * The index holds every enabled CFR title's rows. Search defaults to all
+ * stored titles; a section read resolves the named/inferred title or a
+ * unique match, and single-title operations name the title or require a
+ * unique indexed title (multi-title design, 2026-11-13).
  */
 export class CFRService {
   private readonly store: Store;

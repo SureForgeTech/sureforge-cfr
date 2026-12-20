@@ -68,7 +68,7 @@ describe('MCP server (in-memory transport)', () => {
     temp.cleanup();
   });
 
-  it('lists all seven read-only tools with annotations', async () => {
+  it('lists all ten read-only tools with annotations', async () => {
     const result = await client.listTools();
     const names = result.tools.map((tool) => tool.name).sort();
     expect(names).toEqual([
@@ -1145,7 +1145,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
     }
   });
 
-  it('annotates the three eCFR tools openWorld and the seven index tools closed-world', async () => {
+  it('annotates the three eCFR tools openWorld and the ten index tools closed-world', async () => {
     const probe = await connectedServer(
       stubEcfr({ [FROM_DATE]: DIFF_FROM_XML, [TO_DATE]: DIFF_TO_XML }),
     );
