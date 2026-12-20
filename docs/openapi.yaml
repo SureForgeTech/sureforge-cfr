@@ -1073,6 +1073,7 @@ components:
         - sourceUrlGap
         - statutoryAuthority
         - references
+        - crossReferences
         - citedBy
         - citationSupport
         - indexStale
@@ -1139,6 +1140,26 @@ components:
               citation: { type: string }
               available: { type: boolean, description: Whether the cited provision is indexed. }
               additionalProperties: false
+        crossReferences:
+          type: array
+          description: >-
+            Explicit cross-title citations (`N CFR X.Y` naming a different title
+            from this provision) with local availability, part-scoped candidates
+            when multiple parts share the citation, and the official eCFR link.
+          items:
+            type: object
+            required: [title, citation, available, ecfrUrl]
+            additionalProperties: false
+            properties:
+              title: { type: integer }
+              citation: { type: string }
+              available: { type: boolean }
+              candidates:
+                type: array
+                items: { type: string }
+              ecfrUrl:
+                type: string
+                format: uri
         citedBy:
           type: array
           items: { type: string }
