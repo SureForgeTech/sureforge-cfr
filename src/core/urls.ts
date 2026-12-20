@@ -64,7 +64,6 @@ export function uscUrlFor(uscTitle: number, uscSection: string): string | null {
   return `https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title${uscTitle}-section${uscSection}&num=0&edition=prelim`;
 }
 
-
 /**
  * The permalink to a provision as it stood at a given issue date.
  *
