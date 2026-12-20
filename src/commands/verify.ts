@@ -77,8 +77,8 @@ function verifyOneTitle(store: Store, resolved: string, title: number): VerifyRe
  * Verify the index at `config.indexPath`, or the stored snapshot at
  * `snapshot`. Never creates or repairs the file.
  *
- * @param title A CFR title number, `all` for every stored title, or omitted
- *   for the Title 38 default.
+ * @param title A CFR title number to verify that title alone; `all` (or
+ *   omitted) verifies every stored title against its own receipt.
  */
 export function runVerifyCommand(
   config: AppConfig,
