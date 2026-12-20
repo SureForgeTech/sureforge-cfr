@@ -1,7 +1,12 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import type { AppConfig } from '../config.js';
 import { openDemoStore } from '../core/demo-data.js';
-import { verifyCitationsInStore, type CitationVerificationReport } from '../core/cite-check.js';
+import {
+  MAX_CITE_CHECK_CHARS,
+  verifyCitationsInStore,
+  type CitationVerificationReport,
+} from '../core/cite-check.js';
+import { ServiceError } from '../core/errors.js';
 import { Store } from '../core/store.js';
 import type { Logger } from '../logger.js';
 import { ensureIndex } from './ensure-index.js';
@@ -19,12 +24,22 @@ export async function runCiteCheckCommand(
   logger: Logger,
   options: CiteCheckOptions,
 ): Promise<CitationVerificationReport> {
-  const inputText =
-    options.text !== undefined
-      ? options.text
-      : options.filePath !== undefined
-        ? readFileSync(options.filePath, 'utf8')
-        : '';
+  let inputText = '';
+  if (options.text !== undefined) {
+    inputText = options.text;
+  } else if (options.filePath !== undefined) {
+    const stat = statSync(options.filePath);
+    if (!stat.isFile()) {
+      throw new ServiceError('cite-check input path must be a regular file', 'invalid_input');
+    }
+    if (stat.size > MAX_CITE_CHECK_CHARS * 4) {
+      throw new ServiceError(
+        `input file exceeds maximum length of ${MAX_CITE_CHECK_CHARS} characters`,
+        'invalid_input',
+      );
+    }
+    inputText = readFileSync(options.filePath, 'utf8');
+  }
 
   const store =
     options.demo === true

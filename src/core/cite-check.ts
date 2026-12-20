@@ -10,7 +10,7 @@ export const MAX_CITE_CHECK_ITEMS = 100;
 const SECTION_ITEM = String.raw`\d{1,4}\.\d{1,4}[a-z]{0,3}(?:-\d{1,4}(?!\.\d))?`;
 const ITEM_RE = new RegExp(`^${SECTION_ITEM}$`, 'i');
 const INLINE_CFR_RE = new RegExp(
-  String.raw`\b(\d{1,2})\s+C\.?F\.?R\.?\s*(?:§§?\s*)?(${SECTION_ITEM})`,
+  String.raw`\b(\d{1,2})\s+C\.?F\.?R\.?\s*(?:§§?\s*)?(${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*)`,
   'gi',
 );
 const SECTION_SIGN_RE = new RegExp(
@@ -64,15 +64,19 @@ function collectTitledCitations(text: string): {
   INLINE_CFR_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = INLINE_CFR_RE.exec(text)) !== null) {
-    const titleNum = Number(match[1]);
-    const cite = match[2]?.trim().toLowerCase();
-    if (!Number.isInteger(titleNum) || titleNum < 1 || titleNum > 50) continue;
-    if (cite === undefined || !ITEM_RE.test(cite)) continue;
     spans.push({ start: match.index, end: match.index + match[0].length });
-    matches.push({
-      pos: match.index,
-      item: { raw: `${titleNum} CFR ${cite}`, title: titleNum, citation: cite },
-    });
+    const titleNum = Number(match[1]);
+    const list = match[2];
+    if (!Number.isInteger(titleNum) || titleNum < 1 || titleNum > 50) continue;
+    if (list === undefined) continue;
+    for (const part of list.split(',')) {
+      const cite = part.trim().toLowerCase();
+      if (!ITEM_RE.test(cite)) continue;
+      matches.push({
+        pos: match.index,
+        item: { raw: `${titleNum} CFR ${cite}`, title: titleNum, citation: cite },
+      });
+    }
   }
   return { spans, matches };
 }

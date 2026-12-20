@@ -63,11 +63,12 @@ afterAll(() => temp.cleanup());
 describe('extractAllCitations', () => {
   it('extracts explicit and bare citations without double-counting N CFR § X.Y', () => {
     const { items, truncated } = extractAllCitations(
-      'Under 38 CFR § 3.303 and §§ 4.130, 3.303, plus 28 CFR 16.3 and 38 CFR 3.303.',
+      'Under 38 CFR §§ 3.303, 99.999 and §§ 4.130, 3.303, plus 28 CFR 16.3, 99 CFR § 3.303, and 38 CFR 3.303.',
     );
     expect(truncated).toBe(false);
     expect(items).toEqual([
       { raw: '38 CFR 3.303', title: 38, citation: '3.303' },
+      { raw: '38 CFR 99.999', title: 38, citation: '99.999' },
       { raw: '§ 4.130', title: null, citation: '4.130' },
       { raw: '§ 3.303', title: null, citation: '3.303' },
       { raw: '28 CFR 16.3', title: 28, citation: '16.3' },
