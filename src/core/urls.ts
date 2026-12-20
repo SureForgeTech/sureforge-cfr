@@ -56,6 +56,18 @@ export function sourceUrlFor(
  * so this shape is the same for both kinds. The citation is stripped of its
  * part scope for the same reason as {@link sourceUrlFor}.
  */
+/**
+ * Permalink to a U.S. Code section on the Office of the Law Revision
+ * Counsel site (the current Code — the granule form names the section
+ * directly, with no chapter path to guess). Returns null for titles
+ * outside the current U.S. Code range (1-54): those stay source text
+ * rather than a guessed destination.
+ */
+export function uscUrlFor(uscTitle: number, uscSection: string): string | null {
+  if (!Number.isInteger(uscTitle) || uscTitle < 1 || uscTitle > 54) return null;
+  return `https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title${uscTitle}-section${uscSection}&num=0&edition=prelim`;
+}
+
 export function datedSourceUrlFor(
   citation: string,
   kind: PermalinkKind,

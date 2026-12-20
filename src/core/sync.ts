@@ -277,6 +277,46 @@ function buildChanges(input: {
 }
 
 /** Build (or rebuild) one title's slice of the local index from live eCFR data. */
+/**
+ * Authority notes captured at parse time, aggregated per part/subpart
+ * into meta entries (issue #399): the read path derives statutory
+ * authority from these texts plus each section's own Authority block.
+ * Distinct texts for one scope join with a newline; keys for parts a
+ * later sync no longer carries simply go unread.
+ */
+function collectAuthorityMeta(
+  sections: readonly RawSection[],
+  title: number,
+): Record<string, string> {
+  const partAuthorities = new Map<string, Set<string>>();
+  const subpartAuthorities = new Map<string, Set<string>>();
+  for (const section of sections) {
+    if (section.partAuthority !== undefined && section.part !== null) {
+      const set = partAuthorities.get(section.part) ?? new Set<string>();
+      set.add(section.partAuthority);
+      partAuthorities.set(section.part, set);
+    }
+    if (
+      section.subpartAuthority !== undefined &&
+      section.part !== null &&
+      section.subpart !== null
+    ) {
+      const key = `${section.part}.${section.subpart}`;
+      const set = subpartAuthorities.get(key) ?? new Set<string>();
+      set.add(section.subpartAuthority);
+      subpartAuthorities.set(key, set);
+    }
+  }
+  const meta: Record<string, string> = {};
+  for (const [part, texts] of partAuthorities) {
+    meta[`title.${title}.part_authority.${part}`] = [...texts].join('\n');
+  }
+  for (const [key, texts] of subpartAuthorities) {
+    meta[`title.${title}.subpart_authority.${key}`] = [...texts].join('\n');
+  }
+  return meta;
+}
+
 export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
   const startedAt = Date.now();
   const { ecfr, store, logger } = deps;
@@ -356,6 +396,8 @@ export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
   // Title 38 additionally keeps the legacy global receipt its readers use.
   // Both ride the SAME meta object the rebuild upserts, so this rebuild path
   // cannot commit rows without the receipts that describe them.
+  Object.assign(meta, collectAuthorityMeta(sections, title));
+
   const titleCorpusHash = corpusHash(newHashes);
   meta[`title.${title}.corpus_hash`] = titleCorpusHash;
   if (title === DEFAULT_TITLE) {
