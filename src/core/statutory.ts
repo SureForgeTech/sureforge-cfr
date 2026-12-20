@@ -62,26 +62,38 @@ function readSectionList(text: string, at: number): { sections: string[]; end: n
     const start = pos;
     while (pos < text.length && isSectionChar(text[pos] ?? '')) pos += 1;
     sections.push(text.slice(start, pos));
-    const afterToken = pos;
-    skipSpaces();
-    // List continuation: comma (optionally followed by 'and') or bare
-    // 'and' — both require a digit-led token to continue the list.
-    let advanced = false;
-    if (text[pos] === ',') {
-      pos += 1;
-      skipSpaces();
-      if (text.startsWith('and', pos) && isSpace(text[pos + 3])) {
-        pos += 3;
-        skipSpaces();
-      }
-      advanced = isDigit(text[pos] ?? '');
-    } else if (text.startsWith('and', pos) && isSpace(text[pos + 3])) {
-      pos += 3;
-      skipSpaces();
-      advanced = isDigit(text[pos] ?? '');
-    }
-    if (!advanced) return { sections, end: afterToken };
+    const advanced = listSeparatorEnd(text, pos);
+    if (advanced === null) return { sections, end: pos };
+    pos = advanced;
   }
+}
+
+/**
+ * The offset where a continued list token starts after `pos`, or null
+ * when the list ended: comma (optionally followed by 'and') or bare
+ * 'and', each requiring a digit-led token to continue.
+ */
+function listSeparatorEnd(text: string, pos: number): number | null {
+  const isSpace = (c: string | undefined): boolean => c === ' ' || c === '\u00A0';
+  let cursor = pos;
+  const skipSpaces = (): void => {
+    while (isSpace(text[cursor])) cursor += 1;
+  };
+  skipSpaces();
+  if (text[cursor] === ',') {
+    cursor += 1;
+    skipSpaces();
+    if (text.startsWith('and', cursor) && isSpace(text[cursor + 3])) {
+      cursor += 3;
+      skipSpaces();
+    }
+  } else if (text.startsWith('and', cursor) && isSpace(text[cursor + 3])) {
+    cursor += 3;
+    skipSpaces();
+  } else {
+    return null;
+  }
+  return isDigit(text[cursor] ?? '') ? cursor : null;
 }
 
 /**

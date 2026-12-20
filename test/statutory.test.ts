@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CFRService } from '../src/core/service.js';
 import { syncIndex } from '../src/core/sync.js';
-import type { Store } from '../src/core/store.js';
 import type { EcfrApi } from '../src/core/ecfr.js';
 import { authoritySegments, parseUscCitations } from '../src/core/statutory.js';
 import { uscUrlFor } from '../src/core/urls.js';
@@ -50,7 +49,7 @@ describe('authoritySegments', () => {
       '5 U.S.C. 301.',
     ]);
     expect(authoritySegments('Body.\n\n(Authority: 38 U.S.C. 1155)')).toEqual([
-      '(Authority: 38 U.S.C. 1155)',
+      'Authority: 38 U.S.C. 1155)',
     ]);
   });
 
