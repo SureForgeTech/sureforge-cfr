@@ -69,9 +69,21 @@ describe('cfr-free get CLI', () => {
     expect(text).not.toContain('# 38 CFR');
 
     const emptyRefs = formatGetSection(
-      { ...section, references: [], crossReferences: [], citedBy: [], notice: 'Index stale' },
+      {
+        ...section,
+        kind: 'appendix',
+        citation: 'Appendix A to Part 4',
+        sourceUrlAtIndexDate: null,
+        sourceUrlGap: 'part-scoped key — open on eCFR',
+        references: [],
+        crossReferences: [],
+        citedBy: [],
+        notice: 'Index stale',
+      },
       { format: 'text', refs: true, citedBy: true },
     );
+    expect(emptyRefs).toContain('38 CFR Appendix A to Part 4');
+    expect(emptyRefs).toContain('Source: part-scoped key — open on eCFR');
     expect(emptyRefs).toContain('Notice: Index stale');
     expect(emptyRefs).toContain('References:\n- None');
     expect(emptyRefs).toContain('Cited by:\n- None');
@@ -102,5 +114,16 @@ describe('cfr-free get CLI', () => {
     });
     expect(demoCode).toBe(0);
     expect(JSON.parse(demoOut).citation).toBe('3.303');
+
+    let demoMdOut = '';
+    const demoMdCode = await main(['get', '3.303', '--demo'], {
+      env: {},
+      out: (chunk) => {
+        demoMdOut += chunk;
+      },
+      err: () => {},
+    });
+    expect(demoMdCode).toBe(0);
+    expect(demoMdOut).toContain('demo material');
   });
 });

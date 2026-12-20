@@ -76,12 +76,25 @@ export function formatGetSection(section: SectionDetail, options: FormatGetOptio
   if (format === 'json') return `${JSON.stringify(section, null, 2)}\n`;
 
   const md = format === 'md';
-  const header = `${section.title} CFR § ${section.citation} — ${section.heading}`;
+  const citeLabel =
+    section.kind === 'appendix'
+      ? `${section.title} CFR ${section.citation}`
+      : `${section.title} CFR § ${section.citation}`;
+  const header = `${citeLabel} — ${section.heading}`;
   const lines: string[] = [
     md ? `# ${header}` : header,
     `Issue date: ${section.issueDate} | Path: ${section.path}`,
   ];
-  if (section.sourceUrlAtIndexDate !== null) lines.push(`Source: ${section.sourceUrlAtIndexDate}`);
+  if (section.demo === true) {
+    lines.push(
+      'Warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR',
+    );
+  }
+  if (section.sourceUrlAtIndexDate !== null) {
+    lines.push(`Source: ${section.sourceUrlAtIndexDate}`);
+  } else if (section.sourceUrlGap !== null) {
+    lines.push(`Source: ${section.sourceUrlGap}`);
+  }
   if (section.notice !== null) lines.push(`Notice: ${section.notice}`);
   lines.push('', md ? section.markdown : section.text);
 
