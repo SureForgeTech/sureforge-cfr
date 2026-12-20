@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
+import { parseArgs } from '../src/cli.js';
 import { runExportCommand } from '../src/commands/export.js';
 import { Store } from '../src/core/store.js';
 import { CommandError } from '../src/exit-codes.js';
@@ -401,6 +402,25 @@ describe('export command', () => {
       expect(() =>
         runExportCommand(config, sqliteTarget, createTestLogger(), undefined, { part: '3' }),
       ).toThrow(/use jsonl or md format/);
+      expect(() =>
+        runExportCommand(config, sqliteTarget, createTestLogger(), undefined, {
+          citations: ['4.125'],
+        }),
+      ).toThrow(/use jsonl or md format/);
+
+      expect(
+        parseArgs(['export', 'out.md', 'md', '--part', '04', '--citation', '4.125,4.130']),
+      ).toEqual({
+        command: 'export',
+        exportPath: 'out.md',
+        exportFormat: 'md',
+        part: '4',
+        citations: ['4.125', '4.130'],
+      });
+      expect(() => parseArgs(['export', 'out.md', 'md', '--citation', ','])).toThrow(/--citation/);
+      expect(() => parseArgs(['export', 'out.md', 'md', '--citation', '--part', '4'])).toThrow(
+        /--citation/,
+      );
     } finally {
       temp.cleanup();
     }

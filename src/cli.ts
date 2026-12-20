@@ -348,13 +348,17 @@ function applyExportFlag(
     state.part = normalizePartNumber(val);
     return;
   }
-  if (val === undefined || val.trim() === '') {
+  if (val === undefined || (fromNext && val.startsWith('-'))) {
     throw new CliError('--citation requires one or more comma-separated citations');
   }
-  for (const item of val.split(',')) {
-    const trimmed = item.trim();
-    if (trimmed !== '') state.citations.push(trimmed);
+  const items = val
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.replace(/^§+\s*/, '') !== '');
+  if (items.length === 0) {
+    throw new CliError('--citation requires one or more comma-separated citations');
   }
+  state.citations.push(...items);
 }
 
 function parseExportFlag(
