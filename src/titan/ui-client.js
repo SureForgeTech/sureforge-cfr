@@ -42,7 +42,15 @@
   const sectionError = byId('section-error');
   const sectionHeading = byId('section-heading');
   const copyButton = byId('copy-citation');
+  const pinButton = byId('pin-section');
   const copyStatus = byId('copy-status');
+  const pinboard = byId('pinboard');
+  const pinboardCount = byId('pinboard-count');
+  const pinboardStatus = byId('pinboard-status');
+  const pinboardList = byId('pinboard-list');
+  const pinboardPacket = byId('pinboard-packet');
+  const copyPacketButton = byId('copy-packet');
+  const clearPinsButton = byId('clear-pins');
   const citationBlock = byId('citation-block');
   const sectionPath = byId('section-path');
   const sectionMeta = byId('section-meta');
@@ -1138,6 +1146,7 @@
   }
 
   function fillSection(section, linkDate) {
+    setCurrentSection(section);
     sectionHeading.textContent = String(section.heading);
     applyDemoNotice(section.demo);
     const crumbs = [];
@@ -1438,6 +1447,7 @@
   });
 
   function renderSection(citation, generation, linkDate) {
+    setCurrentSection(null);
     searchView.hidden = true;
     sectionView.hidden = false;
     browseView.hidden = true;
@@ -1989,11 +1999,285 @@
     lastView = state.view;
   }
 
+  // ---- Session pinboard (localStorage) & Markdown research packet export ----
+
+  const PINBOARD_STORAGE_KEY = 'cfr-free:pinboard:v1';
+  const PINBOARD_CAP = 50;
+  let currentSection = null;
+  let pinnedItems = [];
+
+  function pinIdFor(section) {
+    return String(section.title) + ' CFR ' + String(section.citation);
+  }
+
+  function optStr(value) {
+    return typeof value === 'string' ? value : '';
+  }
+
+  function sanitizePinEntry(raw) {
+    if (typeof raw !== 'object' || raw === null) return null;
+    const id = optStr(raw.id);
+    const citation = optStr(raw.citation);
+    if (id === '' || citation === '' || typeof raw.heading !== 'string') return null;
+    const titleNum = Number(raw.title);
+    if (!Number.isInteger(titleNum) || titleNum < 1 || titleNum > 50) return null;
+    return {
+      id: id,
+      title: titleNum,
+      citation: citation,
+      kind: raw.kind === 'appendix' ? 'appendix' : 'section',
+      heading: raw.heading,
+      issueDate: optStr(raw.issueDate),
+      demo: raw.demo === true,
+      indexStale: raw.indexStale === true,
+      sourceUrlAtIndexDate: optStr(raw.sourceUrlAtIndexDate),
+      sourceUrlGap: optStr(raw.sourceUrlGap),
+      excerpt: optStr(raw.excerpt).slice(0, 600),
+    };
+  }
+
+  function readPinnedItems() {
+    try {
+      if (typeof localStorage === 'undefined' || localStorage === null) return [];
+      const raw = localStorage.getItem(PINBOARD_STORAGE_KEY);
+      if (typeof raw !== 'string' || raw === '') return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const out = [];
+      const seen = new Set();
+      for (let i = 0; i < parsed.length && out.length < PINBOARD_CAP; i += 1) {
+        const entry = sanitizePinEntry(parsed[i]);
+        if (entry !== null && !seen.has(entry.id)) {
+          seen.add(entry.id);
+          out.push(entry);
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  function writePinnedItems(items) {
+    try {
+      if (typeof localStorage === 'undefined' || localStorage === null) return;
+      localStorage.setItem(PINBOARD_STORAGE_KEY, JSON.stringify(items));
+    } catch {
+      // Storage may be unavailable or full in private browsing; keep in-memory state.
+    }
+  }
+
+  function updatePinButton() {
+    if (pinButton === null) return;
+    if (currentSection === null) {
+      pinButton.disabled = true;
+      pinButton.textContent = 'Pin provision';
+      pinButton.setAttribute('aria-pressed', 'false');
+      return;
+    }
+    const id = pinIdFor(currentSection);
+    const isPinned = pinnedItems.some(function (item) {
+      return item.id === id;
+    });
+    pinButton.disabled = false;
+    pinButton.textContent = isPinned ? 'Unpin provision' : 'Pin provision';
+    pinButton.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
+  }
+
+  function setCurrentSection(section) {
+    currentSection = section;
+    updatePinButton();
+  }
+
+  function renderPinboard() {
+    if (pinboard === null || pinboardList === null || pinboardCount === null) return;
+    pinboardCount.textContent = String(pinnedItems.length);
+    clear(pinboardList);
+    if (pinnedItems.length === 0) {
+      pinboard.hidden = true;
+      if (pinboardPacket !== null) {
+        pinboardPacket.value = '';
+        pinboardPacket.hidden = true;
+      }
+      if (pinboardStatus !== null) pinboardStatus.textContent = '';
+      updatePinButton();
+      return;
+    }
+    for (let i = 0; i < pinnedItems.length; i += 1) {
+      const item = pinnedItems[i];
+      const li = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = sectionHref(item.id);
+      const citeLabel =
+        item.kind === 'appendix'
+          ? item.title + ' CFR ' + item.citation
+          : item.title + ' CFR § ' + item.citation;
+      link.textContent = citeLabel + ' — ' + item.heading;
+      li.appendChild(link);
+      const removeBtn = el('button', '', 'Remove');
+      removeBtn.type = 'button';
+      removeBtn.setAttribute('aria-label', 'Remove ' + citeLabel);
+      removeBtn.addEventListener('click', function () {
+        pinnedItems = pinnedItems.filter(function (entry) {
+          return entry.id !== item.id;
+        });
+        writePinnedItems(pinnedItems);
+        renderPinboard();
+      });
+      li.appendChild(removeBtn);
+      pinboardList.appendChild(li);
+    }
+    pinboard.hidden = false;
+    updatePinButton();
+  }
+
+  function buildResearchPacketMarkdown(items) {
+    const lines = ['# CFR Research Packet', ''];
+    if (
+      items.some(function (item) {
+        return item.demo;
+      })
+    ) {
+      lines.push(
+        '> Warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR.',
+      );
+      lines.push('');
+    }
+    if (
+      items.some(function (item) {
+        return item.indexStale;
+      })
+    ) {
+      lines.push(
+        '> Note: one or more pinned provisions came from a stale local index; verify against the current eCFR.',
+      );
+      lines.push('');
+    }
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const headingCite =
+        item.kind === 'appendix'
+          ? item.title + ' CFR ' + item.citation
+          : item.title + ' CFR § ' + item.citation;
+      lines.push('## ' + headingCite + ' — ' + item.heading);
+      if (item.issueDate !== '') lines.push('- Indexed as of: ' + item.issueDate);
+      if (item.demo) lines.push('- Demo material: yes (verify against current eCFR)');
+      if (item.sourceUrlAtIndexDate !== '') {
+        lines.push('- Verify: ' + item.sourceUrlAtIndexDate);
+      } else if (item.sourceUrlGap !== '') {
+        lines.push('- Verification gap: ' + item.sourceUrlGap);
+      }
+      if (item.excerpt !== '') {
+        lines.push('');
+        const quoted = item.excerpt
+          .split(/\r?\n/)
+          .map(function (line) {
+            return '> ' + line;
+          })
+          .join('\n');
+        lines.push(quoted);
+      }
+      lines.push('');
+    }
+    return lines.join('\n').trimEnd() + '\n';
+  }
+
+  function togglePinCurrentSection() {
+    if (currentSection === null) return;
+    const id = pinIdFor(currentSection);
+    const existingIndex = pinnedItems.findIndex(function (item) {
+      return item.id === id;
+    });
+    if (existingIndex !== -1) {
+      pinnedItems.splice(existingIndex, 1);
+      writePinnedItems(pinnedItems);
+      renderPinboard();
+      return;
+    }
+    if (pinnedItems.length >= PINBOARD_CAP) {
+      if (pinboardStatus !== null) {
+        pinboardStatus.textContent =
+          'Pinboard limit reached (' +
+          PINBOARD_CAP +
+          ' provisions). Remove an item to pin another.';
+      }
+      return;
+    }
+    const rawText = String(currentSection.text || '').trim();
+    const excerpt = rawText.length > 600 ? rawText.slice(0, 600).trimEnd() + '…' : rawText;
+    pinnedItems.push({
+      id: id,
+      title: Number(currentSection.title),
+      citation: String(currentSection.citation),
+      kind: currentSection.kind === 'appendix' ? 'appendix' : 'section',
+      heading: String(currentSection.heading || ''),
+      issueDate: String(currentSection.issueDate || ''),
+      demo: currentSection.demo === true,
+      indexStale: currentSection.indexStale === true,
+      sourceUrlAtIndexDate:
+        typeof currentSection.sourceUrlAtIndexDate === 'string'
+          ? currentSection.sourceUrlAtIndexDate
+          : '',
+      sourceUrlGap:
+        typeof currentSection.sourceUrlGap === 'string' ? currentSection.sourceUrlGap : '',
+      excerpt: excerpt,
+    });
+    writePinnedItems(pinnedItems);
+    renderPinboard();
+  }
+
+  function copyResearchPacket() {
+    if (pinnedItems.length === 0) return;
+    const packet = buildResearchPacketMarkdown(pinnedItems);
+    if (pinboardPacket !== null) {
+      pinboardPacket.value = packet;
+      pinboardPacket.hidden = false;
+    }
+    const clipboard = navigator.clipboard;
+    if (clipboard !== undefined && clipboard.writeText !== undefined) {
+      clipboard.writeText(packet).then(
+        function () {
+          if (pinboardStatus !== null) {
+            pinboardStatus.textContent = 'Research packet copied to clipboard (also shown below).';
+          }
+        },
+        function () {
+          if (pinboardStatus !== null) {
+            pinboardStatus.textContent = 'Copy was blocked — select the packet below and copy it.';
+          }
+        },
+      );
+    } else if (pinboardStatus !== null) {
+      pinboardStatus.textContent = 'Select the packet below and copy it (clipboard unavailable).';
+    }
+  }
+
+  function clearPinnedItems() {
+    pinnedItems = [];
+    writePinnedItems(pinnedItems);
+    renderPinboard();
+  }
+
+  function wirePinboard() {
+    pinnedItems = readPinnedItems();
+    renderPinboard();
+    if (pinButton !== null && typeof pinButton.addEventListener === 'function') {
+      pinButton.addEventListener('click', togglePinCurrentSection);
+    }
+    if (copyPacketButton !== null && typeof copyPacketButton.addEventListener === 'function') {
+      copyPacketButton.addEventListener('click', copyResearchPacket);
+    }
+    if (clearPinsButton !== null && typeof clearPinsButton.addEventListener === 'function') {
+      clearPinsButton.addEventListener('click', clearPinnedItems);
+    }
+  }
+
   window.addEventListener('hashchange', renderRoute);
   wireSkipLink();
   wirePreviewContainer(sectionReferences);
   wirePreviewContainer(sectionCitedBy);
   wireKeyboardShortcuts();
+  wirePinboard();
   // A demo shell marks the notice with `data-demo`; reveal it at load so the
   // banner is visible without interaction while the first payload is still
   // in flight. A live shell never carries the marker, so this is a no-op
