@@ -265,11 +265,10 @@ CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js sync   # then delete the f
 `cfr-free get` reads one indexed provision directly from the terminal.
 `get`, `refs` and `cite-check` run the same startup readiness refresh as
 `search` when configured titles are missing or stale unless
-`CFR_AUTO_SYNC=0`, and `--demo` reads the offline demo data.
-`--format text|json` changes the output from the default Markdown,
-`--refs` and `--cited-by` add the citation context, `--title N` disambiguates
-a citation held by more than one title, and `--demo` reads the offline demo
-material instead of the local index:
+`CFR_AUTO_SYNC=0`; `--demo` reads offline demo data instead of the local
+index. `--format text|json` changes the output from the default Markdown,
+`--refs` and `--cited-by` add the citation context, and `--title N`
+disambiguates a citation held by more than one title:
 
 ```bash
 cfr-free get "38 CFR 4.125"
@@ -576,11 +575,12 @@ readers of the same date share one upstream fetch. Search and section
 responses carry a freshness envelope (`indexStale` + a `notice` when the local
 index has aged out) so a client can never unknowingly quote a lapsed version.
 
-Beyond tools, the server exposes three MCP **resources** that clients can read
-directly — `cfr://index/status` (freshness JSON: issue date, last sync, row
-counts, staleness, drift, corpus receipt hash), `cfr://title38/parts` (parts with titles and
-counts), and `cfr://title38/definitions` (§ 3.1 master definitions section
-detail) — plus two **prompts**: `cfr_research` (`topic`, `part?`), which walks
+Beyond tools, the server exposes four MCP **resource** entries that clients
+can read directly — `cfr://index/status` (freshness JSON: issue date, last
+sync, row counts, staleness, drift, corpus receipt hash), `cfr://title38/parts`
+(Title 38 parts with titles and counts), `cfr://title38/definitions` (§ 3.1
+master definitions section detail), and the `cfr://title/{title}/parts`
+resource template — plus two **prompts**: `cfr_research` (`topic`, `part?`), which walks
 a model through the search → read → cite workflow, and
 `cfr_claim_evaluation` (`issue`, `part?`, `citation?`), which encodes the
 adjudicator workflow: readiness gate → locate criteria → quote verbatim →
