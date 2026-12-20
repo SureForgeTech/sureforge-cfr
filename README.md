@@ -67,8 +67,7 @@ no API keys, no telemetry — one Node process and one SQLite file.
 - **Backup-friendly**: `cfr-free export <path> [jsonl|md]` writes a consistent
   snapshot of the index you can copy anywhere (sqlite default; `jsonl` and `md`
   for pipeline ingestion; those two formats also accept `--title`, `--part`
-  and `--citation` filters, while a sqlite snapshot always copies the whole
-  index). `cfr-free compare <from> <to>` and the
+  and `--citation` filters, while a sqlite snapshot refuses filters). `cfr-free compare <from> <to>` and the
   `compare_snapshots` MCP tool compare two stored SQLite snapshots offline,
   reporting added, removed and changed provisions with dated source links
   and bounded text-change hunks.

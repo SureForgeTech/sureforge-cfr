@@ -144,7 +144,7 @@ function usageEntry(lines: readonly string[], wanted: string): readonly string[]
 }
 
 /** Aliases that share the `cfr-free vibe <subcommand>` usage entry. */
-const VIBE_SUBCOMMAND_ALIASES = new Set(['vibe-rules', 'vibe-prompt', 'vibe-ui', 'vibe-combine']);
+const VIBE_SUBCOMMAND_ALIASES = new Set(['vibe-rules', 'vibe-prompt', 'vibe-ui']);
 
 /**
  * The usage text for one command: its own entry, plus the sections every
@@ -1202,7 +1202,11 @@ export function parseArgs(argv: readonly string[]): ParsedCommand {
   if (global !== undefined) return { ...global };
   // Checking the parser map itself keeps --help available for every command
   // that exists, instead of a second hand-maintained list that can drift.
-  if (asksForHelp(rest) && ARG_PARSERS.has(first)) return { command: 'help', topic: first };
+  if (asksForHelp(rest)) {
+    if (first === 'mcp' && rest.includes('install'))
+      return { command: 'help', topic: 'mcp-install' };
+    if (ARG_PARSERS.has(first)) return { command: 'help', topic: first };
+  }
   const parseArgv = ARG_PARSERS.get(first);
   if (parseArgv !== undefined) return parseArgv(rest);
   if (first.startsWith('-')) throw new CliError(`unknown option: ${first} (try --help)`);

@@ -367,7 +367,7 @@ describe('parseArgs', () => {
     // command with a parser but no USAGE entry is invisible in `--help` and
     // its `cfr-free <cmd> --help` cannot print a synopsis. `cite-check` was
     // exactly that omission.
-    const vibeAliases = new Set(['vibe-rules', 'vibe-prompt', 'vibe-ui', 'vibe-combine']);
+    const vibeAliases = new Set(['vibe-rules', 'vibe-prompt', 'vibe-ui']);
     for (const command of COMMAND_NAMES) {
       const canonical = vibeAliases.has(command) ? 'vibe' : command;
       const synopsis =
@@ -383,6 +383,14 @@ describe('parseArgs', () => {
       });
       expect(commandUsage(command), `cfr-free ${command} help synopsis`).toContain(synopsis);
     }
+  });
+
+  it('shows the mcp install entry for cfr-free mcp install --help', () => {
+    expect(parseArgs(['mcp', 'install', '--help'])).toEqual({
+      command: 'help',
+      topic: 'mcp-install',
+    });
+    expect(commandUsage('mcp-install')).toContain('cfr-free mcp install');
   });
 
   it('answers cite-check help and lists its offline usage', async () => {
