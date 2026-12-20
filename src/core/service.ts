@@ -3,6 +3,7 @@ import { ServiceError } from './errors.js';
 import { normalizeCitation, normalizeTitledCitation, upstreamCitation } from './citations.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
 import { extractCrossTitleReferences, extractReferences } from './references.js';
+import { verifyCitationsInStore, type CitationVerificationReport } from './cite-check.js';
 import { statutoryAuthorityFor, type StatutoryAuthority } from './statutory.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './part-number.js';
 import { syncChangesSchema, type SyncChanges } from './changes.js';
@@ -1619,6 +1620,11 @@ export class CFRService {
    *   the upstream fetch queue is full (the HTTP layer maps that to
    *   `503 upstream_busy`).
    */
+  /** Verify every CFR citation found in `text` against the local offline index. */
+  verifyCitations(text: string, defaultTitle?: number): CitationVerificationReport {
+    return verifyCitationsInStore(this.store, text, defaultTitle);
+  }
+
   async redlineBetween(
     fromDate: string,
     toDate: string,

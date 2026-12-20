@@ -81,6 +81,7 @@ describe('MCP server (in-memory transport)', () => {
       'index_status',
       'list_parts',
       'search_regulations',
+      'verify_citations',
     ]);
     for (const tool of result.tools) {
       expect(tool.annotations?.readOnlyHint).toBe(true);
@@ -1065,7 +1066,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       const args: Record<string, Record<string, unknown>> = {
         search_regulations: { query: 'mental disorder' },
         get_section: { citation: '4.130' },
-        get_sections: { citations: ['4.130'] },
+        get_sections: { citations: ['4.130', '99.999'] },
         browse_title38: {},
         index_status: {},
         health: {},
@@ -1074,6 +1075,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
         diff_issues: { from_date: FROM_DATE, to_date: TO_DATE },
         redline: { from_date: FROM_DATE, to_date: TO_DATE, citation: '4.125' },
         compare_snapshots: { from_snapshot: fromPath, to_snapshot: toPath },
+        verify_citations: { text: 'See 38 CFR 4.130 and 28 CFR 16.3.' },
       };
       const ajv = new Ajv2020({ strict: false, allErrors: true });
       addFormats.default(ajv);
@@ -1121,6 +1123,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
         'list_parts',
         'redline',
         'search_regulations',
+        'verify_citations',
       ]);
       const diffTool = listed.tools.find((tool) => tool.name === 'diff_issues');
       expect(diffTool?.annotations?.readOnlyHint).toBe(true);
@@ -1136,7 +1139,7 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
     try {
       const names = (await withoutClient.client.listTools()).tools.map((tool) => tool.name);
       expect(names).not.toContain('diff_issues');
-      expect(names).toHaveLength(9);
+      expect(names).toHaveLength(10);
     } finally {
       await withoutClient.close();
     }
@@ -1457,6 +1460,7 @@ describe('MCP redline tool (ecfr injected)', () => {
         'list_parts',
         'redline',
         'search_regulations',
+        'verify_citations',
       ]);
       const redlineTool = listed.tools.find((tool) => tool.name === 'redline');
       expect(redlineTool?.annotations?.openWorldHint).toBe(true);
@@ -1473,7 +1477,7 @@ describe('MCP redline tool (ecfr injected)', () => {
       const names = (await withoutClient.client.listTools()).tools.map((tool) => tool.name);
       expect(names).not.toContain('redline');
       expect(names).not.toContain('diff_issues');
-      expect(names).toHaveLength(9);
+      expect(names).toHaveLength(10);
     } finally {
       await withoutClient.close();
     }
@@ -1685,12 +1689,13 @@ describe('MCP surface contracts', () => {
           'internal server error',
         ],
         ['get_sections', { citations: ['4.125'] }, 'internal server error'],
+        ['verify_citations', { text: 'See 38 CFR 4.125.' }, 'internal server error'],
       ];
       // The list must cover every registered tool, or the contract is only
       // proven for the ones it names.
       const listed = (await probe.client.listTools()).tools.map((tool) => tool.name).sort();
       expect(calls.map(([name]) => name).sort()).toEqual(listed);
-      expect(listed).toHaveLength(12);
+      expect(listed).toHaveLength(13);
       for (const [name, args, expected] of calls) {
         const result = (await probe.client.callTool({ name, arguments: args })) as ToolCallResult;
         expect(result.isError, name).toBe(true);
