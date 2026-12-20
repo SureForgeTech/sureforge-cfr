@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
+import { parseArgs } from '../src/cli.js';
 import { runExportCommand } from '../src/commands/export.js';
 import { Store } from '../src/core/store.js';
 import { CommandError } from '../src/exit-codes.js';
@@ -366,6 +367,59 @@ describe('export command', () => {
       runExportCommand(config, target, createTestLogger(), 'md');
       expect(readFileSync(target, 'utf8').split('\n')[0]).toBe(
         '# Code of Federal Regulations — Title 38 (issue date: unknown)',
+      );
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('filters jsonl and md exports by --part and --citation and refuses filters on sqlite', () => {
+    const temp = openTempStore();
+    const partTarget = path.join(temp.dir, 'part3.jsonl');
+    const citeTarget = path.join(temp.dir, 'selected.md');
+    const sqliteTarget = path.join(temp.dir, 'filtered.sqlite');
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
+      const partReport = runExportCommand(config, partTarget, createTestLogger(), 'jsonl', {
+        part: '04',
+      });
+      const partLines = readFileSync(partTarget, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { part: string; citation: string });
+      expect(partReport.provisions).toBe(partLines.length);
+      expect(partLines.length).toBeGreaterThan(0);
+      expect(partLines.every((row) => row.part === '4')).toBe(true);
+
+      const citeReport = runExportCommand(config, citeTarget, createTestLogger(), 'md', {
+        citations: ['§ 4.125', '4.130'],
+      });
+      expect(citeReport.provisions).toBe(2);
+      const mdBody = readFileSync(citeTarget, 'utf8');
+      expect(mdBody).toContain('## 4.125');
+      expect(mdBody).toContain('## 4.130');
+
+      expect(() =>
+        runExportCommand(config, sqliteTarget, createTestLogger(), undefined, { part: '3' }),
+      ).toThrow(/use jsonl or md format/);
+      expect(() =>
+        runExportCommand(config, sqliteTarget, createTestLogger(), undefined, {
+          citations: ['4.125'],
+        }),
+      ).toThrow(/use jsonl or md format/);
+
+      expect(
+        parseArgs(['export', 'out.md', 'md', '--part', '04', '--citation', '4.125,4.130']),
+      ).toEqual({
+        command: 'export',
+        exportPath: 'out.md',
+        exportFormat: 'md',
+        part: '4',
+        citations: ['4.125', '4.130'],
+      });
+      expect(() => parseArgs(['export', 'out.md', 'md', '--citation', ','])).toThrow(/--citation/);
+      expect(() => parseArgs(['export', 'out.md', 'md', '--citation', '--part', '4'])).toThrow(
+        /--citation/,
       );
     } finally {
       temp.cleanup();
