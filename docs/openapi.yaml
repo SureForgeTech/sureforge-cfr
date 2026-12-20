@@ -46,7 +46,7 @@ info:
 
     | request | tokens |
     | --- | --- |
-    | `/api/v1/diff`, `/api/v1/redline` — they pull the complete Title 38 document from eCFR (~2 MB on the wire, ~16 MB parsed) | 10 |
+    | `/api/v1/diff`, `/api/v1/redline` — they pull the complete selected title document from eCFR (~2 MB on the wire, ~16 MB parsed for Title 38; other titles are larger) | 10 |
     | every other path — the index-backed reads, `/health`, `/metrics`, the web UI and its assets | 1 |
     | a request the router refuses BEFORE it can price the route — a method other than GET/HEAD (`405`), a URL over 2048 bytes (`414`), a malformed URL (`400`) | 1 |
     | a request the router rejects AFTER it has priced the route — a param cap (`q` over 800 bytes) on an index-backed read | 1 |
