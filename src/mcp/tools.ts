@@ -155,6 +155,18 @@ const sectionOutputSchema = z.object({
     .describe(
       'why no exact official verification link exists for this record; null when sourceUrl is exact',
     ),
+  statutoryAuthority: z
+    .array(
+      z.object({
+        uscTitle: z.number(),
+        uscSection: z.string(),
+        scope: z.enum(['section', 'subpart', 'part']),
+        url: z.string().nullable(),
+      }),
+    )
+    .describe(
+      'U.S. Code citations from section/part/subpart authority notes; url is the OLRC permalink or null when unsupported',
+    ),
   references: z.array(z.object({ citation: z.string(), available: z.boolean() })),
   citedBy: z.array(z.string()),
   citationSupport: z
@@ -602,6 +614,7 @@ export function registerTools(
           truncated: text.truncated || markdown.truncated,
           references: section.references.map((reference) => ({ ...reference })),
           citedBy: [...section.citedBy],
+          statutoryAuthority: section.statutoryAuthority.map((entry) => ({ ...entry })),
         };
         return {
           content: [{ type: 'text', text: renderToolText(result, ['markdown', 'text']) }],

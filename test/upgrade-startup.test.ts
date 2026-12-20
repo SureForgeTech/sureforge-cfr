@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -9,6 +9,7 @@ import { loadConfig } from '../src/config.js';
 import { ensureIndex } from '../src/commands/ensure-index.js';
 import { runSearchCommand } from '../src/commands/search.js';
 import { runServeCommand } from '../src/commands/serve.js';
+import { corpusHash } from '../src/core/changes.js';
 import { SCHEMA_VERSION, Store } from '../src/core/store.js';
 import { createTestLogger, makeSection } from './helpers.js';
 
@@ -46,6 +47,9 @@ function makeV2File(): { file: string; cleanup: () => void } {
       parser_version: '1',
     },
   );
+  const receipt = corpusHash(seed.snapshotTextHashes(38));
+  seed.setMeta('title.38.corpus_hash', receipt);
+  seed.setMeta('corpus_hash', receipt);
   seed.close();
   const raw = new DatabaseSync(file);
   raw.exec(`
@@ -828,6 +832,64 @@ describe('current-version repair completeness (issue #394)', () => {
       }
     } finally {
       seeded.cleanup();
+    }
+  });
+});
+
+describe('backed-up disposable upgrade (issue #383 roadmap remainder)', () => {
+  it('failed adoption on a copy leaves the backup untouched; retry adopts with receipts intact', () => {
+    const v2 = makeV2File();
+    const disposable = path.join(path.dirname(v2.file), 'disposable-copy.sqlite');
+    try {
+      copyFileSync(v2.file, disposable);
+      const backupHash = createHash('sha256').update(readFileSync(v2.file)).digest('hex');
+      const receiptOf = (file: string): string => {
+        const raw = new DatabaseSync(file, { readOnly: true });
+        try {
+          const row = raw
+            .prepare("SELECT value FROM meta WHERE key = 'corpus_hash'")
+            .get() as Record<string, unknown>;
+          return String(row['value']);
+        } finally {
+          raw.close();
+        }
+      };
+      const receipt = receiptOf(disposable);
+      expect(receipt).toHaveLength(64);
+
+      // Failure injection on the DISPOSABLE copy only: abort the edge backfill.
+      const sabotage = new DatabaseSync(disposable);
+      sabotage.exec(`
+        CREATE TRIGGER sabotage_backup_upgrade
+        BEFORE INSERT ON section_references
+        BEGIN SELECT RAISE(ABORT, 'sabotage'); END;
+      `);
+      sabotage.close();
+      expect(() => Store.open(disposable, { allowSchemaUpgrade: true })).toThrow();
+      // Backup byte-identical, disposable still v2 with its rows intact.
+      expect(createHash('sha256').update(readFileSync(v2.file)).digest('hex')).toBe(backupHash);
+      expect(rawVersion(disposable)).toBe(2);
+
+      // Remove the sabotage: the disposable adopts and every receipt still
+      // describes its rows (recomputed from adopted content).
+      const repair = new DatabaseSync(disposable);
+      repair.exec('DROP TRIGGER sabotage_backup_upgrade;');
+      repair.close();
+      const store = Store.open(disposable, { allowSchemaUpgrade: true });
+      try {
+        expect(store.citedBy('4.125')).toEqual(['4.130']);
+        expect(corpusHash(store.snapshotTextHashes(38))).toBe(receipt);
+        expect(store.getMeta('corpus_hash')).toBe(receipt);
+        expect(store.getMeta('title.38.corpus_hash')).toBe(receipt);
+      } finally {
+        store.close();
+      }
+      expect(rawVersion(disposable)).toBe(SCHEMA_VERSION);
+      // The backup itself was never adopted or mutated by the rehearsal.
+      expect(rawVersion(v2.file)).toBe(2);
+      expect(createHash('sha256').update(readFileSync(v2.file)).digest('hex')).toBe(backupHash);
+    } finally {
+      v2.cleanup();
     }
   });
 });

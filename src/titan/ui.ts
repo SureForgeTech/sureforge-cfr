@@ -136,6 +136,8 @@ function shell(demoNotice: string): string {
         <textarea id="citation-block" rows="6" readonly tabindex="-1"
                   aria-label="Citation block to copy"></textarea>
         <blockquote id="section-text"></blockquote>
+        <h3 id="section-authority-heading">Statutory authority</h3>
+        <ul id="section-authority"></ul>
         <h3>References</h3>
         <ul id="section-references"></ul>
         <h3>Cited by</h3>

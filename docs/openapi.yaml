@@ -1071,6 +1071,7 @@ components:
         - sourceUrl
         - sourceUrlAtIndexDate
         - sourceUrlGap
+        - statutoryAuthority
         - references
         - citedBy
         - citationSupport
@@ -1113,6 +1114,22 @@ components:
             Why no exact official verification link exists for this record
             (a part-scoped key, whose upstream citation names more than one
             provision in its title); null when `sourceUrl` is exact.
+        statutoryAuthority:
+          type: array
+          description: >-
+            U.S. Code citations from section/part/subpart authority notes
+            (most specific scope first, deduped), with OLRC permalinks where
+            supported; empty when this copy carries no authority notes.
+          items:
+            type: object
+            required: [uscTitle, uscSection, scope, url]
+            properties:
+              uscTitle: { type: integer }
+              uscSection: { type: string }
+              scope: { type: string, enum: [section, subpart, part] }
+              url:
+                type: [string, 'null']
+                format: uri
         references:
           type: array
           items:

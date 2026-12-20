@@ -48,6 +48,8 @@
   const sectionMeta = byId('section-meta');
   const sectionText = byId('section-text');
   const sectionReferences = byId('section-references');
+  const sectionAuthority = byId('section-authority');
+  const sectionAuthorityHeading = byId('section-authority-heading');
   const sectionCitedBy = byId('section-citedby');
   const sectionDateMismatch = byId('section-date-mismatch');
   const sectionLink = byId('section-link');
@@ -1073,6 +1075,56 @@
     return index;
   }
 
+  /**
+   * The provision's statutory authority (issue #399): U.S. Code citations
+   * from its section/part/subpart authority notes, linked to the current
+   * Code where a supported permalink exists. Unsupported citations stay
+   * source text — never a guessed destination. With no notes at all the
+   * list says so plainly instead of implying there is no statute.
+   */
+  function fillStatutoryAuthority(section) {
+    if (sectionAuthority === null) return;
+    clear(sectionAuthority);
+    const entries = Array.isArray(section.statutoryAuthority) ? section.statutoryAuthority : [];
+    if (sectionAuthorityHeading !== null) {
+      // Mirror the link-rendering predicate exactly: a heading promising
+      // links must not appear when nothing rendered as a link.
+      sectionAuthorityHeading.textContent = entries.some(
+        (entry) =>
+          entry !== null &&
+          typeof entry === 'object' &&
+          typeof entry.url === 'string' &&
+          entry.url !== '',
+      )
+        ? 'Statutory authority — links open the current U.S. Code'
+        : 'Statutory authority';
+    }
+    if (entries.length === 0) {
+      sectionAuthority.appendChild(el('li', '', 'No statutory authority note in this copy.'));
+      return;
+    }
+    for (const entry of entries) {
+      if (entry === null || typeof entry !== 'object') continue;
+      const item = document.createElement('li');
+      const label =
+        String(entry.uscTitle) +
+        ' U.S.C. § ' +
+        String(entry.uscSection) +
+        ' (' +
+        String(entry.scope) +
+        ' authority)';
+      if (typeof entry.url === 'string' && entry.url !== '') {
+        const link = document.createElement('a');
+        link.href = entry.url;
+        link.textContent = label;
+        item.appendChild(link);
+      } else {
+        item.textContent = label;
+      }
+      sectionAuthority.appendChild(item);
+    }
+  }
+
   function fillCompareLink(section) {
     if (sectionCompareLink === null) return;
     const compareParams = new URLSearchParams();
@@ -1112,6 +1164,7 @@
     const markdown = typeof section.markdown === 'string' ? section.markdown : '';
     renderMarkdown(sectionText, markdown.trim() === '' ? String(section.text) : markdown);
     fillCitationBlock(section);
+    fillStatutoryAuthority(section);
     fillCompareLink(section);
     fillDateMismatch(section, linkDate);
     fillShareLink(section);
@@ -1350,6 +1403,9 @@
     browseView.hidden = true;
     clearRedline();
     clear(sectionReferences);
+    if (sectionAuthority !== null) clear(sectionAuthority);
+    if (sectionAuthorityHeading !== null)
+      sectionAuthorityHeading.textContent = 'Statutory authority';
     clear(sectionCitedBy);
     clear(sectionText);
     sectionError.textContent = '';

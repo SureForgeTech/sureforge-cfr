@@ -3,6 +3,7 @@ import { ServiceError } from './errors.js';
 import { normalizeCitation, normalizeTitledCitation, upstreamCitation } from './citations.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
 import { extractReferences } from './references.js';
+import { statutoryAuthorityFor, type StatutoryAuthority } from './statutory.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './part-number.js';
 import { syncChangesSchema, type SyncChanges } from './changes.js';
 import { diffIssues, type IssueDiff } from './diff.js';
@@ -275,6 +276,14 @@ export interface SectionDetail {
    * artifact rather than an upstream name (see {@link PresentedHit.sourceUrlGap}).
    */
   readonly sourceUrlGap: string | null;
+  /**
+   * U.S. Code citations from this provision's authority notes (its own
+   * SECAUTH block, then inherited subpart/part notes captured at sync),
+   * most specific scope first, deduped. `url` is the OLRC permalink for
+   * supported forms and null for unsupported ones (kept as source text).
+   * Empty when the index carries no authority notes for this provision.
+   */
+  readonly statutoryAuthority: ReadonlyArray<StatutoryAuthority>;
   /** Citations referenced from this text, with local-availability flags. */
   readonly references: ReadonlyArray<{ readonly citation: string; readonly available: boolean }>;
   /**
@@ -1094,6 +1103,17 @@ export class CFRService {
       sourceUrlAtIndexDate:
         gap === null ? datedSourceUrlFor(row.citation, row.kind, row.issueDate, row.title) : null,
       sourceUrlGap: gap,
+      statutoryAuthority: statutoryAuthorityFor({
+        sectionText: row.text,
+        subpartText:
+          row.part !== null && row.subpart !== null
+            ? this.store.getMeta(`title.${row.title}.subpart_authority.${row.part}.${row.subpart}`)
+            : null,
+        partText:
+          row.part !== null
+            ? this.store.getMeta(`title.${row.title}.part_authority.${row.part}`)
+            : null,
+      }),
       references: extractReferences(row.text, row.title).map((citation) => ({
         citation,
         // Check availability within the provision's title because cross-title edges are out of scope.
