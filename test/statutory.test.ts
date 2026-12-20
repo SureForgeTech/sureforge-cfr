@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CFRService } from '../src/core/service.js';
 import { syncIndex } from '../src/core/sync.js';
 import type { EcfrApi } from '../src/core/ecfr.js';
-import { parseUscCitations } from '../src/core/statutory.js';
+import { authoritySegments, parseUscCitations } from '../src/core/statutory.js';
 import { uscUrlFor } from '../src/core/urls.js';
 import { createTestLogger, FIXTURE_STRUCTURE, makeSection, openTempStore } from './helpers.js';
 
@@ -35,6 +35,40 @@ describe('parseUscCitations', () => {
       'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section552&num=0&edition=prelim',
     );
     expect(uscUrlFor(99, '1')).toBeNull();
+    // Ranges and trailing hyphens are ambiguous tokens, not sections:
+    // never mint a guessed destination for them.
+    expect(uscUrlFor(5, '301-552')).toBeNull();
+    expect(uscUrlFor(5, '552-')).toBeNull();
+  });
+});
+
+describe('authoritySegments', () => {
+  it('joins an AUTH-form marker block with the citation block after it', () => {
+    expect(authoritySegments('Authority:\n\n5 U.S.C. 301.\n\nBody.')).toEqual([
+      'Authority:',
+      '5 U.S.C. 301.',
+    ]);
+    expect(authoritySegments('Body.\n\n(Authority: 38 U.S.C. 1155)')).toEqual([
+      'Authority: 38 U.S.C. 1155)',
+    ]);
+  });
+
+  it('reads §§ plurals, NBSP separators, and and-lists', () => {
+    expect(parseUscCitations('5 U.S.C. §§ 552, 553')).toEqual([
+      { uscTitle: 5, uscSection: '552' },
+      { uscTitle: 5, uscSection: '553' },
+    ]);
+    expect(parseUscCitations('5\u00A0U.S.C.\u00A0552')).toEqual([
+      { uscTitle: 5, uscSection: '552' },
+    ]);
+    expect(parseUscCitations('5 U.S.C. 552 and 553')).toEqual([
+      { uscTitle: 5, uscSection: '552' },
+      { uscTitle: 5, uscSection: '553' },
+    ]);
+    expect(parseUscCitations('5 U.S.C. 552, and 553')).toEqual([
+      { uscTitle: 5, uscSection: '552' },
+      { uscTitle: 5, uscSection: '553' },
+    ]);
   });
 });
 
@@ -127,6 +161,27 @@ describe('sync captures part/subpart authority into per-title meta', () => {
         '5:301:part',
         '5:552:part',
       ]);
+
+      // Re-sync with both notes removed: the stale meta must not keep
+      // attributing the removed authority forever.
+      const ecfrNoAuthority = {
+        ...ecfr,
+        getFullTitleXml: async () => `<?xml version="1.0" encoding="UTF-8"?>
+<ECFR>
+<DIV1 N="38" TYPE="TITLE"><HEAD>Title 38</HEAD>
+<DIV3 N="I" TYPE="CHAPTER"><HEAD>Chapter I</HEAD>
+<DIV5 N="4" TYPE="PART"><HEAD>Part 4</HEAD>
+<DIV6 N="B" TYPE="SUBPART"><HEAD>Subpart B</HEAD>
+<DIV8 N="4.125" TYPE="SECTION"><HEAD>§ 4.125 Diagnosis.</HEAD><P>Body text.</P></DIV8>
+</DIV6>
+</DIV5>
+</DIV3>
+</ECFR>`,
+      } as unknown as EcfrApi;
+      await syncIndex({ ecfr: ecfrNoAuthority, store: temp.store, logger: createTestLogger() });
+      expect(temp.store.getMeta('title.38.part_authority.4')).toBeNull();
+      expect(temp.store.getMeta('title.38.subpart_authority.4.B')).toBeNull();
+      expect(service.getSection('4.125').statutoryAuthority).toEqual([]);
     } finally {
       temp.cleanup();
     }
