@@ -386,7 +386,7 @@ paths:
       summary: Full text of one section or appendix
       responses:
         '200':
-          description: 'Markdown + text + metadata + cross-references, and the CFR title the provision belongs to. With no title in the request or citation text, a unique indexed match is returned; ambiguous citations return 400 invalid_input with the matching authorities. A miss returns 404 not_found with title=N guidance for any other stored titles holding the citation. Cache-Control: public, max-age=3600.'
+          description: 'Markdown + text + metadata + cross-references, and the CFR title the provision belongs to. With no title in the request or citation text, a unique indexed match is returned; ambiguous citations return 400 invalid_input with the matching authorities. A miss returns 404 not_found; part-scoped candidates may add title=N guidance when sibling records exist for the citation. Cache-Control: public, max-age=3600.'
           headers:
             ETag:
               description: 'Strong validator over the response payload — a quoted sha256 of the exact response bytes ("sha256-<hex>", src/titan/http-server.ts#etagFor). Send it back as If-None-Match to revalidate.'
