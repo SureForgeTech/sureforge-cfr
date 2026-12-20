@@ -1654,7 +1654,7 @@ describe('Titan HTTP conditional requests (ETag / 304)', () => {
     return { status: response.status, text: await response.text(), headers: response.headers };
   }
 
-  /** The three index-backed reads, with the Cache-Control each one carries. */
+  /** Three index-backed reads checked here, with their Cache-Control (batch has its own tests). */
   const INDEX_READS = [
     { path: '/api/v1/search?q=mental+disorder', cacheControl: 'public, max-age=300' },
     { path: '/api/v1/sections/4.125', cacheControl: 'public, max-age=3600' },

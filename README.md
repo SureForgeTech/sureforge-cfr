@@ -45,9 +45,9 @@ no API keys, no telemetry — one Node process and one SQLite file.
   directly, `cfr-free refs` shows outgoing, cross-title, incoming and
   statutory citation links, `cfr-free cite-check` verifies citations in text
   or a file against the local index, and `cfr-free doctor` runs offline
-  readiness checks for Node, the index and MCP client configuration. Like
-  `search`, `get`, `refs` and `cite-check` run the startup readiness refresh
-  when a configured title is missing or stale; with an already-populated
+  readiness checks for Node, the index and MCP client configuration.
+  `get`, `refs` and `cite-check` run the same startup readiness refresh as
+  `search` when a configured title is missing or stale; with an already-populated
   index and `CFR_AUTO_SYNC=0` they read the local index without network
   access, and `--demo` reads offline demo data. A failed refresh falls back to
   the existing rows with a warning.
@@ -262,11 +262,11 @@ CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js sync   # then delete the f
 
 ### Reading, checking and diagnosing from the command line
 
-`cfr-free get` reads one indexed provision directly from the terminal. Like
-`search`, `get`, `refs` and `cite-check` run the startup readiness refresh
-when configured titles are missing or stale unless `CFR_AUTO_SYNC=0`, and
-`--demo` reads the offline demo data. `--format text|json` changes the output
-from the default Markdown,
+`cfr-free get` reads one indexed provision directly from the terminal.
+`get`, `refs` and `cite-check` run the same startup readiness refresh as
+`search` when configured titles are missing or stale unless
+`CFR_AUTO_SYNC=0`, and `--demo` reads the offline demo data.
+`--format text|json` changes the output from the default Markdown,
 `--refs` and `--cited-by` add the citation context, `--title N` disambiguates
 a citation held by more than one title, and `--demo` reads the offline demo
 material instead of the local index:
@@ -554,7 +554,7 @@ the written JSON only, not validated live in an editor.
 | -------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `search_regulations` | `query`, `page?`, `per_page?`, `part?`, `kind?`, `chapter?`, `title?`                   | Ranked hits: citation (+ `38 C.F.R. §` display form, ecfr.gov link), heading, snippet, score, matches — with exact-citation pinning, `"quoted phrase"` search, and Title 38 claims-acronym expansion (PTSD, SMC). Each response also carries `matchedTerms`/`unmatchedTerms`: the query's content words the returned hits did and did not answer. `title` selects the CFR title (the default is `all`, which searches every stored title), and every hit carries the title it belongs to                                                 |
 | `get_section`        | `citation` (e.g. `38 CFR 4.125`), `title?`                                              | Full section text as markdown + ecfr.gov link + same-title `references[]` and explicit cross-title `crossReferences[]` with availability flags, `citedBy[]`, `citationSupport` diagnostics, `statutoryAuthority[]` (U.S. Code authority notes with scope and OLRC links where supported), and `truncated` when the 100 000-character body cap cut the text. `title` names the CFR title to read within. With no title in the request or citation text, a unique match is returned across the index. Ambiguous citations require a title. |
-| `get_sections`       | `citations` (1–20), `title?`                                                            | Offline batch lookup of up to 20 citations in one round-trip: deduplicated in request order, with `requested`/`found`/`missing` counts and per-item `results[]` carrying either `ok: true` and the full provision or `ok: false` and that item's error, so one miss does not fail the batch                                                                                                                                                                                                                                              |
+| `get_sections`       | `citations` (1–20), `title?`                                                            | Offline batch lookup of up to 20 citations in one round-trip: deduplicated in request order, with `requested`/`found`/`missing` counts and per-item `results[]` where each `{query, ...}` entry is either `{query, ok: true, section}` with the full provision or `{query, ok: false, error}` with that item's error, so one miss does not fail the batch                                                                                                                                                                                |
 | `verify_citations`   | `text` (up to 200 000 characters), `default_title?`                                     | Offline scan of explicit `N CFR X.Y` and bare `§ X.Y` citations: `summary` counts plus `citations[]` with each raw citation, title, citation, status (`verified`/`missing`/`unindexed_title`/`ambiguous`), and for verified entries the heading, issue date and eCFR URLs; `summary.truncated` is true past 100 unique citations                                                                                                                                                                                                         |
 | `browse_title38`     | `chapter?`, `part?`, `subpart?`, `subject_group?`, `title?`, `subtitle?`, `subchapter?` | Children of the requested hierarchy level in Title 38 unless `title` overrides (a `subject_group` holds the sections of one regulatory subject)                                                                                                                                                                                                                                                                                                                                                                                          |
 | `browse_cfr`         | `title?`, `subtitle?`, `subchapter?`, `chapter?`, `part?`, `subpart?`, `subject_group?` | Children of the requested hierarchy level in the named title (required unless exactly one title is indexed)                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -603,13 +603,14 @@ Search defaults to all indexed titles. Use `title=N` to narrow the query.
 Each hit includes its title. A bare section citation resolves only when it
 has one indexed match. When several titles hold that citation, include the
 title in the request or citation text. Browse and date comparisons need a
-title when the index or citation cannot identify one.
+title when the index or citation cannot identify one, while browse needs one
+unless exactly one title is indexed.
 
 `/api/v1/sections/batch` returns up to 20 provisions in one round-trip: the
 response carries `requested`, `found` and `missing` counts plus `results[]`
-in request order (deduplicated), where each item is either `ok: true` with
-the full section detail or `ok: false` with its own error so one miss does
-not fail the batch.
+in request order (deduplicated), where each `{query, ...}` item is either
+`{query, ok: true, section}` with the full section detail or `{query, ok:
+false, error}` with its own error so one miss does not fail the batch.
 
 `/health` and `/metrics` additionally expose `diskFree`/`diskTotal` and the
 `cfr_free_disk_free_bytes`/`cfr_free_disk_total_bytes` gauges when the platform

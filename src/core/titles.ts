@@ -20,10 +20,11 @@
  */
 
 /**
- * The title every read path scopes to when the caller names none, and the
- * default a write stamps when a section omits its title. Title 38 (Veterans
- * Benefits) is the product's mission surface; every other title is opt-in
- * per query (multi-title design, 2026-11-13).
+ * The title the store scopes to when a caller names none, and the default a
+ * write stamps when a section omits its title. Title 38 (Veterans Benefits)
+ * is the product's mission surface; the service search defaults to all
+ * stored titles and the other reads name a title or resolve a unique match
+ * (multi-title design, 2026-11-13).
  */
 export const DEFAULT_TITLE = 38;
 
@@ -44,7 +45,9 @@ export type TitleScope = number | 'all';
  * search runs in Title 38 itself. `all` blends every stored title into one
  * list, so it reads the query as written too: a VA reading applied there
  * would return another title's provisions for a meaning the reader never
- * asked about. An absent scope is Title 38, the wire-compatible default.
+ * asked about. At the store layer an absent scope is Title 38; the service
+ * search always passes an explicit scope (`all` when no title is given), so
+ * an omitted title reads the query as written.
  */
 export function readsClaimsShorthand(scope: TitleScope | undefined): boolean {
   return scope === undefined || scope === DEFAULT_TITLE;

@@ -23,9 +23,10 @@ import { renderToolText, runTool } from './tool-result.js';
 
 /**
  * MCP tool registrations. Every tool is read-only (never destructive,
- * idempotent). Seven read the local index with zero network access during
- * tool calls — search, section, browse, status, parts, health, and the
- * offline comparison of two stored snapshots (`compare_snapshots`);
+ * idempotent). Ten read the local index with zero network access during
+ * tool calls — search, section, batch sections, citation verification,
+ * browse, status, parts, health, and the offline comparison of two stored
+ * snapshots (`compare_snapshots`);
  * `get_section_at`, `diff_issues` and `redline` are the deliberate network
  * exceptions — read-only everywhere, but each fetches from eCFR on demand (a
  * point-in-time revision, or two issue dates' full-title XML; see their
