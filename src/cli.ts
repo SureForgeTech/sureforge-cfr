@@ -12,6 +12,7 @@ import { formatSnapshotComparison, runCompareCommand } from './commands/compare.
 import { formatIssueDiff, runDiffCommand } from './commands/diff.js';
 import { formatSectionRedline, runRedlineCommand } from './commands/redline.js';
 import { formatHistoricalSection, runHistoricalCommand } from './commands/historical.js';
+import { formatGetSection, runGetCommand, type GetFormat } from './commands/get.js';
 import { generateVibePrompt, generateVibeRules } from './commands/vibe.js';
 import { runVibeUiCommand } from './commands/vibe-ui.js';
 import { calculateCombinedRating, formatCombineResult } from './core/va-math.js';
@@ -67,6 +68,8 @@ Usage:
                                      jsonl/md for pipeline ingestion)
   cfr-free verify [snapshot]  Verify the index or a stored snapshot: schema
                               check, provision counts, issue date, corpus receipt
+  cfr-free get <citation> [--title N] [--format md|text|json] [--refs] [--cited-by] [--demo]
+                          Read one indexed CFR provision directly from the terminal
   cfr-free help           Show this help
   cfr-free version        Show the version
 
@@ -171,6 +174,7 @@ const KNOWN_COMMANDS = new Set([
   'redline',
   'historical',
   'search',
+  'get',
   'serve',
   'export',
   'verify',
@@ -199,6 +203,7 @@ export type Command =
   | 'redline'
   | 'historical'
   | 'search'
+  | 'get'
   | 'serve'
   | 'export'
   | 'verify'
@@ -232,6 +237,15 @@ export type ParsedCommand =
   | {
       readonly command: 'vibe-combine';
       readonly ratings: readonly number[];
+    }
+  | {
+      readonly command: 'get';
+      readonly citation: string;
+      readonly title?: number | undefined;
+      readonly format: GetFormat;
+      readonly refs: boolean;
+      readonly citedBy: boolean;
+      readonly demo?: boolean | undefined;
     }
   | {
       readonly command: 'serve';
@@ -304,6 +318,7 @@ export type ParsedCommand =
         | 'redline'
         | 'historical'
         | 'search'
+        | 'get'
         | 'help'
         | 'mcp-install'
         | 'verify'
@@ -925,7 +940,65 @@ function parseDemoCommandArgs(rest: readonly string[]): ParsedCommand {
  * (not a plain object): `parseArgs(['toString'])` must still fall through to
  * "unknown command" — object literals inherit prototype keys, Maps don't.
  */
+function parseGetFlag(
+  arg: string,
+  next: string | undefined,
+  values: Record<string, string>,
+  switches: Set<string>,
+): number {
+  const eq = arg.indexOf('=');
+  const name = eq === -1 ? arg : arg.slice(0, eq);
+  const attached = eq === -1 ? undefined : arg.slice(eq + 1);
+  if (name === '--refs' || name === '--cited-by' || name === '--demo') {
+    if (attached !== undefined) throw new CliError(`${name} takes no value`);
+    switches.add(name);
+    return 1;
+  }
+  if (name === '--title' || name === '--format') {
+    const val = attached ?? next;
+    if (val === undefined) throw new CliError(`${name} needs a value`);
+    values[name] = val;
+    return attached === undefined ? 2 : 1;
+  }
+  throw new CliError(`unknown option for get: ${name}`);
+}
+
+function parseGetArgs(rest: readonly string[]): ParsedCommand {
+  const values: Record<string, string> = {};
+  const switches = new Set<string>();
+  const words: string[] = [];
+  for (let i = 0; i < rest.length;) {
+    const arg = rest[i] as string;
+    if (!arg.startsWith('-')) {
+      words.push(arg);
+      i += 1;
+      continue;
+    }
+    i += parseGetFlag(arg, rest[i + 1], values, switches);
+  }
+  const citation = words.join(' ').trim();
+  if (citation === '') {
+    throw new CliError('get requires a citation (e.g. `cfr-free get "38 CFR 3.303"`)');
+  }
+  const rawFormat = values['--format'] ?? 'md';
+  if (rawFormat !== 'md' && rawFormat !== 'text' && rawFormat !== 'json') {
+    throw new CliError(`--format must be md, text, or json, got: ${rawFormat}`);
+  }
+  const title =
+    values['--title'] === undefined ? undefined : parseCfrTitleNumber(values['--title']);
+  return {
+    command: 'get',
+    citation,
+    ...(title === undefined ? {} : { title }),
+    format: rawFormat,
+    refs: switches.has('--refs'),
+    citedBy: switches.has('--cited-by'),
+    ...(switches.has('--demo') ? { demo: true } : {}),
+  };
+}
+
 const ARG_PARSERS = new Map<string, (rest: readonly string[]) => ParsedCommand>([
+  ['get', parseGetArgs],
   ['export', parseExportTarget],
   ['diff', parseDiffArgs],
   ['compare', parseCompareArgs],
@@ -1192,6 +1265,40 @@ function runVerifyDispatch(
   return reports.some((report) => report.receipt === 'mismatch') ? EXIT.ERROR : EXIT.OK;
 }
 
+async function runGetOrSearchDispatch(
+  parsed: Extract<ParsedCommand, { readonly command: 'get' | 'search' }>,
+  config: AppConfig,
+  logger: Logger,
+  io: MainIO,
+): Promise<number> {
+  if (parsed.command === 'get') {
+    const section = await runGetCommand(config, logger, parsed.citation, {
+      title: parsed.title,
+      demo: parsed.demo,
+    });
+    io.out(
+      formatGetSection(section, {
+        format: parsed.format,
+        refs: parsed.refs,
+        citedBy: parsed.citedBy,
+      }),
+    );
+    return EXIT.OK;
+  }
+  const result = await runSearchCommand(config, logger, parsed.query, {
+    page: parsed.page,
+    perPage: parsed.perPage,
+    part: parsed.part,
+    kind: parsed.kind,
+    chapter: parsed.chapter,
+    ...(parsed.title === undefined ? {} : { title: parsed.title }),
+    demo: parsed.demo,
+    semantic: parsed.semantic,
+  });
+  io.out(parsed.json ? formatSearchResultsJson(result) : formatSearchResults(result));
+  return 0;
+}
+
 /** CLI entry point. Returns the process exit code. */
 export async function main(argv: readonly string[], io: MainIO): Promise<number> {
   // The logger is created from the config, which is loaded inside the try: a
@@ -1244,19 +1351,8 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
       io.out(formatIssueDiff(report));
       return 0;
     }
-    if (command === 'search') {
-      const result = await runSearchCommand(config, logger, parsed.query, {
-        page: parsed.page,
-        perPage: parsed.perPage,
-        part: parsed.part,
-        kind: parsed.kind,
-        chapter: parsed.chapter,
-        ...(parsed.title === undefined ? {} : { title: parsed.title }),
-        demo: parsed.demo,
-        semantic: parsed.semantic,
-      });
-      io.out(parsed.json ? formatSearchResultsJson(result) : formatSearchResults(result));
-      return 0;
+    if (command === 'search' || command === 'get') {
+      return await runGetOrSearchDispatch(parsed, config, logger, io);
     }
     if (PROVISION_READ_COMMANDS.has(command)) {
       return await runProvisionRead(parsed, logger, io);
