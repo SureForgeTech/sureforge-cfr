@@ -10,9 +10,11 @@ import { normalizePartNumber, PART_NUMBER_PATTERN } from './core/part-number.js'
 import { formatExportReport, runExportCommand } from './commands/export.js';
 import { formatSnapshotComparison, runCompareCommand } from './commands/compare.js';
 import { formatCiteCheckReport, runCiteCheckCommand } from './commands/cite-check.js';
+import { formatRefsGraph, runRefsCommand } from './commands/refs.js';
 import { formatIssueDiff, runDiffCommand } from './commands/diff.js';
 import { formatSectionRedline, runRedlineCommand } from './commands/redline.js';
 import { formatHistoricalSection, runHistoricalCommand } from './commands/historical.js';
+import { formatGetSection, runGetCommand, type GetFormat } from './commands/get.js';
 import { generateVibePrompt, generateVibeRules } from './commands/vibe.js';
 import { runVibeUiCommand } from './commands/vibe-ui.js';
 import { calculateCombinedRating, formatCombineResult } from './core/va-math.js';
@@ -68,6 +70,10 @@ Usage:
                                      jsonl/md for pipeline ingestion)
   cfr-free verify [snapshot]  Verify the index or a stored snapshot: schema
                               check, provision counts, issue date, corpus receipt
+  cfr-free get <citation> [--title N] [--format md|text|json] [--refs] [--cited-by] [--demo]
+                          Read one indexed CFR provision directly from the terminal
+  cfr-free refs <citation> [--title N] [--json] [--demo]
+                          Show outgoing, cross-title, incoming, and statutory citation links
   cfr-free help           Show this help
   cfr-free version        Show the version
 
@@ -172,6 +178,8 @@ const KNOWN_COMMANDS = new Set([
   'redline',
   'historical',
   'search',
+  'get',
+  'refs',
   'serve',
   'export',
   'verify',
@@ -200,6 +208,8 @@ export type Command =
   | 'redline'
   | 'historical'
   | 'search'
+  | 'get'
+  | 'refs'
   | 'cite-check'
   | 'serve'
   | 'export'
@@ -234,6 +244,22 @@ export type ParsedCommand =
   | {
       readonly command: 'vibe-combine';
       readonly ratings: readonly number[];
+    }
+  | {
+      readonly command: 'get';
+      readonly citation: string;
+      readonly title?: number | undefined;
+      readonly format: GetFormat;
+      readonly refs: boolean;
+      readonly citedBy: boolean;
+      readonly demo?: boolean | undefined;
+    }
+  | {
+      readonly command: 'refs';
+      readonly citation: string;
+      readonly title?: number | undefined;
+      readonly json: boolean;
+      readonly demo?: boolean | undefined;
     }
   | {
       readonly command: 'cite-check';
@@ -316,6 +342,8 @@ export type ParsedCommand =
         | 'redline'
         | 'historical'
         | 'search'
+        | 'get'
+        | 'refs'
         | 'cite-check'
         | 'help'
         | 'mcp-install'
@@ -972,11 +1000,63 @@ function parseDemoCommandArgs(rest: readonly string[]): ParsedCommand {
   return { command: 'serve', demo: true };
 }
 
-/**
- * Commands that carry positional arguments, mapped to their parser. A Map
- * (not a plain object): `parseArgs(['toString'])` must still fall through to
- * "unknown command" — object literals inherit prototype keys, Maps don't.
- */
+function parseGetFlag(
+  arg: string,
+  next: string | undefined,
+  values: Record<string, string>,
+  switches: Set<string>,
+): number {
+  const eq = arg.indexOf('=');
+  const name = eq === -1 ? arg : arg.slice(0, eq);
+  const attached = eq === -1 ? undefined : arg.slice(eq + 1);
+  if (name === '--refs' || name === '--cited-by' || name === '--demo') {
+    if (attached !== undefined) throw new CliError(`${name} takes no value`);
+    switches.add(name);
+    return 1;
+  }
+  if (name === '--title' || name === '--format') {
+    const val = attached ?? next;
+    if (val === undefined) throw new CliError(`${name} needs a value`);
+    values[name] = val;
+    return attached === undefined ? 2 : 1;
+  }
+  throw new CliError(`unknown option for get: ${name}`);
+}
+
+function parseGetArgs(rest: readonly string[]): ParsedCommand {
+  const values: Record<string, string> = {};
+  const switches = new Set<string>();
+  const words: string[] = [];
+  for (let i = 0; i < rest.length;) {
+    const arg = rest[i] as string;
+    if (!arg.startsWith('-')) {
+      words.push(arg);
+      i += 1;
+      continue;
+    }
+    i += parseGetFlag(arg, rest[i + 1], values, switches);
+  }
+  const citation = words.join(' ').trim();
+  if (citation === '') {
+    throw new CliError('get requires a citation (e.g. `cfr-free get "38 CFR 3.303"`)');
+  }
+  const rawFormat = values['--format'] ?? 'md';
+  if (rawFormat !== 'md' && rawFormat !== 'text' && rawFormat !== 'json') {
+    throw new CliError(`--format must be md, text, or json, got: ${rawFormat}`);
+  }
+  const title =
+    values['--title'] === undefined ? undefined : parseCfrTitleNumber(values['--title']);
+  return {
+    command: 'get',
+    citation,
+    ...(title === undefined ? {} : { title }),
+    format: rawFormat,
+    refs: switches.has('--refs'),
+    citedBy: switches.has('--cited-by'),
+    ...(switches.has('--demo') ? { demo: true } : {}),
+  };
+}
+
 function parseCiteCheckFlag(
   arg: string,
   next: string | undefined,
@@ -1031,7 +1111,60 @@ function parseCiteCheckArgs(rest: readonly string[]): ParsedCommand {
   };
 }
 
+function parseRefsFlag(
+  arg: string,
+  next: string | undefined,
+  values: Record<string, string>,
+  switches: Set<string>,
+): number {
+  const eq = arg.indexOf('=');
+  const name = eq === -1 ? arg : arg.slice(0, eq);
+  const attached = eq === -1 ? undefined : arg.slice(eq + 1);
+  if (name === '--json' || name === '--demo') {
+    if (attached !== undefined) throw new CliError(`${name} takes no value`);
+    switches.add(name);
+    return 1;
+  }
+  if (name === '--title') {
+    const val = attached ?? next;
+    if (val === undefined) throw new CliError('--title needs a value');
+    values[name] = val;
+    return attached === undefined ? 2 : 1;
+  }
+  throw new CliError(`unknown option for refs: ${name}`);
+}
+
+function parseRefsArgs(rest: readonly string[]): ParsedCommand {
+  const values: Record<string, string> = {};
+  const switches = new Set<string>();
+  const words: string[] = [];
+  for (let i = 0; i < rest.length;) {
+    const arg = rest[i] as string;
+    if (!arg.startsWith('-')) {
+      words.push(arg);
+      i += 1;
+      continue;
+    }
+    i += parseRefsFlag(arg, rest[i + 1], values, switches);
+  }
+  const citation = words.join(' ').trim();
+  if (citation === '') {
+    throw new CliError('refs requires a citation (e.g. `cfr-free refs "38 CFR 3.303"`)');
+  }
+  const title =
+    values['--title'] === undefined ? undefined : parseCfrTitleNumber(values['--title']);
+  return {
+    command: 'refs',
+    citation,
+    ...(title === undefined ? {} : { title }),
+    json: switches.has('--json'),
+    ...(switches.has('--demo') ? { demo: true } : {}),
+  };
+}
+
 const ARG_PARSERS = new Map<string, (rest: readonly string[]) => ParsedCommand>([
+  ['get', parseGetArgs],
+  ['refs', parseRefsArgs],
   ['cite-check', parseCiteCheckArgs],
   ['export', parseExportTarget],
   ['diff', parseDiffArgs],
@@ -1299,6 +1432,40 @@ function runVerifyDispatch(
   return reports.some((report) => report.receipt === 'mismatch') ? EXIT.ERROR : EXIT.OK;
 }
 
+async function runGetDispatch(
+  parsed: Extract<ParsedCommand, { readonly command: 'get' }>,
+  config: AppConfig,
+  logger: Logger,
+  io: MainIO,
+): Promise<number> {
+  const section = await runGetCommand(config, logger, parsed.citation, {
+    title: parsed.title,
+    demo: parsed.demo,
+  });
+  io.out(
+    formatGetSection(section, {
+      format: parsed.format,
+      refs: parsed.refs,
+      citedBy: parsed.citedBy,
+    }),
+  );
+  return EXIT.OK;
+}
+
+async function runRefsDispatch(
+  parsed: Extract<ParsedCommand, { readonly command: 'refs' }>,
+  config: AppConfig,
+  logger: Logger,
+  io: MainIO,
+): Promise<number> {
+  const graph = await runRefsCommand(config, logger, parsed.citation, {
+    title: parsed.title,
+    demo: parsed.demo,
+  });
+  io.out(parsed.json ? `${JSON.stringify(graph, null, 2)}\n` : formatRefsGraph(graph));
+  return EXIT.OK;
+}
+
 async function runCiteCheckDispatch(
   parsed: Extract<ParsedCommand, { readonly command: 'cite-check' }>,
   config: AppConfig,
@@ -1352,6 +1519,8 @@ async function dispatchConfigCommand(
     io.out(formatIssueDiff(report));
     return 0;
   }
+  if (command === 'get') return await runGetDispatch(parsed, config, logger, io);
+  if (command === 'refs') return await runRefsDispatch(parsed, config, logger, io);
   if (command === 'cite-check') return await runCiteCheckDispatch(parsed, config, logger, io);
   if (command === 'search') {
     const result = await runSearchCommand(config, logger, parsed.query, {
