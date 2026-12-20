@@ -1052,6 +1052,38 @@ describe('UI statutory authority list (issue #399)', () => {
     );
   });
 
+  it('does not promise current-Code links when no entry actually renders one', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.125', 'Diagnosis.'),
+      statutoryAuthority: [{ uscTitle: 5, uscSection: '552', scope: 'part', url: '' }],
+    });
+    await harness.flush();
+    expect(harness.element('section-authority-heading').textContent).toBe('Statutory authority');
+    expect(harness.element('section-authority').allText).toContain('5 U.S.C. § 552');
+  });
+
+  it('skips a null entry without aborting the section fill', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.125', 'Diagnosis.'),
+      statutoryAuthority: [
+        null,
+        {
+          uscTitle: 5,
+          uscSection: '552',
+          scope: 'part',
+          url: 'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section552&num=0&edition=prelim',
+        },
+      ],
+    });
+    await harness.flush();
+    expect(harness.element('section-authority').allText).toContain('5 U.S.C. § 552');
+    expect(harness.element('section-references').allText).toContain('4.125');
+  });
+
   it('shows a clear empty state when no authority note is carried', async () => {
     const harness = makeHarness();
     await harness.navigate('#/section/4.125');

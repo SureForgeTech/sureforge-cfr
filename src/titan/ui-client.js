@@ -1087,7 +1087,15 @@
     clear(sectionAuthority);
     const entries = Array.isArray(section.statutoryAuthority) ? section.statutoryAuthority : [];
     if (sectionAuthorityHeading !== null) {
-      sectionAuthorityHeading.textContent = entries.some((entry) => entry.url !== null)
+      // Mirror the link-rendering predicate exactly: a heading promising
+      // links must not appear when nothing rendered as a link.
+      sectionAuthorityHeading.textContent = entries.some(
+        (entry) =>
+          entry !== null &&
+          typeof entry === 'object' &&
+          typeof entry.url === 'string' &&
+          entry.url !== '',
+      )
         ? 'Statutory authority — links open the current U.S. Code'
         : 'Statutory authority';
     }
@@ -1096,6 +1104,7 @@
       return;
     }
     for (const entry of entries) {
+      if (entry === null || typeof entry !== 'object') continue;
       const item = document.createElement('li');
       const label =
         String(entry.uscTitle) +
