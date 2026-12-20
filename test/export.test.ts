@@ -371,4 +371,38 @@ describe('export command', () => {
       temp.cleanup();
     }
   });
+
+  it('filters jsonl and md exports by --part and --citation and refuses filters on sqlite', () => {
+    const temp = openTempStore();
+    const partTarget = path.join(temp.dir, 'part3.jsonl');
+    const citeTarget = path.join(temp.dir, 'selected.md');
+    const sqliteTarget = path.join(temp.dir, 'filtered.sqlite');
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
+      const partReport = runExportCommand(config, partTarget, createTestLogger(), 'jsonl', {
+        part: '04',
+      });
+      const partLines = readFileSync(partTarget, 'utf8')
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { part: string; citation: string });
+      expect(partReport.provisions).toBe(partLines.length);
+      expect(partLines.length).toBeGreaterThan(0);
+      expect(partLines.every((row) => row.part === '4')).toBe(true);
+
+      const citeReport = runExportCommand(config, citeTarget, createTestLogger(), 'md', {
+        citations: ['§ 4.125', '4.130'],
+      });
+      expect(citeReport.provisions).toBe(2);
+      const mdBody = readFileSync(citeTarget, 'utf8');
+      expect(mdBody).toContain('## 4.125');
+      expect(mdBody).toContain('## 4.130');
+
+      expect(() =>
+        runExportCommand(config, sqliteTarget, createTestLogger(), undefined, { part: '3' }),
+      ).toThrow(/use jsonl or md format/);
+    } finally {
+      temp.cleanup();
+    }
+  });
 });
