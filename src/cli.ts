@@ -11,6 +11,7 @@ import { formatExportReport, runExportCommand } from './commands/export.js';
 import { formatSnapshotComparison, runCompareCommand } from './commands/compare.js';
 import { formatCiteCheckReport, runCiteCheckCommand } from './commands/cite-check.js';
 import { formatRefsGraph, runRefsCommand } from './commands/refs.js';
+import { formatDoctorReport, runDoctorCommand } from './commands/doctor.js';
 import { formatIssueDiff, runDiffCommand } from './commands/diff.js';
 import { formatSectionRedline, runRedlineCommand } from './commands/redline.js';
 import { formatHistoricalSection, runHistoricalCommand } from './commands/historical.js';
@@ -74,6 +75,8 @@ Usage:
                           Read one indexed CFR provision directly from the terminal
   cfr-free refs <citation> [--title N] [--json] [--demo]
                           Show outgoing, cross-title, incoming, and statutory citation links
+  cfr-free doctor [--json]
+                          Check Node version, index health, permissions, and MCP client config
   cfr-free help           Show this help
   cfr-free version        Show the version
 
@@ -180,6 +183,7 @@ const KNOWN_COMMANDS = new Set([
   'search',
   'get',
   'refs',
+  'doctor',
   'serve',
   'export',
   'verify',
@@ -210,6 +214,7 @@ export type Command =
   | 'search'
   | 'get'
   | 'refs'
+  | 'doctor'
   | 'cite-check'
   | 'serve'
   | 'export'
@@ -260,6 +265,10 @@ export type ParsedCommand =
       readonly title?: number | undefined;
       readonly json: boolean;
       readonly demo?: boolean | undefined;
+    }
+  | {
+      readonly command: 'doctor';
+      readonly json: boolean;
     }
   | {
       readonly command: 'cite-check';
@@ -344,6 +353,7 @@ export type ParsedCommand =
         | 'search'
         | 'get'
         | 'refs'
+        | 'doctor'
         | 'cite-check'
         | 'help'
         | 'mcp-install'
@@ -1162,7 +1172,14 @@ function parseRefsArgs(rest: readonly string[]): ParsedCommand {
   };
 }
 
+function parseDoctorArgs(rest: readonly string[]): ParsedCommand {
+  if (rest.length === 0) return { command: 'doctor', json: false };
+  if (rest.length === 1 && rest[0] === '--json') return { command: 'doctor', json: true };
+  throw new CliError(`unknown option for doctor: ${rest.join(' ')}`);
+}
+
 const ARG_PARSERS = new Map<string, (rest: readonly string[]) => ParsedCommand>([
+  ['doctor', parseDoctorArgs],
   ['get', parseGetArgs],
   ['refs', parseRefsArgs],
   ['cite-check', parseCiteCheckArgs],
@@ -1482,6 +1499,36 @@ async function runCiteCheckDispatch(
   return report.summary.missing === 0 && report.summary.ambiguous === 0 ? EXIT.OK : EXIT.ERROR;
 }
 
+function runDoctorDispatch(
+  parsed: Extract<ParsedCommand, { command: 'doctor' }>,
+  config: AppConfig,
+  io: MainIO,
+): number {
+  const report = runDoctorCommand(config);
+  io.out(parsed.json ? `${JSON.stringify(report, null, 2)}\n` : formatDoctorReport(report));
+  return report.ok ? EXIT.OK : EXIT.ERROR;
+}
+
+async function runSearchDispatch(
+  parsed: Extract<ParsedCommand, { command: 'search' }>,
+  config: AppConfig,
+  logger: Logger,
+  io: MainIO,
+): Promise<number> {
+  const result = await runSearchCommand(config, logger, parsed.query, {
+    page: parsed.page,
+    perPage: parsed.perPage,
+    part: parsed.part,
+    kind: parsed.kind,
+    chapter: parsed.chapter,
+    ...(parsed.title === undefined ? {} : { title: parsed.title }),
+    demo: parsed.demo,
+    semantic: parsed.semantic,
+  });
+  io.out(parsed.json ? formatSearchResultsJson(result) : formatSearchResults(result));
+  return 0;
+}
+
 async function dispatchConfigCommand(
   parsed: ParsedCommand,
   config: AppConfig,
@@ -1520,22 +1567,10 @@ async function dispatchConfigCommand(
     return 0;
   }
   if (command === 'get') return await runGetDispatch(parsed, config, logger, io);
+  if (command === 'doctor') return runDoctorDispatch(parsed, config, io);
   if (command === 'refs') return await runRefsDispatch(parsed, config, logger, io);
   if (command === 'cite-check') return await runCiteCheckDispatch(parsed, config, logger, io);
-  if (command === 'search') {
-    const result = await runSearchCommand(config, logger, parsed.query, {
-      page: parsed.page,
-      perPage: parsed.perPage,
-      part: parsed.part,
-      kind: parsed.kind,
-      chapter: parsed.chapter,
-      ...(parsed.title === undefined ? {} : { title: parsed.title }),
-      demo: parsed.demo,
-      semantic: parsed.semantic,
-    });
-    io.out(parsed.json ? formatSearchResultsJson(result) : formatSearchResults(result));
-    return 0;
-  }
+  if (command === 'search') return await runSearchDispatch(parsed, config, logger, io);
   if (PROVISION_READ_COMMANDS.has(command)) {
     return await runProvisionRead(parsed, logger, io);
   }
