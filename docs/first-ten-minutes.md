@@ -76,7 +76,7 @@ as `CFR_TITLES=38,32`, to scope it down) from the
 SQLite file — `~/.cfr-free/index.sqlite` by default (`CFR_INDEX_PATH` moves
 it; see [Configuration](../README.md#configuration)). How long that takes
 depends on the title set and your network; scoped to one title it is a
-single-digit-seconds fetch on a typical connection, and the full-catalog
+single full-title fetch, and the full-catalog
 measurement is tracked on issue #307.
 
 The command writes one line to stdout:
@@ -170,7 +170,8 @@ to carry those counts.
 **Over MCP.** The `index_status` tool reports the index’s condition and takes
 no arguments ([MCP tools](../README.md#mcp-tools)). The `health` tool is a
 different thing: a readiness verdict — `ready`, `stale`, `degraded` (structure
-drift) or `empty`. It is not the HTTP `/health`’s `status: ok`.
+drift) or `empty`. The HTTP `/health` endpoint carries the same verdict in
+its top-level `status` field, plus the index fields above.
 
 ## 4. Search the local index
 
@@ -256,7 +257,7 @@ section reads and copy-a-citation over the same JSON API.
   `claude mcp add cfr-free -- npx -y cfr-free mcp`.
 - **Your own scripts**: the [HTTP API](../README.md#http-api) and its
   [OpenAPI contract](openapi.yaml).
-- **Other assistants**: the ten [MCP tools](../README.md#mcp-tools) — seven
+- **Other assistants**: the eleven [MCP tools](../README.md#mcp-tools) — eight
   offline index-backed ones, three that fetch from eCFR per call.
 - **Backups**: `cfr-free export ./backup.sqlite` writes a consistent snapshot
   of the index; it refuses to overwrite an existing file (exit 5).
@@ -286,7 +287,7 @@ The README’s [exit codes](../README.md#exit-codes) table is the full list.
 
 - **No timings.** Sync fetches every active title by default, so duration
   and transfer size depend on the title scope and your network; scoped to
-  Title 38 it is a few MB and a few seconds on a typical connection.
+  Title 38 it is one full-title fetch.
 - **No usability testing.** Neither this guide nor the routes it lists were
   tested with people. The README’s
   [smoke checklist](../README.md#verify-the-install-smoke-checklist) ran its

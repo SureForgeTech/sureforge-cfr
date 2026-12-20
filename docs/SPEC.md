@@ -604,7 +604,7 @@ flowchart TD
     Z -->|"yes"| DM["open demo store<br/>no on-disk index, no ensureIndex"]
     Z -->|"no"| B["Open index<br/>adopt older schema in place, transactional"]
     DM --> S
-    B --> R["Repair current-version objects if needed<br/>edges + FTS, startup opens only"]
+    B --> R["Repair current-version objects if needed<br/>edges + FTS, startup/sync opens only"]
     R --> C{"index empty?"}
     C -->|"yes"| D{"auto-sync on?"}
     D -->|"no"| E["exit 3: run cfr-free sync first"]
