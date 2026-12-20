@@ -138,6 +138,7 @@ function shell(demoNotice: string): string {
         <blockquote id="section-text"></blockquote>
         <h3 id="section-authority-heading">Statutory authority</h3>
         <ul id="section-authority"></ul>
+        <aside id="ref-preview" class="ref-preview" role="region" aria-label="Provision preview" hidden></aside>
         <h3>References</h3>
         <ul id="section-references"></ul>
         <h3>Cited by</h3>

@@ -48,6 +48,7 @@
   const sectionMeta = byId('section-meta');
   const sectionText = byId('section-text');
   const sectionReferences = byId('section-references');
+  const refPreview = byId('ref-preview');
   const sectionAuthority = byId('section-authority');
   const sectionAuthorityHeading = byId('section-authority-heading');
   const sectionCitedBy = byId('section-citedby');
@@ -1806,7 +1807,147 @@
     });
   }
 
+  const PREVIEW_CACHE_CAP = 50;
+  const previewCache = new Map();
+  let previewGeneration = 0;
+  let pendingSearchFocus = false;
+
+  function hideRefPreview() {
+    previewGeneration += 1;
+    if (refPreview !== null) {
+      refPreview.hidden = true;
+      clear(refPreview);
+    }
+  }
+
+  function renderRefPreviewCard(section) {
+    if (refPreview === null) return;
+    clear(refPreview);
+    const header = el('div', 'ref-preview-header');
+    const titleLabel =
+      section.kind === 'appendix'
+        ? section.title + ' CFR ' + section.citation
+        : section.title + ' CFR § ' + section.citation;
+    header.appendChild(el('strong', '', titleLabel + ' — ' + section.heading));
+    const closeBtn = el('button', '', 'Close');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', 'Close preview');
+    closeBtn.addEventListener('click', hideRefPreview);
+    header.appendChild(closeBtn);
+    refPreview.appendChild(header);
+
+    const rawText = String(section.text || '').trim();
+    const excerpt = rawText.length > 240 ? rawText.slice(0, 240).trimEnd() + '…' : rawText;
+    refPreview.appendChild(el('p', '', excerpt));
+    const metaParts = ['Preview from local index (as of ' + section.issueDate + ')'];
+    if (section.demo === true) metaParts.push('demo material — verify against eCFR');
+    else if (section.indexStale === true) metaParts.push('stale index');
+    refPreview.appendChild(el('p', 'ref-preview-meta', metaParts.join(' · ')));
+    refPreview.hidden = false;
+  }
+
+  function previewCitationHref(href) {
+    if (refPreview === null || typeof href !== 'string' || !href.startsWith('#/section/')) return;
+    const raw = href.slice('#/section/'.length).split('?')[0] || '';
+    const citation = decodeRouteCitation(raw);
+    if (citation === '') return;
+    previewGeneration += 1;
+    const cached = previewCache.get(citation);
+    if (cached !== undefined) {
+      renderRefPreviewCard(cached);
+      return;
+    }
+    const gen = previewGeneration;
+    fetch('/api/v1/sections/' + encodeURIComponent(citation))
+      .then(function (response) {
+        return response.ok ? response.json() : null;
+      })
+      .then(function (body) {
+        if (gen !== previewGeneration || !body) return;
+        if (previewCache.size >= PREVIEW_CACHE_CAP) {
+          const oldest = previewCache.keys().next().value;
+          if (oldest !== undefined) previewCache.delete(oldest);
+        }
+        previewCache.set(citation, body);
+        renderRefPreviewCard(body);
+      })
+      .catch(function () {
+        // Preview is best-effort; ignore transient errors.
+      });
+  }
+
+  function wirePreviewContainer(container) {
+    if (container === null || typeof container.addEventListener !== 'function') return;
+    const onActivate = function (event) {
+      const target = event && event.target;
+      if (target === null || target === undefined || target.tagName !== 'A') return;
+      const href =
+        typeof target.getAttribute === 'function' ? target.getAttribute('href') : target.href;
+      previewCitationHref(href);
+    };
+    container.addEventListener('mouseover', onActivate);
+    container.addEventListener('focusin', onActivate);
+  }
+
+  function isEditableTarget(target) {
+    if (target === null || target === undefined) return false;
+    const tag = String(target.tagName || '').toUpperCase();
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  }
+
+  function moveSearchHitFocus(delta) {
+    if (hitsList === null || typeof hitsList.querySelectorAll !== 'function') return;
+    const links = Array.prototype.slice.call(hitsList.querySelectorAll('a[href^="#/section/"]'));
+    if (links.length === 0) return;
+    const active = document.activeElement;
+    const current = links.indexOf(active);
+    const nextIndex =
+      current === -1
+        ? delta > 0
+          ? 0
+          : links.length - 1
+        : (current + delta + links.length) % links.length;
+    const target = links[nextIndex];
+    if (target && typeof target.focus === 'function') target.focus();
+  }
+
+  function focusSearchInput(event) {
+    if (typeof event.preventDefault === 'function') event.preventDefault();
+    if (lastView !== 'search') {
+      pendingSearchFocus = true;
+      window.location.hash = '#/search';
+      return;
+    }
+    if (qInput !== null && typeof qInput.focus === 'function') qInput.focus();
+  }
+
+  function handleGlobalKeydown(event) {
+    if (!event || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.key === 'Escape') {
+      hideRefPreview();
+      return;
+    }
+    if (isEditableTarget(event.target)) return;
+    if (event.key === '/') {
+      focusSearchInput(event);
+      return;
+    }
+    if (event.key === 'c' && lastView === 'section' && copyButton !== null) {
+      copyButton.click();
+      return;
+    }
+    if ((event.key === 'j' || event.key === 'k') && lastView === 'search') {
+      moveSearchHitFocus(event.key === 'j' ? 1 : -1);
+    }
+  }
+
+  function wireKeyboardShortcuts() {
+    if (typeof document.addEventListener !== 'function') return;
+    document.addEventListener('keydown', handleGlobalKeydown);
+  }
+
   function renderRoute() {
+    hideRefPreview();
     // A fragment that is not one of this app's routes is not a navigation.
     // The skip link points at `#main`, and a router that treated that as a
     // route would throw away the view the reader was in — and the query
@@ -1837,7 +1978,11 @@
     // Only when the VIEW changed: the first render is not a navigation, and
     // a second search on the same view updates in place — moving the
     // keyboard there would take it away from the field being typed in.
-    if (lastView !== null && lastView !== state.view) {
+    if (state.view === 'search' && pendingSearchFocus) {
+      pendingSearchFocus = false;
+      if (qInput !== null && typeof qInput.focus === 'function') qInput.focus();
+      if (lastView !== null && lastView !== state.view) announceView(state.view);
+    } else if (lastView !== null && lastView !== state.view) {
       moveFocusTo(state.view);
       announceView(state.view);
     }
@@ -1846,6 +1991,9 @@
 
   window.addEventListener('hashchange', renderRoute);
   wireSkipLink();
+  wirePreviewContainer(sectionReferences);
+  wirePreviewContainer(sectionCitedBy);
+  wireKeyboardShortcuts();
   // A demo shell marks the notice with `data-demo`; reveal it at load so the
   // banner is visible without interaction while the first payload is still
   // in flight. A live shell never carries the marker, so this is a no-op

@@ -293,3 +293,58 @@ blockquote {
     background: #242424;
   }
 }
+
+.ref-preview {
+  margin: 0.75rem 0;
+  padding: 0.65rem 0.85rem;
+  border: 1px solid #c5c5c5;
+  border-left: 3px solid #2b6cb0;
+  background: #f8fafc;
+  font-size: 0.9rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .ref-preview {
+    background: #1e1e1e;
+    border-color: #4a4a4a;
+  }
+}
+
+.ref-preview-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.ref-preview-meta {
+  font-size: 0.8rem;
+  opacity: 0.8;
+  margin: 0.25rem 0 0;
+}
+
+@media print {
+  header nav,
+  .skip-link,
+  #search-form,
+  #search-pager,
+  #section-link-row,
+  #section-compare,
+  #section-copy,
+  #citation-block,
+  #ref-preview {
+    display: none !important;
+  }
+
+  body {
+    max-width: none;
+    margin: 0;
+    color: #000;
+    background: #fff;
+  }
+
+  .rating-table {
+    page-break-inside: avoid;
+  }
+}
