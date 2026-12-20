@@ -1320,6 +1320,18 @@ export class Store {
           insertReference.run(citingId, title, cited);
         }
       }
+      // Derived authority meta is regenerated per rebuild: clear this
+      // scope's keys first so a removed authority note cannot linger and
+      // keep attributing a repealed statute (issue #399 review P1).
+      if (scope === null) {
+        this.db.exec(
+          "DELETE FROM meta WHERE key GLOB 'title.*.part_authority.*' OR key GLOB 'title.*.subpart_authority.*'",
+        );
+      } else {
+        this.db.exec(
+          `DELETE FROM meta WHERE key GLOB 'title.${scope}.part_authority.*' OR key GLOB 'title.${scope}.subpart_authority.*'`,
+        );
+      }
       const upsert = this.stmt(UPSERT_META_SQL);
       for (const [key, value] of Object.entries(meta)) upsert.run(key, value);
       if (scope !== null) {

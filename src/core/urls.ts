@@ -50,6 +50,21 @@ export function sourceUrlFor(
 }
 
 /**
+ * Permalink to a U.S. Code section on the Office of the Law Revision
+ * Counsel site (the current Code — the granule form names the section
+ * directly, with no chapter path to guess). Returns null for titles
+ * outside the current U.S. Code range (1-54): those stay source text
+ * rather than a guessed destination.
+ */
+export function uscUrlFor(uscTitle: number, uscSection: string): string | null {
+  if (!Number.isInteger(uscTitle) || uscTitle < 1 || uscTitle > 54) return null;
+  // A hyphenated composite (`301-552` range, trailing `552-`) is not a
+  // single section granule — kept as source text, never a guessed URL.
+  if (uscSection.endsWith('-') || /^\d+-\d+$/.test(uscSection)) return null;
+  return `https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title${uscTitle}-section${uscSection}&num=0&edition=prelim`;
+}
+
+/**
  * The permalink to a provision as it stood at a given issue date.
  *
  * eCFR serves every issue date of every title under `/on/<date>/title-N/…`,

@@ -31,6 +31,15 @@ export interface RawSection {
   readonly path: string;
   readonly text: string;
   readonly markdown: string;
+  /**
+   * Authority-note text declared at this provision's PART level (its
+   * enclosing DIV5 SECAUTH), when the document carries one. Captured at
+   * parse time so sync can aggregate it per part; absent on documents
+   * without part-level authority notes.
+   */
+  readonly partAuthority?: string;
+  /** Same, at SUBPART level (enclosing DIV6 SECAUTH). */
+  readonly subpartAuthority?: string;
 }
 
 /** Raised when the upstream XML does not match the expected shape. */
@@ -528,11 +537,42 @@ function stackPath(stack: readonly StackEntry[]): string {
   return `/${stack.map(pathSegment).join('/')}`;
 }
 
+interface InheritedAuthority {
+  readonly part?: string | undefined;
+  readonly subpart?: string | undefined;
+}
+
+/**
+ * The rendered text of a DIV's own SECAUTH child, if it carries one.
+ * Preserve-order nodes wrap each child in its own single-key object, so
+ * the DIV wrapper's child entries are searched for the SECAUTH key.
+ */
+function findAuthorityText(node: Record<string, unknown>): string | undefined {
+  for (const value of Object.values(node)) {
+    if (!Array.isArray(value)) continue;
+    for (const child of value) {
+      if (!isOrderNode(child)) continue;
+      const auth = child['SECAUTH'];
+      if (Array.isArray(auth) && auth.length > 0) {
+        const text = collapseWhitespace(inlineText(auth, 0));
+        if (text.length > 0) return text;
+      }
+      const authForm = child['AUTH'];
+      if (Array.isArray(authForm) && authForm.length > 0) {
+        const text = collapseWhitespace(inlineText(authForm, 0));
+        if (text.includes('Authority:')) return text;
+      }
+    }
+  }
+  return undefined;
+}
+
 function extractSection(
   children: readonly unknown[],
   attributes: Record<string, string>,
   kind: SectionKind,
   stack: readonly StackEntry[],
+  inherited: InheritedAuthority = {},
 ): RawSection {
   const citation = (attributes['N'] ?? '').trim();
   if (citation.length === 0) throw new XmlFormatError(`${kind} element without N attribute`);
@@ -577,6 +617,8 @@ function extractSection(
     // Preserve the plain text and neutralize inline links, reference links,
     // images, raw HTML and angle-bracket autolinks in the Markdown output.
     markdown: escapeMarkdownLinks(rendered.markdown),
+    ...(inherited.part !== undefined ? { partAuthority: inherited.part } : {}),
+    ...(inherited.subpart !== undefined ? { subpartAuthority: inherited.subpart } : {}),
   };
 }
 
@@ -607,11 +649,22 @@ export function escapeMarkdownLinks(markdown: string): string {
     .replace(/<(?=[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-])/g, '&lt;');
 }
 
+function childInheritedFor(
+  divType: string,
+  ownAuthority: string | undefined,
+  inherited: InheritedAuthority,
+): InheritedAuthority {
+  if (divType === 'PART') return { part: ownAuthority ?? inherited.part };
+  if (divType === 'SUBPART') return { ...inherited, subpart: ownAuthority ?? inherited.subpart };
+  return inherited;
+}
+
 function walk(
   nodes: readonly unknown[],
   stack: StackEntry[],
   out: RawSection[],
   depth: number,
+  inherited: InheritedAuthority = {},
 ): void {
   if (depth > MAX_DEPTH) throw new XmlFormatError(`XML nesting exceeds ${MAX_DEPTH} levels`);
 
@@ -623,15 +676,19 @@ function walk(
       if (tag === ATTR_KEY || !Array.isArray(value)) continue;
       if (divType === 'SECTION' || divType === 'APPENDIX') {
         const kind: SectionKind = divType === 'APPENDIX' ? 'appendix' : 'section';
-        out.push(extractSection(value, attributes, kind, stack));
+        out.push(extractSection(value, attributes, kind, stack, inherited));
         continue;
       }
       if (divType !== undefined) {
+        // Authority notes declared at this DIV's own level apply to every
+        // provision beneath it until a closer ancestor overrides; entering
+        // a new part resets subpart inheritance.
+        const childInherited = childInheritedFor(divType, findAuthorityText(node), inherited);
         stack.push({ type: divType, id: attributes['N'] ?? '' });
-        walk(value, stack, out, depth + 1);
+        walk(value, stack, out, depth + 1, childInherited);
         stack.pop();
       } else {
-        walk(value, stack, out, depth + 1);
+        walk(value, stack, out, depth + 1, inherited);
       }
     }
   }

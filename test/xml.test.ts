@@ -6,7 +6,9 @@ const FIXTURE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <DIV1 N="38" TYPE="TITLE"><HEAD>Title 38—Pensions, Bonuses, and Veterans' Relief</HEAD>
 <DIV3 N="I" TYPE="CHAPTER"><HEAD> CHAPTER I—DEPARTMENT OF VETERANS AFFAIRS</HEAD>
 <DIV5 N="4" TYPE="PART"><HEAD>PART 4—Schedule for Rating Disabilities</HEAD>
+<SECAUTH TYPE="N">(Authority: 5 U.S.C. 301, 552)</SECAUTH>
 <DIV6 N="B" TYPE="SUBPART"><HEAD>SUBPART B—Mental Disorders</HEAD>
+<SECAUTH TYPE="N">(Authority: 38 U.S.C. 1155)</SECAUTH>
 <DIV7 N="ECFRfa1" TYPE="SUBJGRP"><HEAD>Diagnoses of Mental Disorders</HEAD>
 <DIV8 N="4.125" TYPE="SECTION">
 <HEAD>§ 4.125 Diagnosis of mental disorders.</HEAD>
@@ -20,6 +22,9 @@ const FIXTURE_XML = `<?xml version="1.0" encoding="UTF-8"?>
 </DIV6>
 <DIV9 N="Appendix A to Part 4" TYPE="APPENDIX"><HEAD>Appendix A to Part 4—Table of Amendments and Effective Dates Since 1946.</HEAD><P>Appendix body.</P></DIV9>
 </DIV5>
+<DIV5 N="9" TYPE="PART"><HEAD>PART 9—Loan Guaranty</HEAD>
+<DIV8 N="9.1" TYPE="SECTION"><HEAD>§ 9.1 Scope.</HEAD><P>Other part body.</P></DIV8>
+</DIV5>
 </DIV3>
 </DIV1>
 </ECFR>`;
@@ -28,7 +33,7 @@ describe('parseTitleXml', () => {
   const sections = parseTitleXml(FIXTURE_XML);
 
   it('extracts sections and appendices', () => {
-    expect(sections).toHaveLength(2);
+    expect(sections).toHaveLength(3);
     expect(sections[0]?.citation).toBe('4.125');
     expect(sections[0]?.kind).toBe('section');
     expect(sections[1]?.citation).toBe('Appendix A to Part 4');
@@ -48,6 +53,17 @@ describe('parseTitleXml', () => {
     expect(section?.subjectGroup).toBe('ECFRfa1');
     expect(section?.path).toBe('/title:38/chapter:I/part:4/subpart:B/subject_group:ECFRfa1');
     expect(sections[1]?.part).toBe('4');
+  });
+
+  it('captures part and subpart authority notes onto each section', () => {
+    const section = sections[0];
+    expect(section?.partAuthority).toContain('5 U.S.C. 301');
+    expect(section?.subpartAuthority).toContain('38 U.S.C. 1155');
+    // The appendix in the same part inherits the part note.
+    expect(sections[1]?.partAuthority).toContain('5 U.S.C. 301');
+    // A later part without authority notes leaks nothing backwards.
+    expect(sections[2]?.partAuthority).toBeUndefined();
+    expect(sections[2]?.subpartAuthority).toBeUndefined();
   });
 
   it('renders paragraphs, authority and source credits as plain text', () => {
