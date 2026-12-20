@@ -557,6 +557,11 @@ function findAuthorityText(node: Record<string, unknown>): string | undefined {
         const text = collapseWhitespace(inlineText(auth, 0));
         if (text.length > 0) return text;
       }
+      const authForm = child['AUTH'];
+      if (Array.isArray(authForm) && authForm.length > 0) {
+        const text = collapseWhitespace(inlineText(authForm, 0));
+        if (text.includes('Authority:')) return text;
+      }
     }
   }
   return undefined;

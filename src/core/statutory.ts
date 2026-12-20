@@ -32,7 +32,7 @@ const isSectionChar = (c: string): boolean =>
 /** The 1-2 digit title immediately before a `U.S.C.` at `at`, or null. */
 function readUscTitle(text: string, at: number): number | null {
   let cursor = at - 1;
-  while (cursor >= 0 && text[cursor] === ' ') cursor -= 1;
+  while (cursor >= 0 && (text[cursor] === ' ' || text[cursor] === '\u00A0')) cursor -= 1;
   const titleEnd = cursor + 1;
   while (cursor >= 0 && isDigit(text[cursor] ?? '')) cursor -= 1;
   const titleText = text.slice(cursor + 1, titleEnd);
@@ -47,11 +47,12 @@ function readUscTitle(text: string, at: number): number | null {
  */
 function readSectionList(text: string, at: number): { sections: string[]; end: number } | null {
   let pos = at + 'U.S.C.'.length;
+  const isSpace = (c: string | undefined): boolean => c === ' ' || c === '\u00A0';
   const skipSpaces = (): void => {
-    while (text[pos] === ' ') pos += 1;
+    while (isSpace(text[pos])) pos += 1;
   };
   skipSpaces();
-  if (text[pos] === '§') {
+  while (text[pos] === '§') {
     pos += 1;
     skipSpaces();
   }
@@ -63,10 +64,23 @@ function readSectionList(text: string, at: number): { sections: string[]; end: n
     sections.push(text.slice(start, pos));
     const afterToken = pos;
     skipSpaces();
-    if (text[pos] !== ',') return { sections, end: afterToken };
-    pos += 1;
-    skipSpaces();
-    if (!isDigit(text[pos] ?? '')) return { sections, end: afterToken };
+    // List continuation: comma (optionally followed by 'and') or bare
+    // 'and' — both require a digit-led token to continue the list.
+    let advanced = false;
+    if (text[pos] === ',') {
+      pos += 1;
+      skipSpaces();
+      if (text.startsWith('and', pos) && isSpace(text[pos + 3])) {
+        pos += 3;
+        skipSpaces();
+      }
+      advanced = isDigit(text[pos] ?? '');
+    } else if (text.startsWith('and', pos) && isSpace(text[pos + 3])) {
+      pos += 3;
+      skipSpaces();
+      advanced = isDigit(text[pos] ?? '');
+    }
+    if (!advanced) return { sections, end: afterToken };
   }
 }
 
@@ -107,10 +121,17 @@ export function parseUscCitations(text: string): ParsedUscCitation[] {
  */
 export function authoritySegments(text: string): string[] {
   const segments: string[] = [];
-  for (const block of text.split('\n\n')) {
+  const blocks = text.split('\n\n');
+  blocks.forEach((block, index) => {
     const at = block.indexOf('Authority:');
-    if (at >= 0) segments.push(block.slice(at));
-  }
+    if (at < 0) return;
+    segments.push(block.slice(at));
+    // AUTH form renders the marker as its OWN block ("Authority:" then
+    // the citation block after it) — the citations live in the next block.
+    if (block.trim().endsWith('Authority:') && index + 1 < blocks.length) {
+      segments.push(blocks[index + 1] ?? '');
+    }
+  });
   return segments;
 }
 

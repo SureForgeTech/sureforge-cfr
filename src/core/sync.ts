@@ -276,13 +276,13 @@ function buildChanges(input: {
       };
 }
 
-/** Build (or rebuild) one title's slice of the local index from live eCFR data. */
 /**
  * Authority notes captured at parse time, aggregated per part/subpart
  * into meta entries (issue #399): the read path derives statutory
  * authority from these texts plus each section's own Authority block.
- * Distinct texts for one scope join with a newline; keys for parts a
- * later sync no longer carries simply go unread.
+ * Distinct texts for one scope join with a newline. The rebuild clears
+ * this title's authority keys before upserting fresh ones
+ * (store.replaceScoped), so a removed note cannot linger.
  */
 function collectAuthorityMeta(
   sections: readonly RawSection[],
@@ -317,6 +317,7 @@ function collectAuthorityMeta(
   return meta;
 }
 
+/** Build (or rebuild) one title's slice of the local index from live eCFR data. */
 export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
   const startedAt = Date.now();
   const { ecfr, store, logger } = deps;

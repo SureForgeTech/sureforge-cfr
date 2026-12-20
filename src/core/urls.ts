@@ -50,13 +50,6 @@ export function sourceUrlFor(
 }
 
 /**
- * The permalink to a provision as it stood at a given issue date.
- *
- * eCFR serves every issue date of every title under `/on/<date>/title-N/…`,
- * so this shape is the same for both kinds. The citation is stripped of its
- * part scope for the same reason as {@link sourceUrlFor}.
- */
-/**
  * Permalink to a U.S. Code section on the Office of the Law Revision
  * Counsel site (the current Code — the granule form names the section
  * directly, with no chapter path to guess). Returns null for titles
@@ -65,9 +58,20 @@ export function sourceUrlFor(
  */
 export function uscUrlFor(uscTitle: number, uscSection: string): string | null {
   if (!Number.isInteger(uscTitle) || uscTitle < 1 || uscTitle > 54) return null;
+  // A hyphenated composite (`301-552` range, trailing `552-`) is not a
+  // single section granule — kept as source text, never a guessed URL.
+  if (uscSection.endsWith('-') || /^\d+-\d+$/.test(uscSection)) return null;
   return `https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title${uscTitle}-section${uscSection}&num=0&edition=prelim`;
 }
 
+
+/**
+ * The permalink to a provision as it stood at a given issue date.
+ *
+ * eCFR serves every issue date of every title under `/on/<date>/title-N/…`,
+ * so this shape is the same for both kinds. The citation is stripped of its
+ * part scope for the same reason as {@link sourceUrlFor}.
+ */
 export function datedSourceUrlFor(
   citation: string,
   kind: PermalinkKind,
