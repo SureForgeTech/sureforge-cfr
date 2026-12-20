@@ -9,6 +9,7 @@ import { runSyncCommand, SyncBatchError } from './commands/sync.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './core/part-number.js';
 import { formatExportReport, runExportCommand } from './commands/export.js';
 import { formatSnapshotComparison, runCompareCommand } from './commands/compare.js';
+import { formatCiteCheckReport, runCiteCheckCommand } from './commands/cite-check.js';
 import { formatIssueDiff, runDiffCommand } from './commands/diff.js';
 import { formatSectionRedline, runRedlineCommand } from './commands/redline.js';
 import { formatHistoricalSection, runHistoricalCommand } from './commands/historical.js';
@@ -199,6 +200,7 @@ export type Command =
   | 'redline'
   | 'historical'
   | 'search'
+  | 'cite-check'
   | 'serve'
   | 'export'
   | 'verify'
@@ -232,6 +234,14 @@ export type ParsedCommand =
   | {
       readonly command: 'vibe-combine';
       readonly ratings: readonly number[];
+    }
+  | {
+      readonly command: 'cite-check';
+      readonly filePath?: string | undefined;
+      readonly text?: string | undefined;
+      readonly title?: number | undefined;
+      readonly json: boolean;
+      readonly demo?: boolean | undefined;
     }
   | {
       readonly command: 'serve';
@@ -304,6 +314,7 @@ export type ParsedCommand =
         | 'redline'
         | 'historical'
         | 'search'
+        | 'cite-check'
         | 'help'
         | 'mcp-install'
         | 'verify'
@@ -925,7 +936,62 @@ function parseDemoCommandArgs(rest: readonly string[]): ParsedCommand {
  * (not a plain object): `parseArgs(['toString'])` must still fall through to
  * "unknown command" — object literals inherit prototype keys, Maps don't.
  */
+function parseCiteCheckFlag(
+  arg: string,
+  next: string | undefined,
+  values: Record<string, string>,
+  switches: Set<string>,
+): number {
+  const eq = arg.indexOf('=');
+  const name = eq === -1 ? arg : arg.slice(0, eq);
+  const attached = eq === -1 ? undefined : arg.slice(eq + 1);
+  if (name === '--json' || name === '--demo') {
+    if (attached !== undefined) throw new CliError(`${name} takes no value`);
+    switches.add(name);
+    return 1;
+  }
+  if (name === '--text' || name === '--title') {
+    const val = attached ?? next;
+    if (val === undefined) throw new CliError(`${name} needs a value`);
+    values[name] = val;
+    return attached === undefined ? 2 : 1;
+  }
+  throw new CliError(`unknown option for cite-check: ${name}`);
+}
+
+function parseCiteCheckArgs(rest: readonly string[]): ParsedCommand {
+  const values: Record<string, string> = {};
+  const switches = new Set<string>();
+  const positionals: string[] = [];
+  for (let i = 0; i < rest.length;) {
+    const arg = rest[i] as string;
+    if (!arg.startsWith('-')) {
+      positionals.push(arg);
+      i += 1;
+      continue;
+    }
+    i += parseCiteCheckFlag(arg, rest[i + 1], values, switches);
+  }
+  if (positionals.length > 1) throw new CliError('cite-check accepts at most one input file path');
+  const filePath = positionals[0];
+  const text = values['--text'];
+  if ((filePath === undefined) === (text === undefined)) {
+    throw new CliError('cite-check requires either a file path or --text "..." (not both)');
+  }
+  const title =
+    values['--title'] === undefined ? undefined : parseCfrTitleNumber(values['--title']);
+  return {
+    command: 'cite-check',
+    ...(filePath === undefined ? {} : { filePath }),
+    ...(text === undefined ? {} : { text }),
+    ...(title === undefined ? {} : { title }),
+    json: switches.has('--json'),
+    ...(switches.has('--demo') ? { demo: true } : {}),
+  };
+}
+
 const ARG_PARSERS = new Map<string, (rest: readonly string[]) => ParsedCommand>([
+  ['cite-check', parseCiteCheckArgs],
   ['export', parseExportTarget],
   ['diff', parseDiffArgs],
   ['compare', parseCompareArgs],
@@ -1192,6 +1258,89 @@ function runVerifyDispatch(
   return reports.some((report) => report.receipt === 'mismatch') ? EXIT.ERROR : EXIT.OK;
 }
 
+async function runCiteCheckDispatch(
+  parsed: Extract<ParsedCommand, { readonly command: 'cite-check' }>,
+  config: AppConfig,
+  logger: Logger,
+  io: MainIO,
+): Promise<number> {
+  const report = await runCiteCheckCommand(config, logger, {
+    filePath: parsed.filePath,
+    text: parsed.text,
+    title: parsed.title,
+    demo: parsed.demo,
+  });
+  io.out(parsed.json ? `${JSON.stringify(report, null, 2)}\n` : formatCiteCheckReport(report));
+  return report.summary.missing === 0 && report.summary.ambiguous === 0 ? EXIT.OK : EXIT.ERROR;
+}
+
+async function dispatchConfigCommand(
+  parsed: ParsedCommand,
+  config: AppConfig,
+  logger: Logger,
+  io: MainIO,
+): Promise<number> {
+  const command = parsed.command;
+  if (command === 'sync') {
+    const reports = await runSyncCommand(config, logger, {}, parsed.title);
+    const multi = reports.length > 1;
+    const lines = reports.map((report) => formatSyncSummary(report, multi));
+    io.out(`${lines.join('\n')}\n`);
+    return 0;
+  }
+  if (command === 'export') {
+    const report = runExportCommand(config, parsed.exportPath, logger, parsed.exportFormat, {
+      title: parsed.title,
+    });
+    io.out(formatExportReport(report));
+    return 0;
+  }
+  if (command === 'verify') {
+    return runVerifyDispatch(parsed.snapshot, config, logger, io, parsed.title);
+  }
+  if (command === 'diff') {
+    const report = await runDiffCommand(
+      config,
+      logger,
+      parsed.fromDate,
+      parsed.toDate,
+      parsed.title,
+    );
+    io.out(formatIssueDiff(report));
+    return 0;
+  }
+  if (command === 'cite-check') return await runCiteCheckDispatch(parsed, config, logger, io);
+  if (command === 'search') {
+    const result = await runSearchCommand(config, logger, parsed.query, {
+      page: parsed.page,
+      perPage: parsed.perPage,
+      part: parsed.part,
+      kind: parsed.kind,
+      chapter: parsed.chapter,
+      ...(parsed.title === undefined ? {} : { title: parsed.title }),
+      demo: parsed.demo,
+      semantic: parsed.semantic,
+    });
+    io.out(parsed.json ? formatSearchResultsJson(result) : formatSearchResults(result));
+    return 0;
+  }
+  if (PROVISION_READ_COMMANDS.has(command)) {
+    return await runProvisionRead(parsed, logger, io);
+  }
+  if (command === 'serve') {
+    return await runServeCommand(config, logger, {
+      demo: parsed.demo,
+      onListening: (url) => {
+        const mode = parsed.demo ? ' (demo mode)' : '';
+        io.out(`Serving on ${url}${mode}\n`);
+      },
+      ...(io.stop === undefined ? {} : { stop: io.stop }),
+    });
+  }
+  await runMcpCommand(config, logger);
+  return 0;
+}
+
 /** CLI entry point. Returns the process exit code. */
 export async function main(argv: readonly string[], io: MainIO): Promise<number> {
   // The logger is created from the config, which is loaded inside the try: a
@@ -1200,7 +1349,6 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
   let logger = io.logger;
   try {
     const parsed = parseArgs(argv);
-    const command = parsed.command;
     const usage = usageAnswer(parsed);
     if (usage !== undefined) {
       io.out(usage);
@@ -1211,70 +1359,7 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
 
     const config = loadConfig(io.env);
     logger ??= createLogger(config.logLevel);
-
-    if (command === 'sync') {
-      const reports = await runSyncCommand(config, logger, {}, parsed.title);
-      // Multi-title syncs prefix each line with the title it describes; a
-      // single-title sync prints exactly the line it always has.
-      const multi = reports.length > 1;
-      const lines = reports.map((report) => formatSyncSummary(report, multi));
-      io.out(`${lines.join('\n')}\n`);
-      return 0;
-    }
-    if (command === 'export') {
-      const report = runExportCommand(config, parsed.exportPath, logger, parsed.exportFormat, {
-        title: parsed.title,
-      });
-      io.out(formatExportReport(report));
-      return 0;
-    }
-    if (command === 'verify') {
-      return runVerifyDispatch(parsed.snapshot, config, logger, io, parsed.title);
-    }
-    if (command === 'diff') {
-      // A diff WITH results is a success: exit 0 regardless of size. Errors
-      // (bad dates, missing index for the default `to`) surface as throws.
-      const report = await runDiffCommand(
-        config,
-        logger,
-        parsed.fromDate,
-        parsed.toDate,
-        parsed.title,
-      );
-      io.out(formatIssueDiff(report));
-      return 0;
-    }
-    if (command === 'search') {
-      const result = await runSearchCommand(config, logger, parsed.query, {
-        page: parsed.page,
-        perPage: parsed.perPage,
-        part: parsed.part,
-        kind: parsed.kind,
-        chapter: parsed.chapter,
-        ...(parsed.title === undefined ? {} : { title: parsed.title }),
-        demo: parsed.demo,
-        semantic: parsed.semantic,
-      });
-      io.out(parsed.json ? formatSearchResultsJson(result) : formatSearchResults(result));
-      return 0;
-    }
-    if (PROVISION_READ_COMMANDS.has(command)) {
-      return await runProvisionRead(parsed, logger, io);
-    }
-    if (command === 'serve') {
-      // The URL in plain language: the structured log carries it too, but a
-      // log line is not what a human reads to find out where the server is.
-      return await runServeCommand(config, logger, {
-        demo: parsed.demo,
-        onListening: (url) => {
-          const mode = parsed.demo ? ' (demo mode)' : '';
-          io.out(`Serving on ${url}${mode}\n`);
-        },
-        ...(io.stop === undefined ? {} : { stop: io.stop }),
-      });
-    }
-    await runMcpCommand(config, logger);
-    return 0;
+    return await dispatchConfigCommand(parsed, config, logger, io);
   } catch (error) {
     return reportFailure(error, logger, io);
   }
