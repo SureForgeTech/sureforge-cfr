@@ -29,9 +29,9 @@ no API keys, no telemetry — one Node process and one SQLite file.
 - **Read-only web UI** (search, browse, section reads, line-level redlines,
   copy-a-citation) over the same JSON API — rating tables keep their
   structure, and the whole UI is reachable from the keyboard.
-- **MCP server** with ten read-only tools any MCP client can use: seven
+- **MCP server** with eleven read-only tools any MCP client can use: eight
   offline index-backed ones (`search_regulations`, `get_section`,
-  `browse_title38`, `index_status`, `list_parts`, `health`,
+  `browse_title38`, `browse_cfr`, `index_status`, `list_parts`, `health`,
   `compare_snapshots`) plus three that fetch the live eCFR versioner on
   demand (`get_section_at` (one provision as it stood at a date),
   `diff_issues`, `redline`).
@@ -66,8 +66,8 @@ no API keys, no telemetry — one Node process and one SQLite file.
 - Node.js **≥ 22.16** (uses the built-in `node:sqlite` with FTS5; Node 22.16 is
   the first release whose `node:sqlite` enables it)
 - Network access only for `cfr-free sync`, `cfr-free diff`,
-  `cfr-free redline` and `cfr-free historical` (~2–3 MB from ecfr.gov
-  per full-title fetch; the two-date views fetch twice); the startup
+  `cfr-free redline` and `cfr-free historical` (sync fetches every active title by default — scope it with
+  `CFR_TITLES`; the two-date views fetch twice); the startup
   refresh — of an empty index, or of a configured title that is missing
   or stale — by `search`, `serve` and `mcp`
   (unless `CFR_AUTO_SYNC=0`); the opt-in periodic re-sync in `serve`
@@ -102,7 +102,8 @@ docker run -d --name cfr-free -p 127.0.0.1:8787:8787 -v cfr-data:/data \
 ```
 
 The image is built locally (see above). It syncs the index on first
-start (~5 s, ~2–3 MB from eCFR) and serves the API on
+start (syncing every active title by default — scope it with
+`CFR_TITLES`) and serves the API on
 <http://127.0.0.1:8787>; the index persists in the `cfr-data` volume. Any
 CLI command works the same way, e.g. `docker run --rm -v cfr-data:/data
 cfr-free:local sync` to refresh, or `… export
@@ -119,8 +120,8 @@ takes `-p 8787:8787` instead — and then it needs your own auth in front.
 npm install -g cfr-free
 
 # or, with no install at all:
-npx -y cfr-free version         # -> 0.2.1
-npx -y cfr-free sync            # build the local index (~2-3 MB, ~5 s)
+npx -y cfr-free version         # prints the installed version
+npx -y cfr-free sync            # build the local index (every active title by default)
 npx -y cfr-free serve           # HTTP API on http://127.0.0.1:8787
 ```
 
@@ -130,26 +131,27 @@ neither a compiler nor a checkout — it is the fastest way in.
 ### 3. From a release tarball (no compiler)
 
 ```bash
-npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.1/cfr-free-0.2.1.tgz version  # -> 0.2.1
-npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.1/cfr-free-0.2.1.tgz serve    # HTTP API on http://127.0.0.1:8787
+npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.5/cfr-free-0.2.5.tgz version  # -> 0.2.5
+npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.5/cfr-free-0.2.5.tgz serve    # HTTP API on http://127.0.0.1:8787
 ```
 
 Every GitHub release carries the package tarball at
-`releases/download/<tag>/cfr-free-<version>.tgz`; for `v0.2.1` that
-tarball holds the same contents the npm registry serves (verified by
-unpacking both: identical file trees). `npx` installs the tarball
-directly from the URL — the `cfr-free` package itself never comes from
-the registry, no compiler runs on first use, and the version in the URL
-pins the release exactly. `npx` does still fetch the package's runtime
-dependencies from npm (they are not bundled). Verified on the `v0.2.1`
-release, 2026-10-29: both commands above ran end to end (`version` →
-`0.2.1`; `serve` answered `/health` with HTTP 200). Swap the tag and
-filename together to pick another release.
+`releases/download/<tag>/cfr-free-<version>.tgz`; for `v0.2.5` that
+tarball holds the same contents the npm registry serves (verified
+2026-12-19 by unpacking both and diffing the trees: identical).
+`npx` installs the tarball directly from the URL — the `cfr-free`
+package itself never comes from the registry, no compiler runs on
+first use, and the version in the URL pins the release exactly.
+`npx` does still fetch the package's runtime dependencies from npm
+(they are not bundled). Verified on the `v0.2.5` release,
+2026-12-19: the `version` command above prints `0.2.5` and `serve`
+answered `/health` with HTTP 200 against a local fixture index.
+Swap the tag and filename together to pick another release.
 
 ### 4. From GitHub (no publish step)
 
 ```bash
-npx -y github:SureForgeTech/sureforge-cfr version    # -> 0.2.3
+npx -y github:SureForgeTech/sureforge-cfr version    # prints the compiled version
 npx -y github:SureForgeTech/sureforge-cfr serve      # HTTP API on http://127.0.0.1:8787
 ```
 
@@ -190,8 +192,8 @@ cd sureforge-cfr
 npm ci                  # install the pinned dependencies
 npm run build           # compile to dist/ (the CLI entry point is dist/cli.js)
 
-node dist/cli.js version        # -> 0.2.3   (verifies the build)
-node dist/cli.js sync           # build the local index (~2-3 MB download, ~5 s)
+node dist/cli.js version        # prints the tree's version (verifies the build)
+node dist/cli.js sync           # build the local index (every active title by default)
 node dist/cli.js serve          # HTTP API on http://127.0.0.1:8787
 # or
 node dist/cli.js mcp            # MCP server on stdio (default command)
@@ -239,7 +241,7 @@ against a throwaway index instead of your own, point `CFR_INDEX_PATH`
 somewhere else:
 
 ```bash
-CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js sync   # ~5 s, then delete the file
+CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js sync   # then delete the file
 ```
 
 ### Verifying an index or a snapshot
@@ -295,7 +297,8 @@ only, so only this machine can reach it. Publishing it on every interface
 takes `-p 8787:8787` instead — and then it needs a reverse proxy with auth in
 front of it.
 
-The container syncs on first start (~5 s, ~2–3 MB from eCFR), then serves
+The container syncs on first start (every active title by default — scope it
+with `CFR_TITLES`), then serves
 the HTTP API; the index persists in the `cfr-data` volume mounted at `/data`.
 Any CLI command works the same way, e.g.
 `docker run --rm -v cfr-data:/data cfr-free:local sync` to
@@ -479,20 +482,21 @@ the written JSON only, not validated live in an editor.
 
 ### MCP tools
 
-| Tool                 | Arguments                                                             | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| -------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_regulations` | `query`, `page?`, `per_page?`, `part?`, `kind?`, `chapter?`, `title?` | Ranked hits: citation (+ `38 C.F.R. §` display form, ecfr.gov link), heading, snippet, score, matches — with exact-citation pinning, `"quoted phrase"` search, and Title 38 claims-acronym expansion (PTSD, SMC). Each response also carries `matchedTerms`/`unmatchedTerms`: the query's content words the returned hits did and did not answer. `title` selects the CFR title (the default is `all`, which searches every stored title), and every hit carries the title it belongs to |
-| `get_section`        | `citation` (e.g. `38 CFR 4.125`), `title?`                            | Full section text as markdown + ecfr.gov link + cross-references with availability flags. `title` names the CFR title to read within. With no title in the request or citation text, a unique match is returned across the index. Ambiguous citations require a title.                                                                                                                                                                                                                   |
-| `browse_title38`     | `chapter?`, `part?`, `subpart?`, `subject_group?`                     | Children of the requested hierarchy level (a `subject_group` holds the sections of one regulatory subject)                                                                                                                                                                                                                                                                                                                                                                               |
-| `index_status`       | —                                                                     | Issue date, last sync, row counts, staleness, drift flag, corpus receipt hash, and what the last sync amended/added/removed                                                                                                                                                                                                                                                                                                                                                              |
-| `list_parts`         | —                                                                     | Parts in the index with titles and section/appendix counts                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `health`             | —                                                                     | One-call readiness verdict: `ready`, `stale`, `degraded` (structure drift), or `empty`                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `compare_snapshots`  | `from_snapshot`, `to_snapshot`, `part?`                               | Offline comparison of two stored index snapshots: added/removed/changed provisions with both recorded issue dates, hierarchy, dated ecfr.gov permalinks, image-content flags and bounded text-change hunks                                                                                                                                                                                                                                                                               |
-| `get_section_at`     | `at_date` (YYYY-MM-DD), `citation`                                    | One provision as it stood at a date: the eCFR revision in force then, fetched from eCFR on demand (no local index; a short-lived in-memory memo may reuse a document fetched moments ago; the point-in-time archive starts 2017-01-01)                                                                                                                                                                                                                                                   |
-| `diff_issues`        | `from_date`, `to_date`                                                | Provision-level diff between two eCFR issue dates: changed/added/removed citations (capped, with a truncation flag)                                                                                                                                                                                                                                                                                                                                                                      |
-| `redline`            | `from_date`, `to_date`, `citation`                                    | Line-level redline of one provision between two eCFR issue dates: status, both sides' text, and per-line hunks                                                                                                                                                                                                                                                                                                                                                                           |
+| Tool                 | Arguments                                                                               | Returns                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_regulations` | `query`, `page?`, `per_page?`, `part?`, `kind?`, `chapter?`, `title?`                   | Ranked hits: citation (+ `38 C.F.R. §` display form, ecfr.gov link), heading, snippet, score, matches — with exact-citation pinning, `"quoted phrase"` search, and Title 38 claims-acronym expansion (PTSD, SMC). Each response also carries `matchedTerms`/`unmatchedTerms`: the query's content words the returned hits did and did not answer. `title` selects the CFR title (the default is `all`, which searches every stored title), and every hit carries the title it belongs to |
+| `get_section`        | `citation` (e.g. `38 CFR 4.125`), `title?`                                              | Full section text as markdown + ecfr.gov link + cross-references with availability flags. `title` names the CFR title to read within. With no title in the request or citation text, a unique match is returned across the index. Ambiguous citations require a title.                                                                                                                                                                                                                   |
+| `browse_title38`     | `chapter?`, `part?`, `subpart?`, `subject_group?`, `title?`, `subtitle?`, `subchapter?` | Children of the requested hierarchy level in Title 38 unless `title` overrides (a `subject_group` holds the sections of one regulatory subject)                                                                                                                                                                                                                                                                                                                                          |
+| `browse_cfr`         | `title?`, `subtitle?`, `subchapter?`, `chapter?`, `part?`, `subpart?`, `subject_group?` | Children of the requested hierarchy level in the named title (required unless exactly one title is indexed)                                                                                                                                                                                                                                                                                                                                                                              |
+| `index_status`       | —                                                                                       | Issue date, last sync, row counts, staleness, drift flag, corpus receipt hash, and what the last sync amended/added/removed                                                                                                                                                                                                                                                                                                                                                              |
+| `list_parts`         | `title?`                                                                                | Parts in the index with titles and section/appendix counts                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `health`             | —                                                                                       | One-call readiness verdict: `ready`, `stale`, `degraded` (structure drift), or `empty`                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `compare_snapshots`  | `from_snapshot`, `to_snapshot`, `part?`, `title?`                                       | Offline comparison of two stored index snapshots: added/removed/changed provisions with both recorded issue dates, hierarchy, dated ecfr.gov permalinks, image-content flags and bounded text-change hunks                                                                                                                                                                                                                                                                               |
+| `get_section_at`     | `at_date` (YYYY-MM-DD), `citation`, `title?`                                            | One provision as it stood at a date: the eCFR revision in force then, fetched from eCFR on demand (no local index; a short-lived in-memory memo may reuse a document fetched moments ago; the point-in-time archive starts 2017-01-01)                                                                                                                                                                                                                                                   |
+| `diff_issues`        | `from_date`, `to_date`, `title?`                                                        | Provision-level diff between two eCFR issue dates: changed/added/removed citations (capped, with a truncation flag)                                                                                                                                                                                                                                                                                                                                                                      |
+| `redline`            | `from_date`, `to_date`, `citation`, `title?`                                            | Line-level redline of one provision between two eCFR issue dates: status, both sides' text, and per-line hunks                                                                                                                                                                                                                                                                                                                                                                           |
 
-All tools are **read-only**; the seven index tools query only the local index
+All tools are **read-only**; the eight index tools query only the local index
 and never hit the network (`compare_snapshots` reads two stored SQLite
 snapshots and never contacts eCFR), while `get_section_at`, `diff_issues` and
 `redline` fetch from eCFR on demand (a point-in-time revision, or two issue
@@ -514,15 +518,15 @@ follow cross-references → paste-ready citations with source URLs.
 
 ### HTTP API
 
-| Method         | Path                         | Query params                                                           |
-| -------------- | ---------------------------- | ---------------------------------------------------------------------- |
-| `GET` / `HEAD` | `/health`                    | —                                                                      |
-| `GET` / `HEAD` | `/metrics`                   | — (Prometheus text format)                                             |
-| `GET` / `HEAD` | `/api/v1/search`             | `q` (required), `page`, `per_page`, `part`, `kind`, `chapter`, `title` |
-| `GET` / `HEAD` | `/api/v1/sections/:citation` | — (URL-encode citations with spaces), `title`                          |
-| `GET` / `HEAD` | `/api/v1/browse`             | `chapter`, `part`, `subpart`, `subjgrp`                                |
-| `GET` / `HEAD` | `/api/v1/diff`               | `from`, `to` (both required; fetches from eCFR on demand)              |
-| `GET` / `HEAD` | `/api/v1/redline`            | `from`, `to`, `citation` (all required; fetches from eCFR on demand)   |
+| Method         | Path                         | Query params                                                                   |
+| -------------- | ---------------------------- | ------------------------------------------------------------------------------ |
+| `GET` / `HEAD` | `/health`                    | —                                                                              |
+| `GET` / `HEAD` | `/metrics`                   | — (Prometheus text format)                                                     |
+| `GET` / `HEAD` | `/api/v1/search`             | `q` (required), `page`, `per_page`, `part`, `kind`, `chapter`, `title`         |
+| `GET` / `HEAD` | `/api/v1/sections/:citation` | — (URL-encode citations with spaces), `title`                                  |
+| `GET` / `HEAD` | `/api/v1/browse`             | `title`, `subtitle`, `subchapter`, `chapter`, `part`, `subpart`, `subjgrp`     |
+| `GET` / `HEAD` | `/api/v1/diff`               | `from`, `to` (both required), `title` (fetches from eCFR on demand)            |
+| `GET` / `HEAD` | `/api/v1/redline`            | `from`, `to`, `citation` (all required), `title` (fetches from eCFR on demand) |
 
 Search defaults to all indexed titles. Use `title=N` to narrow the query.
 Each hit includes its title. A bare section citation resolves only when it
