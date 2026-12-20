@@ -1000,6 +1000,72 @@ describe('UI demo notice and copy label (issue #315)', () => {
   });
 });
 
+describe('UI statutory authority list (issue #399)', () => {
+  it('renders scoped statutory citations as links and labels them current', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.125', 'Diagnosis.'),
+      statutoryAuthority: [
+        {
+          uscTitle: 38,
+          uscSection: '1155',
+          scope: 'section',
+          url: 'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title38-section1155&num=0&edition=prelim',
+        },
+        {
+          uscTitle: 5,
+          uscSection: '552',
+          scope: 'part',
+          url: 'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section552&num=0&edition=prelim',
+        },
+      ],
+    });
+    await harness.flush();
+    const list = harness.element('section-authority');
+    const links = list.childNodes
+      .flatMap((item) => item.childNodes)
+      .filter((node) => node.tagName === 'A');
+    expect(links.map((a) => a.href)).toEqual([
+      'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title38-section1155&num=0&edition=prelim',
+      'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section552&num=0&edition=prelim',
+    ]);
+    expect(list.allText).toContain('38 U.S.C. § 1155');
+    expect(list.allText).toContain('section authority');
+    expect(list.allText).toContain('5 U.S.C. § 552');
+    expect(list.allText).toContain('part authority');
+    expect(harness.element('section-authority-heading').textContent).toContain('current U.S. Code');
+  });
+
+  it('keeps unsupported citations as unlinked source text', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.125', 'Diagnosis.'),
+      statutoryAuthority: [{ uscTitle: 99, uscSection: '1', scope: 'section', url: null }],
+    });
+    await harness.flush();
+    const list = harness.element('section-authority');
+    expect(list.allText).toContain('99 U.S.C. § 1');
+    expect(list.childNodes.flatMap((item) => item.childNodes).some((n) => n.tagName === 'A')).toBe(
+      false,
+    );
+  });
+
+  it('shows a clear empty state when no authority note is carried', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/4.125');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('4.125', 'Diagnosis.'),
+      statutoryAuthority: [],
+    });
+    await harness.flush();
+    expect(harness.element('section-authority').allText).toContain(
+      'No statutory authority note in this copy.',
+    );
+  });
+});
+
 describe('UI section cross-links', () => {
   it('opens available references and citing provisions in the loaded title', async () => {
     const harness = makeHarness();
