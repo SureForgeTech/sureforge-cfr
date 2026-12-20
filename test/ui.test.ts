@@ -2193,4 +2193,34 @@ describe('UI shareable provision link (issue #369)', () => {
     expect(text).toContain('5 CFR 2635.101 (not in this copy — Title 5)');
     expect(text).toContain('Open on eCFR');
   });
+
+  it('shows and caches an inline cross-reference preview when focusing a reference link', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/38%20CFR%203.303');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('3.303', 'Principles relating to service connection.'),
+      references: [{ citation: '4.130', available: true }],
+      crossReferences: [],
+    });
+    await harness.flush();
+
+    const refList = harness.element('section-references');
+    const link = refList.childNodes[0]?.childNodes[0];
+    expect(link).toBeDefined();
+    refList.dispatch('focusin', { target: link });
+    const previewCall = harness.calls[harness.calls.length - 1];
+    expect(previewCall?.url).toContain('/api/v1/sections/38%20CFR%204.130');
+    previewCall?.respond(true, sectionBody('4.130', 'Schedule of ratings—Mental disorders.'));
+    await harness.flush();
+
+    const preview = harness.element('ref-preview');
+    expect(preview.hidden).toBe(false);
+    expect(preview.allText).toContain('38 CFR § 4.130 — Schedule of ratings—Mental disorders.');
+    expect(preview.allText).toContain('Preview from local index');
+
+    // Second focus hits cache without issuing another network fetch.
+    const callCountBefore = harness.calls.length;
+    refList.dispatch('focusin', { target: link });
+    expect(harness.calls.length).toBe(callCountBefore);
+  });
 });
