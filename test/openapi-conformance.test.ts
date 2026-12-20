@@ -583,6 +583,7 @@ const ROUTE_PROBES: Readonly<
   '/api/v1': { requestPath: '/api/v1' },
   '/api/v1/search': { requestPath: '/api/v1/search', query: 'q=veteran&per_page=1' },
   '/api/v1/sections/{citation}': { requestPath: '/api/v1/sections/4.125' },
+  '/api/v1/sections/batch': { requestPath: '/api/v1/sections/batch', query: 'citations=4.125' },
   '/api/v1/browse': { requestPath: '/api/v1/browse' },
   '/api/v1/diff': { requestPath: '/api/v1/diff', query: 'from=2026-01-01&to=2026-06-01' },
   '/api/v1/redline': {
