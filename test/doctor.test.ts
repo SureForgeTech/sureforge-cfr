@@ -1,14 +1,10 @@
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { main, parseArgs } from '../src/cli.js';
 import { loadConfig } from '../src/config.js';
 import { formatDoctorReport, runDoctorCommand } from '../src/commands/doctor.js';
 import { openTempStore } from './helpers.js';
-
-const temp = openTempStore();
-
-afterAll(() => temp.cleanup());
 
 describe('cfr-free doctor', () => {
   it('parses doctor flags and rejects unknown arguments', () => {
@@ -18,71 +14,171 @@ describe('cfr-free doctor', () => {
   });
 
   it('reports ok for a healthy index, supported Node, and configured MCP client', () => {
-    const fakeHome = path.join(temp.dir, 'home');
-    const cursorDir = path.join(fakeHome, '.cursor');
-    mkdirSync(cursorDir, { recursive: true });
-    writeFileSync(
-      path.join(cursorDir, 'mcp.json'),
-      JSON.stringify({ mcpServers: { 'cfr-free': { command: 'cfr-free' } } }),
-      'utf8',
-    );
-    chmodSync(temp.indexPath, 0o600);
+    const temp = openTempStore();
+    try {
+      const fakeHome = path.join(temp.dir, 'home');
+      const fakeCwd = path.join(temp.dir, 'workspace');
+      mkdirSync(path.join(fakeCwd, '.cursor'), { recursive: true });
+      writeFileSync(
+        path.join(fakeCwd, '.cursor', 'mcp.json'),
+        JSON.stringify({ mcpServers: { 'cfr-free': { command: 'cfr-free', args: ['mcp'] } } }),
+        'utf8',
+      );
+      chmodSync(temp.indexPath, 0o600);
 
-    const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-    const report = runDoctorCommand(config, {
-      nodeVersion: '22.16.0',
-      homeDir: fakeHome,
-      cwd: temp.dir,
-      platform: 'darwin',
-    });
-    expect(report.ok).toBe(true);
-    expect(report.checks.every((check) => check.status === 'ok')).toBe(true);
-    const formatted = formatDoctorReport(report);
-    expect(formatted).toContain('cfr-free doctor: ready');
-    expect(formatted).toContain('[OK] mcp_clients: MCP server entry detected in: Cursor');
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
+      const report = runDoctorCommand(config, {
+        nodeVersion: 'v22.16.0',
+        homeDir: fakeHome,
+        cwd: fakeCwd,
+        platform: 'darwin',
+      });
+      expect(report.ok).toBe(true);
+      expect(report.checks.every((check) => check.status === 'ok')).toBe(true);
+      const formatted = formatDoctorReport(report);
+      expect(formatted).toContain('cfr-free doctor: ready');
+      expect(formatted).toContain('Node.js v22.16.0');
+      expect(formatted).not.toContain('vv22');
+      expect(formatted).toContain(
+        '[OK] mcp_clients: MCP server entry detected in: Cursor (workspace)',
+      );
+    } finally {
+      temp.cleanup();
+    }
   });
 
-  it('reports warnings for missing index, world-readable permissions, and missing MCP config, and error for old Node', () => {
-    const emptyHome = path.join(temp.dir, 'empty-home');
-    mkdirSync(emptyHome, { recursive: true });
+  it('warns on missing index, group/world permissions without mutating mode, malformed MCP JSON, and errors on old Node or non-regular path', () => {
+    const temp = openTempStore();
+    try {
+      const emptyHome = path.join(temp.dir, 'empty-home');
+      const fakeCwd = path.join(temp.dir, 'empty-cwd');
+      mkdirSync(emptyHome, { recursive: true });
+      mkdirSync(fakeCwd, { recursive: true });
 
-    const missingConfig = loadConfig({ CFR_INDEX_PATH: path.join(temp.dir, 'nope.sqlite') });
-    const missingReport = runDoctorCommand(missingConfig, {
-      nodeVersion: '20.11.0',
-      homeDir: emptyHome,
-      cwd: emptyHome,
-      platform: 'win32',
-    });
-    expect(missingReport.ok).toBe(false);
-    const text = formatDoctorReport(missingReport);
-    expect(text).toContain('cfr-free doctor: action required');
-    expect(text).toContain('[ERROR] node:');
-    expect(text).toContain('[WARN] index:');
-    expect(text).toContain('[WARN] mcp_clients:');
+      const missingConfig = loadConfig({ CFR_INDEX_PATH: path.join(temp.dir, 'nope.sqlite') });
+      const missingReport = runDoctorCommand(missingConfig, {
+        nodeVersion: '20.11.0',
+        homeDir: emptyHome,
+        cwd: fakeCwd,
+        platform: 'win32',
+      });
+      expect(missingReport.ok).toBe(false);
+      const text = formatDoctorReport(missingReport);
+      expect(text).toContain('cfr-free doctor: action required');
+      expect(text).toContain('[ERROR] node:');
+      expect(text).toContain('[WARN] index:');
+      expect(text).toContain('[WARN] mcp_clients:');
+      expect(text).toContain('--client claude|cursor|windsurf|vscode');
 
-    chmodSync(temp.indexPath, 0o644);
-    const permConfig = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
-    const permReport = runDoctorCommand(permConfig, {
-      nodeVersion: '24.0.0',
-      homeDir: emptyHome,
-      cwd: emptyHome,
-      platform: 'linux',
-    });
-    expect(permReport.checks.find((c) => c.id === 'permissions')?.status).toBe('warn');
+      // Group-readable (0640) is flagged AND doctor does not mutate permissions on disk.
+      chmodSync(temp.indexPath, 0o640);
+      const permConfig = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
+      const permReport = runDoctorCommand(permConfig, {
+        nodeVersion: '24.0.0',
+        homeDir: emptyHome,
+        cwd: fakeCwd,
+        platform: 'linux',
+      });
+      const permCheck = permReport.checks.find((c) => c.id === 'permissions');
+      expect(permCheck?.status).toBe('warn');
+      expect(permCheck?.summary).toContain('0640');
+      expect(statSync(temp.indexPath).mode & 0o777).toBe(0o640);
+
+      // Malformed MCP config JSON triggers warning instead of false OK.
+      mkdirSync(path.join(fakeCwd, '.vscode'), { recursive: true });
+      writeFileSync(path.join(fakeCwd, '.vscode', 'mcp.json'), '{ "cfr-free": broken', 'utf8');
+      const badMcpReport = runDoctorCommand(permConfig, {
+        nodeVersion: '24.0.0',
+        homeDir: emptyHome,
+        cwd: fakeCwd,
+        platform: 'linux',
+      });
+      const mcpCheck = badMcpReport.checks.find((c) => c.id === 'mcp_clients');
+      expect(mcpCheck?.status).toBe('warn');
+      expect(mcpCheck?.summary).toContain('Malformed MCP config JSON');
+
+      // Directory as CFR_INDEX_PATH is rejected safely without hanging SQLite.
+      const dirConfig = loadConfig({ CFR_INDEX_PATH: fakeCwd });
+      const dirReport = runDoctorCommand(dirConfig, {
+        nodeVersion: '24.0.0',
+        homeDir: emptyHome,
+        cwd: fakeCwd,
+        platform: 'linux',
+      });
+      expect(dirReport.ok).toBe(false);
+      expect(dirReport.checks.find((c) => c.id === 'index')?.status).toBe('error');
+    } finally {
+      temp.cleanup();
+    }
   });
 
-  it('runs end-to-end via CLI with --json output', async () => {
-    let out = '';
-    const code = await main(['doctor', '--json'], {
-      env: { CFR_INDEX_PATH: temp.indexPath },
-      out: (chunk) => {
-        out += chunk;
-      },
-      err: () => {},
-    });
-    expect(code).toBe(0);
-    const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ id: string }> };
-    expect(parsed.ok).toBe(true);
-    expect(parsed.checks.some((c) => c.id === 'index')).toBe(true);
+  it('returns exit code 1 for corrupted index and 0 for healthy index via CLI --json', async () => {
+    const temp = openTempStore();
+    try {
+      let out = '';
+      const okCode = await main(['doctor', '--json'], {
+        env: { CFR_INDEX_PATH: temp.indexPath },
+        out: (chunk) => {
+          out += chunk;
+        },
+        err: () => {},
+      });
+      expect(okCode).toBe(0);
+      const parsed = JSON.parse(out) as { ok: boolean; checks: Array<{ id: string }> };
+      expect(parsed.ok).toBe(true);
+      expect(parsed.checks.some((c) => c.id === 'index')).toBe(true);
+
+      const corruptPath = path.join(temp.dir, 'corrupt.sqlite');
+      writeFileSync(corruptPath, 'not a sqlite database', 'utf8');
+      let errOut = '';
+      const badCode = await main(['doctor', '--json'], {
+        env: { CFR_INDEX_PATH: corruptPath },
+        out: (chunk) => {
+          errOut += chunk;
+        },
+        err: () => {},
+      });
+      expect(badCode).toBe(1);
+      const badParsed = JSON.parse(errOut) as { ok: boolean };
+      expect(badParsed.ok).toBe(false);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('detects cfr-free via command/args in servers map and warns on empty index', () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const fakeHome = path.join(temp.dir, 'home');
+      const fakeCwd = path.join(temp.dir, 'cwd');
+      mkdirSync(path.join(fakeCwd, '.vscode'), { recursive: true });
+      writeFileSync(
+        path.join(fakeCwd, '.vscode', 'mcp.json'),
+        JSON.stringify({
+          servers: {
+            other: { command: 'node', args: ['other.js'] },
+            legal: { command: 'npx', args: ['-y', 'cfr-free', 'mcp'] },
+          },
+        }),
+        'utf8',
+      );
+      mkdirSync(path.join(fakeCwd, '.cursor'), { recursive: true });
+      writeFileSync(path.join(fakeCwd, '.cursor', 'mcp.json'), 'null', 'utf8');
+      chmodSync(temp.indexPath, 0o600);
+
+      const report = runDoctorCommand(loadConfig({ CFR_INDEX_PATH: temp.indexPath }), {
+        nodeVersion: '22.16.0',
+        homeDir: fakeHome,
+        cwd: fakeCwd,
+        platform: 'linux',
+      });
+      expect(report.ok).toBe(true);
+      expect(report.checks.find((c) => c.id === 'index')?.status).toBe('warn');
+      const mcp = report.checks.find((c) => c.id === 'mcp_clients');
+      expect(mcp?.status).toBe('warn');
+      expect(mcp?.summary).toContain('configured in: VS Code (workspace)');
+    } finally {
+      temp.cleanup();
+    }
   });
 });
