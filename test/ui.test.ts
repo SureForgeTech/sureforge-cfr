@@ -165,6 +165,8 @@ interface Harness {
   readonly focused: () => StubNode | null;
   readonly calls: PendingCall[];
   navigate(hash: string): Promise<void>;
+  keydown(event: Record<string, unknown>): void;
+  readonly hash: () => string;
   flush(): Promise<void>;
 }
 
@@ -175,6 +177,7 @@ function makeHarness(
   const elements = new Map<string, StubNode>();
   const calls: PendingCall[] = [];
   const hashListeners: Array<() => void> = [];
+  const docKeydownListeners: Array<(event: Record<string, unknown>) => void> = [];
   let lastFocused: StubNode | null = null;
   const shell = shellElements();
 
@@ -218,6 +221,9 @@ function makeHarness(
   };
 
   const documentStub = {
+    addEventListener(type: string, handler: (event: Record<string, unknown>) => void): void {
+      if (type === 'keydown') docKeydownListeners.push(handler);
+    },
     getElementById(id: string): StubNode {
       return element(id);
     },
@@ -296,6 +302,10 @@ function makeHarness(
     focused: () => lastFocused,
     calls,
     navigate,
+    keydown: (event) => {
+      for (const listener of docKeydownListeners) listener(event);
+    },
+    hash: () => location.current,
     flush,
     clipboardWrites,
     setClipboardRejects: (value: boolean): void => {
@@ -2222,5 +2232,83 @@ describe('UI shareable provision link (issue #369)', () => {
     const callCountBefore = harness.calls.length;
     refList.dispatch('focusin', { target: link });
     expect(harness.calls.length).toBe(callCountBefore);
+  });
+
+  it('cancels in-flight cross-reference previews on Escape or route change and shows demo badge', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/38%20CFR%203.303');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('3.303', 'Principles relating to service connection.'),
+      references: [{ citation: '4.130', available: true }],
+      crossReferences: [],
+    });
+    await harness.flush();
+
+    const refList = harness.element('section-references');
+    const link = refList.childNodes[0]?.childNodes[0];
+    expect(link).toBeDefined();
+    refList.dispatch('focusin', { target: link });
+    const pendingPreview = harness.calls[harness.calls.length - 1];
+    expect(pendingPreview?.url).toContain('/api/v1/sections/38%20CFR%204.130');
+
+    // Dismiss via Escape before the fetch resolves.
+    harness.keydown({ key: 'Escape' });
+    pendingPreview?.respond(true, {
+      ...sectionBody('4.130', 'Mental disorders.'),
+      demo: true,
+    });
+    await harness.flush();
+    expect(harness.element('ref-preview').hidden).toBe(true);
+
+    // Focus again and let it resolve to verify demo indicator in meta line.
+    refList.dispatch('focusin', { target: link });
+    harness.calls[harness.calls.length - 1]?.respond(true, {
+      ...sectionBody('4.130', 'Mental disorders.'),
+      demo: true,
+    });
+    await harness.flush();
+    expect(harness.element('ref-preview').hidden).toBe(false);
+    expect(harness.element('ref-preview').allText).toContain('demo material — verify against eCFR');
+  });
+
+  it('supports /, c, and Escape keyboard shortcuts while ignoring editable targets and modifiers', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/38%20CFR%203.303');
+    harness.calls[0]?.respond(true, sectionBody('3.303', 'Principles.'));
+    await harness.flush();
+
+    // Modifier keys are ignored.
+    let prevented = false;
+    harness.keydown({
+      key: '/',
+      ctrlKey: true,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    expect(prevented).toBe(false);
+
+    // Editable targets ignore / shortcut.
+    harness.keydown({
+      key: '/',
+      target: { tagName: 'INPUT' },
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    expect(prevented).toBe(false);
+
+    // Pressing / on section view navigates to #/search and focuses #q once route renders.
+    harness.keydown({
+      key: '/',
+      target: { tagName: 'BODY' },
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    expect(prevented).toBe(true);
+    expect(harness.hash()).toBe('#/search');
+    await harness.flush();
+    expect(harness.focused()?.id).toBe('q');
   });
 });

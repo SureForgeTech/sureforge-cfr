@@ -1810,8 +1810,10 @@
   const PREVIEW_CACHE_CAP = 50;
   const previewCache = new Map();
   let previewGeneration = 0;
+  let pendingSearchFocus = false;
 
   function hideRefPreview() {
+    previewGeneration += 1;
     if (refPreview !== null) {
       refPreview.hidden = true;
       clear(refPreview);
@@ -1837,9 +1839,10 @@
     const rawText = String(section.text || '').trim();
     const excerpt = rawText.length > 240 ? rawText.slice(0, 240).trimEnd() + '…' : rawText;
     refPreview.appendChild(el('p', '', excerpt));
-    refPreview.appendChild(
-      el('p', 'ref-preview-meta', 'Preview from local index (as of ' + section.issueDate + ')'),
-    );
+    const metaParts = ['Preview from local index (as of ' + section.issueDate + ')'];
+    if (section.demo === true) metaParts.push('demo material — verify against eCFR');
+    else if (section.indexStale === true) metaParts.push('stale index');
+    refPreview.appendChild(el('p', 'ref-preview-meta', metaParts.join(' · ')));
     refPreview.hidden = false;
   }
 
@@ -1848,12 +1851,12 @@
     const raw = href.slice('#/section/'.length).split('?')[0] || '';
     const citation = decodeRouteCitation(raw);
     if (citation === '') return;
+    previewGeneration += 1;
     const cached = previewCache.get(citation);
     if (cached !== undefined) {
       renderRefPreviewCard(cached);
       return;
     }
-    previewGeneration += 1;
     const gen = previewGeneration;
     fetch('/api/v1/sections/' + encodeURIComponent(citation))
       .then(function (response) {
@@ -1910,7 +1913,11 @@
 
   function focusSearchInput(event) {
     if (typeof event.preventDefault === 'function') event.preventDefault();
-    if (lastView !== 'search') window.location.hash = '#/search';
+    if (lastView !== 'search') {
+      pendingSearchFocus = true;
+      window.location.hash = '#/search';
+      return;
+    }
     if (qInput !== null && typeof qInput.focus === 'function') qInput.focus();
   }
 
@@ -1971,7 +1978,11 @@
     // Only when the VIEW changed: the first render is not a navigation, and
     // a second search on the same view updates in place — moving the
     // keyboard there would take it away from the field being typed in.
-    if (lastView !== null && lastView !== state.view) {
+    if (state.view === 'search' && pendingSearchFocus) {
+      pendingSearchFocus = false;
+      if (qInput !== null && typeof qInput.focus === 'function') qInput.focus();
+      if (lastView !== null && lastView !== state.view) announceView(state.view);
+    } else if (lastView !== null && lastView !== state.view) {
       moveFocusTo(state.view);
       announceView(state.view);
     }

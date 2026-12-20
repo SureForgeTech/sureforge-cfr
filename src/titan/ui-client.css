@@ -292,11 +292,6 @@ blockquote {
   .rating-table th {
     background: #242424;
   }
-
-  .ref-preview {
-    background: #1e1e1e;
-    border-color: #4a4a4a;
-  }
 }
 
 .ref-preview {
@@ -306,6 +301,13 @@ blockquote {
   border-left: 3px solid #2b6cb0;
   background: #f8fafc;
   font-size: 0.9rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .ref-preview {
+    background: #1e1e1e;
+    border-color: #4a4a4a;
+  }
 }
 
 .ref-preview-header {
