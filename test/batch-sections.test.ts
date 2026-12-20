@@ -59,6 +59,15 @@ describe('CFRService.getSectionsBatch', () => {
     });
   });
 
+  it('applies default title only to bare citations and rejects invalid batch titles', () => {
+    const mixed = service.getSectionsBatch(['3.303', '28 CFR 16.3'], 38);
+    expect(mixed.found).toBe(2);
+    expect(mixed.results[0]).toMatchObject({ ok: true, section: { title: 38, citation: '3.303' } });
+    expect(mixed.results[1]).toMatchObject({ ok: true, section: { title: 28, citation: '16.3' } });
+    expect(() => service.getSectionsBatch(['3.303'], 'all')).toThrow(/invalid|between 1 and 50/i);
+    expect(() => service.getSectionsBatch(['3.303'], 99)).toThrow();
+  });
+
   it('rejects empty lists and batches exceeding MAX_BATCH_CITATIONS', () => {
     expect(() => service.getSectionsBatch([])).toThrow(/at least one/);
     const tooMany = Array.from({ length: MAX_BATCH_CITATIONS + 1 }, (_, i) => `3.${i + 1}`);

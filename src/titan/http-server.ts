@@ -424,7 +424,8 @@ function handleSectionsBatch(
     .split(',')
     .map((item) => item.trim())
     .filter((item) => item !== '');
-  const batch = service.getSectionsBatch(citations, url.searchParams.get('title') ?? undefined);
+  const title = parseTitleQueryParam(url.searchParams.get('title'));
+  const batch = service.getSectionsBatch(citations, title);
   sendJson(req, res, 200, { ...batch }, 'public, max-age=3600', REVALIDATABLE);
 }
 

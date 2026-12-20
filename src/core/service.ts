@@ -1218,11 +1218,23 @@ export class CFRService {
         'invalid_input',
       );
     }
+    let validatedTitle: number | undefined;
+    if (title !== undefined) {
+      const parsedTitle = this.parseTitle(title);
+      if (parsedTitle === 'all') {
+        throw new ServiceError(
+          "title must be a number between 1 and 50 (not 'all')",
+          'invalid_input',
+        );
+      }
+      validatedTitle = parsedTitle;
+    }
     const results: BatchSectionItem[] = [];
     let found = 0;
     for (const query of cleaned) {
       try {
-        const section = this.getSection(query, title);
+        const hasExplicitTitle = /^\s*\d{1,2}\s+c\.?f\.?r\.?\b/i.test(query);
+        const section = this.getSection(query, hasExplicitTitle ? undefined : validatedTitle);
         results.push({ query, ok: true, section });
         found += 1;
       } catch (error) {
