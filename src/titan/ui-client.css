@@ -324,6 +324,53 @@ blockquote {
   margin: 0.25rem 0 0;
 }
 
+.pinboard {
+  margin-top: 2rem;
+  padding: 0.85rem 1rem;
+  border: 1px solid #c5c5c5;
+  background: #fafafa;
+}
+
+.pinboard-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.pinboard-header h3 {
+  margin: 0;
+}
+
+.pinboard-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+#pinboard-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  margin: 0.35rem 0;
+}
+
+#pinboard-packet {
+  width: 100%;
+  margin-top: 0.5rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pinboard {
+    background: #1b1b1b;
+    border-color: #4a4a4a;
+  }
+}
+
 @media print {
   header nav,
   .skip-link,
@@ -333,7 +380,8 @@ blockquote {
   #section-compare,
   #section-copy,
   #citation-block,
-  #ref-preview {
+  #ref-preview,
+  #pinboard {
     display: none !important;
   }
 
