@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CliError,
+  COMMAND_NAMES,
   commandUsage,
   exitCodeFor,
   failureMessage,
@@ -359,6 +360,45 @@ describe('parseArgs', () => {
         `cfr-free ${command} --help must explain itself`,
       ).toEqual(global.get(command) ?? { command: 'help', topic: command });
     }
+  });
+
+  it('advertises and explains every command the parser accepts', () => {
+    // The test above checks USAGE -> parser. This one checks the reverse: a
+    // command with a parser but no USAGE entry is invisible in `--help` and
+    // its `cfr-free <cmd> --help` cannot print a synopsis. `cite-check` was
+    // exactly that omission.
+    const vibeAliases = new Set(['vibe-rules', 'vibe-prompt', 'vibe-ui']);
+    for (const command of COMMAND_NAMES) {
+      const canonical = vibeAliases.has(command) ? 'vibe' : command;
+      const synopsis =
+        canonical === 'mcp'
+          ? 'cfr-free [mcp]'
+          : canonical === 'mcp-install'
+            ? 'cfr-free mcp install'
+            : `cfr-free ${canonical}`;
+      expect(USAGE, `USAGE must advertise ${command}`).toContain(synopsis);
+      expect(parseArgs([command, '--help']), `cfr-free ${command} --help`).toEqual({
+        command: 'help',
+        topic: command,
+      });
+      expect(commandUsage(command), `cfr-free ${command} help synopsis`).toContain(synopsis);
+    }
+  });
+
+  it('shows the mcp install entry for cfr-free mcp install --help', () => {
+    expect(parseArgs(['mcp', 'install', '--help'])).toEqual({
+      command: 'help',
+      topic: 'mcp-install',
+    });
+    expect(commandUsage('mcp-install')).toContain('cfr-free mcp install');
+  });
+
+  it('answers cite-check help and lists its offline usage', async () => {
+    const { out, io, err } = makeIo();
+    const code = await main(['cite-check', '--help'], io);
+    expect(code).toBe(0);
+    expect(out.join('')).toContain('cfr-free cite-check (<path> | --text');
+    expect(err.join('')).toBe('');
   });
 
   it('rejects export without exactly one target', () => {

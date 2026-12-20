@@ -12,8 +12,9 @@ import type { Logger } from '../logger.js';
  * records still describes its current rows.
  *
  * Per-title: verifies one title or every stored title (against that title's own
- * receipt). The default with no --title is Title 38, preserving the original
- * single-title behavior and output shape.
+ * receipt). With no --title (or `--title all`) every stored title is verified;
+ * `--title N` verifies that title alone. A single-title index keeps the
+ * original one-block output shape.
  */
 
 /** The receipt verdict: the recorded hash is gone, agrees, or disagrees. */
@@ -76,8 +77,8 @@ function verifyOneTitle(store: Store, resolved: string, title: number): VerifyRe
  * Verify the index at `config.indexPath`, or the stored snapshot at
  * `snapshot`. Never creates or repairs the file.
  *
- * @param title A CFR title number, `all` for every stored title, or omitted
- *   for the Title 38 default.
+ * @param title A CFR title number to verify that title alone; `all` (or
+ *   omitted) verifies every stored title against its own receipt.
  */
 export function runVerifyCommand(
   config: AppConfig,

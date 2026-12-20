@@ -20,10 +20,10 @@ import {
  * The title-scoped wire surfaces.
  *
  * A multi-title index holds every enabled title's rows, so every read has
- * to say WHICH authority it answers with: a search defaults to Title 38
- * (the wire-compatible default), `title=32` runs in Title 32, and
- * `title=all` runs in every stored title with every hit labeled (the
- * multi-title design, 2026-11-13).
+ * to say WHICH authority it answers with: a search defaults to all stored
+ * titles (each hit labeled), `title=32` runs in Title 32, and `title=all`
+ * states the all-titles scope explicitly (the multi-title design,
+ * 2026-11-13).
  *
  * The fixtures below are SYNTHETIC and local: a temp SQLite store, two
  * titles' rows, no network. Titles 32 and 38 both hold § 70.1, with

@@ -109,9 +109,10 @@ class UpstreamGate {
 /**
  * Options for the JSON sender. `revalidatable` marks the response as a
  * cacheable index read: it carries a strong `ETag` over the payload and
- * answers a matching `If-None-Match` with a bodyless 304. Only the three
- * index-backed reads use it — `/health`, `/metrics`, the two eCFR-fetching
- * routes and every error response answer normally.
+ * answers a matching `If-None-Match` with a bodyless 304. Only the four
+ * index-backed reads use it (search, section, batch, browse) — `/health`,
+ * `/metrics`, the two eCFR-fetching routes and every error response answer
+ * normally.
  */
 interface JsonSendOptions {
   readonly revalidatable: boolean;

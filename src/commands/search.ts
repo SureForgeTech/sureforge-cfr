@@ -20,7 +20,7 @@ export interface SearchOptions {
   readonly chapter?: string | undefined;
   /**
    * The CFR title to search in: a title number, or `all` (every stored
-   * title — search only). Absent means Title 38.
+   * title — search only). Absent means all stored titles.
    */
   readonly title?: number | 'all' | undefined;
   /** Search against the built-in demo index without requiring network or local sync. */
