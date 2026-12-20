@@ -168,6 +168,19 @@ const sectionOutputSchema = z.object({
       'U.S. Code citations from section/part/subpart authority notes; url is the OLRC permalink or null when unsupported',
     ),
   references: z.array(z.object({ citation: z.string(), available: z.boolean() })),
+  crossReferences: z
+    .array(
+      z.object({
+        title: z.number(),
+        citation: z.string(),
+        available: z.boolean(),
+        candidates: z.array(z.string()).optional(),
+        ecfrUrl: z.string(),
+      }),
+    )
+    .describe(
+      'Explicit cross-title citations (N CFR X.Y where N differs from this provision title) with local availability, multi-part candidates, and official eCFR link',
+    ),
   citedBy: z.array(z.string()),
   citationSupport: z
     .object({
@@ -639,6 +652,15 @@ export function registerTools(
           markdown: markdown.body,
           truncated: text.truncated || markdown.truncated,
           references: section.references.map((reference) => ({ ...reference })),
+          crossReferences: section.crossReferences.map((reference) => ({
+            title: reference.title,
+            citation: reference.citation,
+            available: reference.available,
+            ecfrUrl: reference.ecfrUrl,
+            ...(reference.candidates !== undefined
+              ? { candidates: [...reference.candidates] }
+              : {}),
+          })),
           citedBy: [...section.citedBy],
           statutoryAuthority: section.statutoryAuthority.map((entry) => ({ ...entry })),
         };

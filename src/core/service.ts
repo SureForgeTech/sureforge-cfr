@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import { normalizeCitation, normalizeTitledCitation, upstreamCitation } from './citations.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
-import { extractReferences } from './references.js';
+import { extractCrossTitleReferences, extractReferences } from './references.js';
 import { verifyCitationsInStore, type CitationVerificationReport } from './cite-check.js';
 import { statutoryAuthorityFor, type StatutoryAuthority } from './statutory.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './part-number.js';
@@ -240,6 +240,14 @@ export interface BrowseInput {
   readonly title?: number | undefined;
 }
 
+export interface CrossTitleReference {
+  readonly title: number;
+  readonly citation: string;
+  readonly available: boolean;
+  readonly candidates?: ReadonlyArray<string>;
+  readonly ecfrUrl: string;
+}
+
 export interface SectionDetail {
   /**
    * The CFR title this provision belongs to.
@@ -287,6 +295,13 @@ export interface SectionDetail {
   readonly statutoryAuthority: ReadonlyArray<StatutoryAuthority>;
   /** Citations referenced from this text, with local-availability flags. */
   readonly references: ReadonlyArray<{ readonly citation: string; readonly available: boolean }>;
+  /**
+   * Explicit cross-title citations (`N CFR X.Y` where `N !== title`) found in
+   * this text, with local availability in `title`, part-scoped disambiguation
+   * candidates when multiple parts share the citation, and the official eCFR
+   * URL. Bare `§` references stay title-local in {@link references}.
+   */
+  readonly crossReferences: ReadonlyArray<CrossTitleReference>;
   /**
    * Citations of indexed sections whose text references this one (reverse
    * direction of `references`, served from the materialized edge table).
@@ -1120,6 +1135,26 @@ export class CFRService {
         // Check availability within the provision's title because cross-title edges are out of scope.
         available: this.store.hasSection(citation, row.title),
       })),
+      crossReferences: extractCrossTitleReferences(row.text, row.title).map((ref) => {
+        const ecfrUrl = sourceUrlFor(ref.citation, 'section', ref.title);
+        if (this.store.hasSection(ref.citation, ref.title)) {
+          return { title: ref.title, citation: ref.citation, available: true, ecfrUrl };
+        }
+        const candidates = this.store
+          .partScopedSiblings(ref.citation)
+          .filter((sibling) => sibling.title === ref.title)
+          .map((sibling) => sibling.citation);
+        if (candidates.length > 0) {
+          return {
+            title: ref.title,
+            citation: ref.citation,
+            available: false,
+            candidates,
+            ecfrUrl,
+          };
+        }
+        return { title: ref.title, citation: ref.citation, available: false, ecfrUrl };
+      }),
       // Reverse edges keyed by the section's canonical (lowercase) citation —
       // the exact form extractReferences() stored at rebuild time. The edges
       // are the SECTION's title's edges: a cross-title edge never exists.

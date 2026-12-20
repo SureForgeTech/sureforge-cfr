@@ -2155,4 +2155,42 @@ describe('UI shareable provision link (issue #369)', () => {
     expect(fresh.element('section-date-mismatch').hidden).toBe(false);
     expect(fresh.element('section-date-mismatch').allText).toContain('not the linked date');
   });
+
+  it('renders cross-title references for available, multi-part, and unindexed targets', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/12%20CFR%201026.17');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('1026.17', 'Boundary requirements.'),
+      title: 12,
+      references: [],
+      crossReferences: [
+        {
+          title: 48,
+          citation: '52.219-9',
+          available: true,
+          ecfrUrl: 'https://www.ecfr.gov/current/title-48/section-52.219-9',
+        },
+        {
+          title: 48,
+          citation: '4.1',
+          available: false,
+          candidates: ['4.1 (part 4)', '4.1 (part 5)'],
+          ecfrUrl: 'https://www.ecfr.gov/current/title-48/section-4.1',
+        },
+        {
+          title: 5,
+          citation: '2635.101',
+          available: false,
+          ecfrUrl: 'https://www.ecfr.gov/current/title-5/section-2635.101',
+        },
+      ],
+    });
+    await harness.flush();
+    const text = harness.element('section-references').allText;
+    expect(text).toContain('48 CFR 52.219-9');
+    expect(text).toContain('multiple parts');
+    expect(text).toContain('4.1 (part 4)');
+    expect(text).toContain('5 CFR 2635.101 (not in this copy — Title 5)');
+    expect(text).toContain('Open on eCFR');
+  });
 });

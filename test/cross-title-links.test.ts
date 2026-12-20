@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { CFRService } from '../src/core/service.js';
-import { extractReferences } from '../src/core/references.js';
+import { extractCrossTitleReferences, extractReferences } from '../src/core/references.js';
 import { makeSection, openTempStore } from './helpers.js';
 
 /**
@@ -152,5 +152,48 @@ describe('cross-title citation links (issue #359 design fixture)', () => {
     expect(far.references).toEqual([]);
     expect(far.citedBy).toEqual([]);
     expect(far.citationSupport).toEqual({ total: 0, part: 0, subjectGroup: 0 });
+  });
+
+  it('extracts and resolves crossReferences with available, missing, and part-scoped states', () => {
+    const citing = service.getSection('1026.17', 12);
+    expect(extractCrossTitleReferences(citing.text, 12)).toEqual([
+      { title: 5, citation: '2635.101' },
+      { title: 48, citation: '2635.101' },
+      { title: 48, citation: '4.1' },
+      { title: 48, citation: '52.219-9' },
+    ]);
+    expect(citing.crossReferences).toEqual([
+      {
+        title: 5,
+        citation: '2635.101',
+        available: false,
+        ecfrUrl: 'https://www.ecfr.gov/current/title-5/section-2635.101',
+      },
+      {
+        title: 48,
+        citation: '2635.101',
+        available: false,
+        ecfrUrl: 'https://www.ecfr.gov/current/title-48/section-2635.101',
+      },
+      {
+        title: 48,
+        citation: '4.1',
+        available: false,
+        candidates: ['4.1 (part 4)', '4.1 (part 5)'],
+        ecfrUrl: 'https://www.ecfr.gov/current/title-48/section-4.1',
+      },
+      {
+        title: 48,
+        citation: '52.219-9',
+        available: true,
+        ecfrUrl: 'https://www.ecfr.gov/current/title-48/section-52.219-9',
+      },
+    ]);
+  });
+
+  it('ignores out-of-range title numbers and same-title citations in extractCrossTitleReferences', () => {
+    expect(
+      extractCrossTitleReferences('See 0 CFR 1.1, 51 CFR 2.2, 38 CFR 3.303, and 28 CFR 16.3.', 38),
+    ).toEqual([{ title: 28, citation: '16.3' }]);
   });
 });
