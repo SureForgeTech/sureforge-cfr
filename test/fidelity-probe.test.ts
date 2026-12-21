@@ -25,6 +25,11 @@ interface ProbeModule {
     options?: { xmlVersion?: number; versionAt?: (offset: number) => number },
   ) => string[];
   declaredXmlVersion: (xml: string) => number;
+  buildVersionTimeline: (xml: string) => Array<{ end: number; version: number }>;
+  versionFromTimeline: (
+    timeline: ReadonlyArray<{ end: number; version: number }>,
+    offset: number,
+  ) => number;
   versionAt: (xml: string, offset: number) => number;
   fetchWithEncoding: (url: string, accept: string, timeoutMs?: number) => Promise<Uint8Array>;
   parseProbeArgs: (argv: string[]) => { issueDate: string | undefined; title: number | 'all' };
@@ -90,6 +95,8 @@ const {
   ELEMENT_PATTERNS,
   elementText,
   declaredXmlVersion,
+  buildVersionTimeline,
+  versionFromTimeline,
   versionAt,
   fetchWithEncoding,
   parseProbeArgs,
@@ -1052,5 +1059,20 @@ describe('corpus fidelity probe --title all (offline, issue #307)', () => {
     expect(fetched).toBe(false);
     expect(results[0]?.status).toBe('failed');
     expect(failures).toEqual([35]);
+  });
+
+  it('pre-scanned version timeline matches versionAt at every offset', () => {
+    const xml =
+      '<!-- <?xml version="1.1"?> -->' +
+      '<ECFR><![CDATA[<?xml version="1.1"?>]]>' +
+      '<DIV8 N="1.1"><P>a</P></DIV8>' +
+      '<?xml version="1.1"?>' +
+      '<DIV8 N="1.2"><P>b</P></DIV8>' +
+      '<?pi reset="yes"?>' +
+      '<DIV8 N="1.3"><P>c</P></DIV8></ECFR>';
+    const timeline = buildVersionTimeline(xml);
+    for (let offset = 0; offset <= xml.length; offset += 1) {
+      expect(versionFromTimeline(timeline, offset)).toBe(versionAt(xml, offset));
+    }
   });
 });

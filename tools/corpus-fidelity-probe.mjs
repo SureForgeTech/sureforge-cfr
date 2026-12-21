@@ -673,6 +673,55 @@ function isNameStart(code) {
  * not a PI), attributes are read positionally, and a PI that straddles
  * `offset` has not been read yet at that point.
  */
+/**
+ * Pre-scan all processing instructions that set the XML version across `xml`
+ * once, returning `{ end, version }` entries in ascending document order.
+ * Querying `versionFromTimeline(timeline, offset)` matches `versionAt(xml, offset)`
+ * identically while avoiding O(M * N) full-document rescans when `summarizeTitle`
+ * inspects tens of thousands of elements in a large title (e.g. Title 7 / 40).
+ */
+export function buildVersionTimeline(xml) {
+  const timeline = [];
+  let i = 0;
+  while (i < xml.length) {
+    const code = xml.charCodeAt(i);
+    if (code !== 60 /* < */) {
+      i += 1;
+      continue;
+    }
+    if (xml.startsWith('<!--', i)) {
+      const end = xml.indexOf('-->', i + 4);
+      i = end === -1 ? xml.length : end + 3;
+      continue;
+    }
+    if (xml.charCodeAt(i + 1) === 33 && xml.charCodeAt(i + 2) === 91) {
+      const end = xml.indexOf(']]>', i);
+      i = end === -1 ? xml.length : end + 3;
+      continue;
+    }
+    if (xml.charCodeAt(i + 1) === 63 /* ? */) {
+      const end = xml.indexOf('?>', i + 2);
+      if (end === -1) break;
+      const declared = piVersion(xml.slice(i + 2, end));
+      if (declared !== null) timeline.push({ end: end + 2, version: declared });
+      i = end + 2;
+      continue;
+    }
+    i = findTagEnd(xml, i) + 1;
+  }
+  return timeline;
+}
+
+/** Resolve the XML version in effect at `offset` from a pre-scanned timeline. */
+export function versionFromTimeline(timeline, offset) {
+  let version = 1.0;
+  for (const entry of timeline) {
+    if (entry.end > offset) break;
+    version = entry.version;
+  }
+  return version;
+}
+
 export function versionAt(xml, offset) {
   let version = 1.0;
   const limit = Math.min(offset, xml.length);
@@ -1075,8 +1124,7 @@ function extractRuns(input, state, after, scope) {
  * truncates the outer element to `a<FP>b` and yields a fragment the index
  * (which labels the inner footnote separately) does not contain.
  */
-function findMatchingClose(block, tag, from) {
-  const lower = block.toLowerCase();
+function findMatchingClose(block, tag, from, lower = block.toLowerCase()) {
   const name = tag.toLowerCase();
   const closeTag = `</${name}>`;
   let depth = 0;
@@ -1332,9 +1380,11 @@ export function elementText(block, tag, options = {}) {
     typeof options.versionAt === 'function'
       ? options.versionAt(offset)
       : (options.xmlVersion ?? 1.0);
+  let match = pattern.exec(block);
+  if (match === null) return out;
   const spans = constructSpans(block);
-  let match;
-  while ((match = pattern.exec(block)) !== null) {
+  const lowerBlock = block.toLowerCase();
+  for (; match !== null; match = pattern.exec(block)) {
     // Inside a comment, CDATA, PI or another tag this `<FP` is not an
     // element the parser produces — tokenising the raw block would invent
     // a fragment from content the index never holds as that element.
@@ -1342,7 +1392,7 @@ export function elementText(block, tag, options = {}) {
     const openEnd = findTagEnd(block, match.index);
     if (block[openEnd] !== '>') continue; // unterminated open tag
     const innerStart = openEnd + 1;
-    const closeStart = findMatchingClose(block, tag, innerStart);
+    const closeStart = findMatchingClose(block, tag, innerStart, lowerBlock);
     if (closeStart === -1) continue; // no matching close tag
     const inner = block.slice(innerStart, closeStart);
     // The version in effect where THIS element starts: a PI between two
@@ -1379,15 +1429,16 @@ export function elementText(block, tag, options = {}) {
 }
 
 /**
- * Count elements with EXACTLY this tag name: `<FP>` must not count the
- * `<FP-1>`/`<FP-2>` list items, and `<E>` must not count `<ECFR>`.
+ * Count every exact tag name in `xml` in a single pass so `summarizeTitle`
+ * does not rescan multi-megabyte documents once per construct class.
  */
-function countTag(xml, tag) {
-  let count = 0;
+function countAllTags(xml) {
+  const counts = new Map();
   for (const match of xml.matchAll(/<([A-Za-z][\w-]*)(?=\s|>)[^>]*>/g)) {
-    if (match[1] === tag) count += 1;
+    const name = match[1];
+    counts.set(name, (counts.get(name) ?? 0) + 1);
   }
-  return count;
+  return counts;
 }
 
 /**
@@ -1398,7 +1449,12 @@ function countTag(xml, tag) {
  * documents and fake section lists.
  */
 export function summarizeTitle(xml, sections) {
-  const byCitation = new Map(sections.map((section) => [section.citation, section]));
+  const byCitationFlat = new Map(
+    sections.map((section) => [section.citation, section.text.replace(/\s+/g, '')]),
+  );
+  const tagCounts = countAllTags(xml);
+  const blocks = splitBlocks(xml);
+  const timeline = buildVersionTimeline(xml);
   const rows = [];
   for (const entry of CLASSES) {
     let occurrences = 0;
@@ -1406,12 +1462,12 @@ export function summarizeTitle(xml, sections) {
     let intact = 0;
     let partial = 0;
     let lost = 0;
-    for (const entryTag of entry.tags) occurrences += countTag(xml, entryTag);
+    for (const entryTag of entry.tags) occurrences += tagCounts.get(entryTag) ?? 0;
 
     // Sections AND appendices both carry these constructs (source credits,
     // authority notes, sub-headings and images all appear in appendices);
     // scan DIV8 and DIV9, closing each block on its OWN tag.
-    for (const { citation, start, block } of splitBlocks(xml)) {
+    for (const { citation, start, block } of blocks) {
       // An image has no inner text: the thing to survive is the marker the
       // parser emits in its place. EXACT tag name here too: a plain
       // "contains <img" test would also fire on a sibling like "<img-1>".
@@ -1421,13 +1477,15 @@ export function summarizeTitle(xml, sections) {
             ? ['[image content not included:']
             : []
           : entry.tags.flatMap((tag) =>
-              elementText(block, tag, { versionAt: (offset) => versionAt(xml, start + offset) }),
+              elementText(block, tag, {
+                versionAt: (offset) => versionFromTimeline(timeline, start + offset),
+              }),
             );
       if (fragments.length === 0) continue;
       provisions += 1;
 
-      const section = byCitation.get(citation);
-      if (section === undefined) {
+      const flat = byCitationFlat.get(citation);
+      if (flat === undefined) {
         lost += 1;
         continue;
       }
@@ -1435,7 +1493,6 @@ export function summarizeTitle(xml, sections) {
       // elements without inserting a space, while the probe strips tags to a
       // space — so a whitespace-sensitive comparison would report false
       // losses for any construct with inline markup inside it.
-      const flat = section.text.replace(/\s+/g, '');
       const kept = fragments.filter((text) => flat.includes(text.replace(/\s+/g, ''))).length;
       if (kept === fragments.length) intact += 1;
       else if (kept > 0) partial += 1;
