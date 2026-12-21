@@ -17,7 +17,7 @@ jobs:
   quality:
     name: quality (${{ matrix.node }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 14
     strategy:
       fail-fast: false
       matrix:
