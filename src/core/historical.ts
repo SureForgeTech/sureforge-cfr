@@ -5,7 +5,8 @@ import { ServiceError } from './errors.js';
 import { resolveDuplicateCitations } from './sync.js';
 import { DEFAULT_TITLE } from './titles.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
-import { parseTitleXml } from './xml.js';
+import { fetchSectionRendererFallback } from './renderer.js';
+import { parseTitleXml, type RawSection } from './xml.js';
 import type { EcfrApi } from './ecfr.js';
 import type { Logger } from '../logger.js';
 
@@ -63,6 +64,52 @@ function urlsFor(
   };
 }
 
+async function loadHistoricalProvision(
+  deps: HistoricalDeps,
+  date: string,
+  effectiveTitle: number,
+  parsed: NonNullable<ReturnType<typeof normalizeCitation>>,
+): Promise<RawSection> {
+  let xml: string | undefined;
+  try {
+    xml = await fetchFullTitleXml(deps.ecfr, date, effectiveTitle);
+  } catch (error) {
+    if (parsed.kind !== 'section') throw error;
+    deps.logger.info('falling back to section renderer', {
+      requestedDate: date,
+      citation: parsed.citation,
+    });
+    const rendered = await fetchSectionRendererFallback(
+      deps.ecfr,
+      date,
+      effectiveTitle,
+      parsed.citation,
+      error,
+    );
+    if (rendered !== null) return rendered;
+    throw new ServiceError(
+      `${parsed.citation} is not in Title ${effectiveTitle} as of ${date} (eCFR serves the revision in force on that date)`,
+      'not_found',
+    );
+  }
+  // Same citation-key rule as sync (review finding F6).
+  const sections = resolveDuplicateCitations(parseTitleXml(xml), {
+    title: effectiveTitle,
+  }).sections;
+  if (sections.length === 0) {
+    throw new ServiceError(
+      `parsed zero provisions from the ${date} document — eCFR XML format may have changed (see docs/SPEC.md §3)`,
+      'not_found',
+    );
+  }
+  const provision = findProvision(sections, parsed.kind, parsed.citation);
+  if (provision !== undefined) return provision;
+  throw new ServiceError(
+    `${parsed.citation} is not in Title ${effectiveTitle} as of ${date} (eCFR serves the revision in force on that date)`,
+    'not_found',
+  );
+}
+
 /**
  * Read one provision as it stood at a requested date.
  *
@@ -101,26 +148,7 @@ export async function historicalSection(
   const effectiveTitle = title ?? titled?.title ?? DEFAULT_TITLE;
 
   deps.logger.info('fetching historical title XML', { requestedDate: date });
-  const xml = await fetchFullTitleXml(deps.ecfr, date, effectiveTitle);
-
-  // Same citation-key rule as sync (review finding F6).
-  const sections = resolveDuplicateCitations(parseTitleXml(xml), {
-    title: effectiveTitle,
-  }).sections;
-  if (sections.length === 0) {
-    throw new ServiceError(
-      `parsed zero provisions from the ${date} document — eCFR XML format may have changed (see docs/SPEC.md §3)`,
-      'not_found',
-    );
-  }
-
-  const provision = findProvision(sections, parsed.kind, parsed.citation);
-  if (provision === undefined) {
-    throw new ServiceError(
-      `${parsed.citation} is not in Title ${effectiveTitle} as of ${date} (eCFR serves the revision in force on that date)`,
-      'not_found',
-    );
-  }
+  const provision = await loadHistoricalProvision(deps, date, effectiveTitle, parsed);
 
   const { sourceUrl, sourceUrlAtRequestedDate } = urlsFor(
     provision.kind,

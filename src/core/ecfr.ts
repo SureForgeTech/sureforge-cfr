@@ -17,6 +17,8 @@ export const TITLE_32 = 32;
 /** The eCFR's live range of CFR title numbers (1-50, per its titles.json). */
 const MIN_TITLE = 1;
 const MAX_TITLE = 50;
+const RENDERER_TIMEOUT_MS = 8_000;
+const RENDERER_MAX_BYTES = 8 * 1024 * 1024;
 
 const DEFAULT_BASE_URL = 'https://www.ecfr.gov';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -266,6 +268,24 @@ export class EcfrApi {
       // remembered.
       this.fullTitleXmlInFlight.delete(key);
     }
+  }
+
+  /** Fetch one historical section from eCFR's bounded HTML renderer. */
+  async getSectionRenderer(issueDate: string, title: number, citation: string): Promise<string> {
+    const date = assertDate(issueDate);
+    const titleNumber = assertTitle(title);
+    const url = new URL(
+      `/api/renderer/v1/content/enhanced/${date}/title-${titleNumber}`,
+      this.baseUrl,
+    );
+    url.searchParams.set('section', citation);
+    return this.http.getText(url, {
+      timeoutMs: RENDERER_TIMEOUT_MS,
+      retries: 0,
+      maxBytes: RENDERER_MAX_BYTES,
+      redirect: 'same-origin-renderer',
+      headers: { accept: 'text/html, application/xhtml+xml;q=0.9' },
+    });
   }
 
   /** Fetch one document and put it in the memo. */

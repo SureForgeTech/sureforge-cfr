@@ -98,6 +98,66 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 }
 
 describe('redlineSection', () => {
+  function rendererHtml(text: string): string {
+    return `<div class="section"><h4 data-hierarchy-metadata="{&quot;path&quot;:[&quot;title-38&quot;,&quot;chapter-I&quot;,&quot;part-4&quot;,&quot;section-4.125&quot;],&quot;citation&quot;:&quot;38 CFR 4.125&quot;}">§ 4.125 Test.</h4><div class="content"><p>${text}</p></div></div>`;
+  }
+
+  function rendererDeps(
+    sections: Readonly<Record<string, string | undefined>>,
+    rendererFailureStatus?: number,
+  ) {
+    const fetchFn: FetchLike = async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname.includes('/full/'))
+        return new Response('title unavailable', { status: 503 });
+      if (rendererFailureStatus !== undefined) {
+        return new Response('renderer unavailable', { status: rendererFailureStatus });
+      }
+      const date = /enhanced\/(\d{4}-\d{2}-\d{2})\//.exec(url.pathname)?.[1] ?? '';
+      const text = sections[date];
+      return text === undefined
+        ? new Response('section absent', { status: 404 })
+        : new Response(rendererHtml(text), {
+            status: 200,
+            headers: { 'content-type': 'text/html' },
+          });
+    };
+    return makeDeps(fetchFn);
+  }
+
+  it.each([
+    ['changed', 'old wording', 'new wording'],
+    ['added', undefined, 'new provision'],
+    ['removed', 'old provision', undefined],
+    ['unchanged', 'same wording', 'same wording'],
+  ] as const)(
+    'renderer fallback reports %s sections, including 404 absence',
+    async (status, from, to) => {
+      const dates: Record<string, string | undefined> = {
+        [FROM_DATE]: from,
+        [TO_DATE]: to,
+      };
+      const report = await redlineSection(rendererDeps(dates), FROM_DATE, TO_DATE, '4.125');
+      expect(report.status).toBe(status);
+      if (status === 'added') {
+        expect(report.fromText).toBeUndefined();
+        expect(report.toText).toBe('new provision');
+      } else if (status === 'removed') {
+        expect(report.fromText).toBe('old provision');
+        expect(report.toText).toBeUndefined();
+      } else {
+        expect(report.fromText).toBe(from);
+        expect(report.toText).toBe(to);
+      }
+    },
+  );
+
+  it('propagates the full-title failure when renderer fallback also fails', async () => {
+    await expect(
+      redlineSection(rendererDeps({}, 502), FROM_DATE, TO_DATE, '4.125'),
+    ).rejects.toMatchObject({ status: 503 });
+  });
+
   it('returns the EXACT LCS hunks for a changed provision over a known corpus', async () => {
     const requested: string[] = [];
     const deps = makeDeps(makeFetch(requested));
