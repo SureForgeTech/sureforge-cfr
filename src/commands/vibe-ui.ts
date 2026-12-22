@@ -25,7 +25,7 @@ export const VIBE_UI_COMPONENTS: readonly ComponentDefinition[] = [
     id: 'rating-card',
     name: 'Disability Rating Card',
     description:
-      'Clean Tailwind card for Title 38 diagnostic codes, rating criteria, and verification links.',
+      'Title 38 / VA-specific Tailwind card for diagnostic codes, rating criteria, and verification links.',
     reactSnippet: `import React from 'react';
 
 export interface DisabilityRatingCardProps {
@@ -111,7 +111,8 @@ export function DisabilityRatingCard({
   {
     id: 'search-bar',
     name: 'Statutory CFR Search Bar',
-    description: 'Debounced search bar with clinical term shortcuts and live feedback.',
+    description:
+      'CFR-wide search bar; its clinical shortcuts and semantic mapping are Title 38 / VA-specific.',
     reactSnippet: `import React, { useState } from 'react';
 
 export interface CfrSearchBarProps {
@@ -139,7 +140,7 @@ export function CfrSearchBar({ onSearch, isLoading = false }: CfrSearchBarProps)
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search Title 38 (e.g. 'ringing in ears', '4.130', 'sleep apnea')..."
+          placeholder="Search the CFR (e.g. a topic or section citation)..."
           className="w-full rounded-xl border border-slate-300 bg-white py-3 pl-4 pr-28 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
         />
         <button
@@ -174,7 +175,7 @@ export function CfrSearchBar({ onSearch, isLoading = false }: CfrSearchBarProps)
             onChange={(e) => setSemantic(e.target.checked)}
             className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
           />
-          <span>Clinical semantic mapping</span>
+          <span>Title 38 clinical semantic mapping</span>
         </label>
       </div>
     </div>
@@ -184,7 +185,7 @@ export function CfrSearchBar({ onSearch, isLoading = false }: CfrSearchBarProps)
 <form class="relative flex items-center w-full">
   <input
     type="text"
-    placeholder="Search Title 38 (e.g. 'ringing in ears', '4.130')..."
+    placeholder="Search the CFR (e.g. a topic or section citation)..."
     class="w-full rounded-xl border border-slate-300 bg-white py-3 pl-4 pr-28 text-sm text-slate-900 shadow-sm placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
   />
   <button
@@ -198,45 +199,46 @@ export function CfrSearchBar({ onSearch, isLoading = false }: CfrSearchBarProps)
   {
     id: 'citation-badge',
     name: 'Citation & Verification Badge',
-    description: 'Compact legal badge with eCFR permalink and statutory display citation.',
+    description: 'Compact title-aware legal badge linked to the supplied eCFR sourceUrl.',
     reactSnippet: `import React from 'react';
 
 export interface CitationBadgeProps {
+  title: number;
   citation: string;
-  sourceUrl?: string;
+  sourceUrl: string;
   issueDate?: string;
 }
 
-export function CitationBadge({ citation, sourceUrl, issueDate }: CitationBadgeProps) {
+export function CitationBadge({ title, citation, sourceUrl, issueDate }: CitationBadgeProps) {
   return (
     <a
-      href={sourceUrl ?? ('https://www.ecfr.gov/current/title-38/section-' + citation)}
+      href={sourceUrl}
       target="_blank"
       rel="noreferrer"
       title={issueDate ? ('Indexed revision: ' + issueDate) : 'Official eCFR text'}
       className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-800 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
     >
       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-      <span>38 C.F.R. § {citation}</span>
+      <span>{title} C.F.R. § {citation}</span>
     </a>
   );
 }`,
-    htmlSnippet: `<!-- Citation Badge (Tailwind CSS) -->
+    htmlSnippet: `<!-- Replace these fields with title, citation, and sourceUrl from a search result. -->
 <a
-  href="https://www.ecfr.gov/current/title-38/section-4.130"
+  href="{{sourceUrl}}"
   target="_blank"
   rel="noreferrer"
   class="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-semibold text-slate-800 hover:bg-blue-50 hover:text-blue-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
 >
   <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
-  <span>38 C.F.R. § 4.130</span>
+  <span>{{title}} C.F.R. § {{citation}}</span>
 </a>`,
   },
   {
     id: 'evaluator',
     name: 'Combined Ratings Calculator & Claim Evaluator',
     description:
-      'Interactive disability claim evaluator computing VA math (§ 4.25) across disabilities.',
+      'Title 38 / VA-specific disability evaluator computing combined ratings under § 4.25.',
     reactSnippet: `import React, { useState } from 'react';
 
 export function CombinedRatingsEvaluator() {

@@ -202,13 +202,30 @@ export function registerResources(server: McpServer, service: CFRService, logger
           .transform(normalizePartNumber)
           .optional()
           .describe('restrict to one CFR part, e.g. "4"'),
+        title: z
+          .string()
+          .regex(/^[0-9]+$/, 'title must be a whole number')
+          .refine((value) => Number(value) >= 1 && Number(value) <= 50, {
+            message: 'title must be a CFR title number (1-50)',
+          })
+          .transform(Number)
+          .optional()
+          .describe('restrict to one CFR title number (1-50); omit to search all indexed titles'),
       },
     },
     (args) => {
+      const titleScope =
+        args.title === undefined ? 'all indexed CFR titles' : `Title ${args.title}`;
       const scope =
         args.part === undefined
-          ? 'all indexed CFR titles'
-          : `CFR part ${args.part} across indexed titles`;
+          ? titleScope
+          : args.title === undefined
+            ? `CFR part ${args.part} across indexed titles`
+            : `CFR part ${args.part} of Title ${args.title}`;
+      const titleInstruction =
+        args.title === undefined
+          ? 'Read the most relevant hits with get_section using each hit’s title.'
+          : `Read the most relevant hits with get_section using title: ${args.title}.`;
       return {
         messages: [
           {
@@ -219,8 +236,8 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 `Research the caller's topic in ${scope} using the cfr-free tools.\n\n` +
                 `${dataArg('topic', args.topic)}\n\n` +
                 '1. Call index_status; if the index is stale, say so before concluding.\n' +
-                '2. Call search_regulations with focused keywords; check the matches on each hit.\n' +
-                '3. Read the most relevant hits with get_section using each hit’s title. Check truncation and missing images.\n' +
+                `2. Call search_regulations with focused keywords${args.title === undefined ? '' : ` and title: ${args.title}`}; check the matches on each hit.\n` +
+                `3. ${titleInstruction} Check truncation and missing images.\n` +
                 '4. Cite each section with its returned sourceUrlAtIndexDate (when present) and issueDate. ' +
                 'If missing or truncated text prevents verification, withhold the affected conclusion.\n' +
                 `5. ${UNTRUSTED_DATA_NOTE}`,
