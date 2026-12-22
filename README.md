@@ -351,6 +351,15 @@ establish whether its rows are the ones a sync wrote.
 No new exit code is introduced: `verify` reuses the tool's existing contract
 (`2` for a usage error, `1` for a failure).
 
+### Vibe UI snippets
+
+`cfr-free vibe ui` provides copy-paste React and HTML/Tailwind components.
+The search bar is CFR-wide; its clinical shortcuts and semantic mapping are
+Title 38 / VA-specific. The rating card and combined-ratings evaluator are
+also Title 38 / VA-specific. The citation badge is title-aware: supply the
+title, citation, and `sourceUrl` from a search result; it does not invent a
+Title 38 fallback link.
+
 ### Docker
 
 ```bash
@@ -579,11 +588,14 @@ can read directly — `cfr://index/status` (freshness JSON: issue date, last
 sync, row counts, staleness, drift, corpus receipt hash), `cfr://title38/parts`
 (Title 38 parts with titles and counts), `cfr://title38/definitions` (§ 3.1
 master definitions section detail), and the `cfr://title/{title}/parts`
-resource template — plus two **prompts**: `cfr_research` (`topic`, `part?`), which walks
-a model through the search → read → cite workflow, and
-`cfr_claim_evaluation` (`issue`, `part?`, `citation?`), which encodes the
-adjudicator workflow: readiness gate → locate criteria → quote verbatim →
-follow cross-references → paste-ready citations with source URLs.
+resource template — plus two **prompts**: `cfr_research` (`topic`, `part?`,
+`title?`), which walks a model through the search → read → cite workflow.
+Omit `title` to search all indexed titles; set it to a CFR title number from
+1–50 to scope the prompt and instruct the model to pass that title to search
+and section reads. `cfr_claim_evaluation` (`issue`, `part?`, `citation?`),
+which encodes the Title 38 adjudicator workflow: readiness gate → locate
+criteria → quote verbatim → follow cross-references → paste-ready citations
+with source URLs.
 
 ### HTTP API
 
