@@ -140,11 +140,19 @@ function median(values: readonly number[]): number {
  * timed run — and the median of the last two (timed) searches is
  * reported as {@link QueryOutcome.latencyMs}.
  */
-export function evaluateQuery(service: CFRService, entry: RetrievalQuery): QueryOutcome {
+export function evaluateQuery(
+  service: CFRService,
+  entry: RetrievalQuery,
+  titleOverride?: number,
+): QueryOutcome {
+  // A title override reproduces the documented single-title workflow on a
+  // multi-title index (a frozen set was adjudicated for a Title 38-only
+  // index, so an unscoped run measures a different query).
+  const scopedTitle = titleOverride ?? entry.title;
   const searchScope = {
     query: entry.query,
     perPage: 5,
-    ...(entry.title !== undefined ? { title: entry.title } : {}),
+    ...(scopedTitle !== undefined ? { title: scopedTitle } : {}),
     ...(entry.part !== undefined ? { part: entry.part } : {}),
   };
   service.search(searchScope); // warm-up, discarded
@@ -157,7 +165,10 @@ export function evaluateQuery(service: CFRService, entry: RetrievalQuery): Query
   }
   // Scoped entries key hits by authority (`12:1026.17`); unscoped entries
   // keep the historical bare-citation keys the frozen sets were scored on.
-  const scoped = entry.title !== undefined || entry.part !== undefined;
+  // An override is a reproduction of a frozen set, so it keeps the bare
+  // keys: the set's expectations are bare citations.
+  const scoped =
+    titleOverride === undefined && (entry.title !== undefined || entry.part !== undefined);
   const top5 = result.hits
     .slice(0, 5)
     .map((hit) => (scoped ? `${hit.title}:${hit.citation}` : hit.citation));
@@ -221,20 +232,26 @@ function aggregateByTitle(
  * SYNTHETIC path: it bypasses `queriesFor` and evaluates exactly the
  * queries given, and its report is labelled 'synthetic'.
  */
-export function evaluateSet(service: CFRService, set: EvaluationSet): EvaluationReport;
+export function evaluateSet(
+  service: CFRService,
+  set: EvaluationSet,
+  options?: { readonly title?: number },
+): EvaluationReport;
 export function evaluateSet(
   service: CFRService,
   entries: readonly RetrievalQuery[],
+  options?: { readonly title?: number },
 ): EvaluationReport;
 export function evaluateSet(
   service: CFRService,
   setOrEntries: EvaluationSet | readonly RetrievalQuery[],
+  options: { readonly title?: number } = {},
 ): EvaluationReport {
   const set: ReportSet = isEvaluationSet(setOrEntries) ? setOrEntries : SYNTHETIC_SET;
   const entries: readonly RetrievalQuery[] = isEvaluationSet(setOrEntries)
     ? queriesFor(setOrEntries)
     : setOrEntries;
-  const outcomes = entries.map((entry) => evaluateQuery(service, entry));
+  const outcomes = entries.map((entry) => evaluateQuery(service, entry, options.title));
   // A query is a NO-ANSWER case when its EXPECTATION is empty — not when its
   // category label says so. (A category is a label; the expectation is the
   // ground truth, and an entry whose expectation was corrected must stop
@@ -394,18 +411,31 @@ if (process.argv[1]?.endsWith('run.ts') || process.argv[1]?.endsWith('run.js')) 
       ? requestedSet
       : 'dev'
   ) as EvaluationSet;
-  const indexPath = process.env['CFR_INDEX_PATH'];
-  if (indexPath === undefined) {
-    console.error(
-      'set CFR_INDEX_PATH to the index you want evaluated (e.g. ~/.cfr-free/index.sqlite)',
-    );
+  // `--title N` reproduces one-title retrieval on a multi-title index.
+  const titleFlag = process.argv.indexOf('--title');
+  const titleValue = titleFlag === -1 ? undefined : process.argv[titleFlag + 1];
+  const titleOverride = titleValue === undefined ? undefined : Number(titleValue);
+  if (
+    titleOverride !== undefined &&
+    (!Number.isInteger(titleOverride) || titleOverride < 1 || titleOverride > 50)
+  ) {
+    console.error('--title takes a CFR title number (1-50)');
     process.exitCode = 2;
   } else {
-    const store = Store.open(indexPath, { allowSchemaUpgrade: true });
-    try {
-      process.stdout.write(renderReport(evaluateSet(new CFRService(store, 7), set)));
-    } finally {
-      store.close();
+    const indexPath = process.env['CFR_INDEX_PATH'];
+    if (indexPath === undefined) {
+      console.error(
+        'set CFR_INDEX_PATH to the index you want evaluated (e.g. ~/.cfr-free/index.sqlite)',
+      );
+      process.exitCode = 2;
+    } else {
+      const store = Store.open(indexPath, { allowSchemaUpgrade: true });
+      try {
+        const options = titleOverride === undefined ? {} : { title: titleOverride };
+        process.stdout.write(renderReport(evaluateSet(new CFRService(store, 7), set, options)));
+      } finally {
+        store.close();
+      }
     }
   }
 }
