@@ -12,6 +12,8 @@
  *   npx tsx test/fixtures/retrieval/run.ts holdout
  *   npx tsx test/fixtures/retrieval/run.ts fresh
  *   CFR_INDEX_PATH=/tmp/some-index.sqlite npx tsx test/fixtures/retrieval/run.ts dev
+ *   # reproduce one-title retrieval on a multi-title index (bare-citation sets only)
+ *   CFR_INDEX_PATH=/tmp/some-index.sqlite npx tsx test/fixtures/retrieval/run.ts dev --title 38
  *   npx tsx test/fixtures/retrieval/build-multititle-index.ts /tmp/multititle.sqlite
  *   CFR_INDEX_PATH=/tmp/multititle.sqlite npx tsx test/fixtures/retrieval/run.ts multititle
  *
@@ -405,21 +407,48 @@ function readMetaSnapshot(indexPath: string): Map<string, string> {
 
 // Human entry point: run a set against the index at CFR_INDEX_PATH.
 if (process.argv[1]?.endsWith('run.ts') || process.argv[1]?.endsWith('run.js')) {
-  const requestedSet = process.argv[2];
-  const set = (
-    requestedSet === 'holdout' || requestedSet === 'fresh' || requestedSet === 'multititle'
-      ? requestedSet
-      : 'dev'
-  ) as EvaluationSet;
+  const args = process.argv.slice(2);
+  const setNames = ['dev', 'holdout', 'fresh', 'multititle'] as const;
+  const requestedSet = args.find((arg) => (setNames as readonly string[]).includes(arg));
+  const set = (requestedSet ?? 'dev') as EvaluationSet;
   // `--title N` reproduces one-title retrieval on a multi-title index.
-  const titleFlag = process.argv.indexOf('--title');
-  const titleValue = titleFlag === -1 ? undefined : process.argv[titleFlag + 1];
+  // Only the frozen bare-citation sets may be overridden: a set whose
+  // entries carry their own title scope (multititle) is scored on
+  // `title:citation` keys, so forcing a title would score every hit as a
+  // miss (or, worse, count a colliding citation from another authority as
+  // a success). Refuse rather than print a misleading number.
+  const titleIndex = args.findIndex((arg) => arg === '--title' || arg.startsWith('--title='));
+  const titleArg = titleIndex === -1 ? undefined : args[titleIndex];
+  const titleValue =
+    titleArg === undefined
+      ? undefined
+      : titleArg.startsWith('--title=')
+        ? titleArg.slice('--title='.length)
+        : args[titleIndex + 1];
   const titleOverride = titleValue === undefined ? undefined : Number(titleValue);
-  if (
+  const known = new Set(['--title', titleValue, requestedSet].filter((v) => v !== undefined));
+  const unknown = args.filter((arg) => !known.has(arg) && !arg.startsWith('--title='));
+  const carriesOwnScope = queriesFor(set).some(
+    (entry) => entry.title !== undefined || entry.part !== undefined,
+  );
+  if (unknown.length > 0) {
+    console.error(
+      `unexpected arguments: ${unknown.join(' ')} (usage: run.ts [dev|holdout|fresh|multititle] [--title N])`,
+    );
+    process.exitCode = 2;
+  } else if (titleArg !== undefined && (titleValue === undefined || titleValue.startsWith('-'))) {
+    console.error('--title takes a CFR title number (1-50)');
+    process.exitCode = 2;
+  } else if (
     titleOverride !== undefined &&
     (!Number.isInteger(titleOverride) || titleOverride < 1 || titleOverride > 50)
   ) {
     console.error('--title takes a CFR title number (1-50)');
+    process.exitCode = 2;
+  } else if (titleOverride !== undefined && carriesOwnScope) {
+    console.error(
+      `--title cannot override the ${set} set: its entries carry their own title/part scope`,
+    );
     process.exitCode = 2;
   } else {
     const indexPath = process.env['CFR_INDEX_PATH'];
@@ -432,7 +461,19 @@ if (process.argv[1]?.endsWith('run.ts') || process.argv[1]?.endsWith('run.js')) 
       const store = Store.open(indexPath, { allowSchemaUpgrade: true });
       try {
         const options = titleOverride === undefined ? {} : { title: titleOverride };
-        process.stdout.write(renderReport(evaluateSet(new CFRService(store, 7), set, options)));
+        const report = evaluateSet(new CFRService(store, 7), set, options);
+        if (titleOverride !== undefined) {
+          // Saved outputs must say which scope produced their numbers,
+          // and a scope other than the one the set was adjudicated for is
+          // exploratory: a bare citation can collide across titles.
+          if (titleOverride !== 38) {
+            console.error(
+              `note: ${set} expectations were adjudicated for Title 38; Title ${titleOverride} results are exploratory`,
+            );
+          }
+          process.stdout.write(`  title override: ${titleOverride}\n`);
+        }
+        process.stdout.write(renderReport(report));
       } finally {
         store.close();
       }
