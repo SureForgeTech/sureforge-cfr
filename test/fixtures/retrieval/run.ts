@@ -12,6 +12,8 @@
  *   npx tsx test/fixtures/retrieval/run.ts holdout
  *   npx tsx test/fixtures/retrieval/run.ts fresh
  *   CFR_INDEX_PATH=/tmp/some-index.sqlite npx tsx test/fixtures/retrieval/run.ts dev
+ *   # reproduce one-title retrieval on a multi-title index (bare-citation sets only)
+ *   CFR_INDEX_PATH=/tmp/some-index.sqlite npx tsx test/fixtures/retrieval/run.ts dev --title 38
  *   npx tsx test/fixtures/retrieval/build-multititle-index.ts /tmp/multititle.sqlite
  *   CFR_INDEX_PATH=/tmp/multititle.sqlite npx tsx test/fixtures/retrieval/run.ts multititle
  *
@@ -412,14 +414,38 @@ if (process.argv[1]?.endsWith('run.ts') || process.argv[1]?.endsWith('run.js')) 
       : 'dev'
   ) as EvaluationSet;
   // `--title N` reproduces one-title retrieval on a multi-title index.
-  const titleFlag = process.argv.indexOf('--title');
-  const titleValue = titleFlag === -1 ? undefined : process.argv[titleFlag + 1];
+  // Only the frozen bare-citation sets may be overridden: a set whose
+  // entries carry their own title scope (multititle) is scored on
+  // `title:citation` keys, so forcing a title would score every hit as a
+  // miss (or, worse, count a colliding citation from another authority as
+  // a success). Refuse rather than print a misleading number.
+  const titleArg = process.argv
+    .slice(3)
+    .flatMap((arg) => (arg.startsWith('--title=') ? [arg] : arg === '--title' ? [arg] : []))
+    .at(0);
+  const titleValue =
+    titleArg === undefined
+      ? undefined
+      : titleArg.startsWith('--title=')
+        ? titleArg.slice('--title='.length)
+        : process.argv[process.argv.indexOf('--title') + 1];
   const titleOverride = titleValue === undefined ? undefined : Number(titleValue);
-  if (
+  const carriesOwnScope = queriesFor(set).some(
+    (entry) => entry.title !== undefined || entry.part !== undefined,
+  );
+  if (titleArg !== undefined && (titleValue === undefined || titleValue.startsWith('-'))) {
+    console.error('--title takes a CFR title number (1-50)');
+    process.exitCode = 2;
+  } else if (
     titleOverride !== undefined &&
     (!Number.isInteger(titleOverride) || titleOverride < 1 || titleOverride > 50)
   ) {
     console.error('--title takes a CFR title number (1-50)');
+    process.exitCode = 2;
+  } else if (titleOverride !== undefined && carriesOwnScope) {
+    console.error(
+      `--title cannot override the ${set} set: its entries carry their own title/part scope`,
+    );
     process.exitCode = 2;
   } else {
     const indexPath = process.env['CFR_INDEX_PATH'];
@@ -432,7 +458,12 @@ if (process.argv[1]?.endsWith('run.ts') || process.argv[1]?.endsWith('run.js')) 
       const store = Store.open(indexPath, { allowSchemaUpgrade: true });
       try {
         const options = titleOverride === undefined ? {} : { title: titleOverride };
-        process.stdout.write(renderReport(evaluateSet(new CFRService(store, 7), set, options)));
+        const report = evaluateSet(new CFRService(store, 7), set, options);
+        if (titleOverride !== undefined) {
+          // Saved outputs must say which scope produced their numbers.
+          process.stdout.write(`  title override: ${titleOverride}\n`);
+        }
+        process.stdout.write(renderReport(report));
       } finally {
         store.close();
       }
