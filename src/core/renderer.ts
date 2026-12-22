@@ -83,11 +83,52 @@ function hierarchy(metadata: Record<string, unknown>): Array<[string, string]> {
   });
 }
 
+function stripTags(input: string): string {
+  let output = '';
+  let index = 0;
+  while (index < input.length) {
+    const open = input.indexOf('<', index);
+    if (open === -1) return output + input.slice(index);
+    output += input.slice(index, open);
+    const close = input.indexOf('>', open + 1);
+    if (close === -1) return output + input.slice(open);
+    index = close + 1;
+  }
+  return output;
+}
+
+function stripMedia(html: string): string {
+  let output = '';
+  let index = 0;
+  while (index < html.length) {
+    const open = html.indexOf('<', index);
+    if (open === -1) return output + html.slice(index);
+    output += html.slice(index, open);
+    const close = html.indexOf('>', open + 1);
+    if (close === -1) return output + html.slice(open);
+    const name = html
+      .slice(open + 1, close)
+      .trim()
+      .toLowerCase();
+    const tag = name.split(/\s/, 1)[0] ?? '';
+    if (!name.startsWith('/') && (tag === 'script' || tag === 'style')) {
+      const endTag = `</${tag}`;
+      const end = html.toLowerCase().indexOf(endTag, close + 1);
+      if (end === -1) return output;
+      const endClose = html.indexOf('>', end + endTag.length);
+      if (endClose === -1) return output;
+      index = endClose + 1;
+      continue;
+    }
+    output += html.slice(open, close + 1);
+    index = close + 1;
+  }
+  return output;
+}
+
 function render(html: string): { text: string; markdown: string } {
   const tables: Array<{ text: string; markdown: string }> = [];
-  const body = html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '')
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, '')
+  const body = stripMedia(html)
     .replace(/<a\b([^>]*)>([\s\S]*?)<\/a\s*>/gi, (_all, raw: string, label: string) => {
       const href = attrs(raw).get('href');
       let link = '';
@@ -106,11 +147,12 @@ function render(html: string): { text: string; markdown: string } {
     .replace(/<table\b[^>]*>([\s\S]*?)<\/table\s*>/gi, (_all, table: string) => {
       const rows = [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)].map((row) =>
         [...(row[1] ?? '').matchAll(/<(?:td|th)\b[^>]*>([\s\S]*?)<\/(?:td|th)\s*>/gi)].map((cell) =>
-          decode((cell[1] ?? '').replace(/<[^>]*>/g, '')).trim(),
+          decode(stripTags(cell[1] ?? '')).trim(),
         ),
       );
       const md = rows.map(
-        (row) => `| ${row.map((cell) => cell.replace(/\|/g, '\\|')).join(' | ')} |`,
+        (row) =>
+          `| ${row.map((cell) => cell.replace(/\\/g, '\\\\').replace(/\|/g, '\\|')).join(' | ')} |`,
       );
       if (md.length > 0) md.splice(1, 0, `| ${(rows[0] ?? []).map(() => '---').join(' | ')} |`);
       tables.push({
@@ -126,7 +168,7 @@ function render(html: string): { text: string; markdown: string } {
     .replace(/<\/li\s*>/gi, '\n')
     .replace(/<\/(?:h[1-6]|blockquote|div)\s*>/gi, '\n\n');
   const clean = (source: string, field: 'text' | 'markdown'): string =>
-    decode(source.replace(/<[^>]*>/g, ''))
+    decode(stripTags(source))
       .replace(
         /__CFR_TABLE_(\d+)__/g,
         (_token, index: string) => tables[Number(index)]?.[field] ?? '',
@@ -173,9 +215,7 @@ function assertRendererCitation(
 }
 
 function headingAfterCitation(rawHeading: string, citation: string): string {
-  let heading = decode(rawHeading.replace(/<[^>]*>/g, ''))
-    .replace(/\s+/g, ' ')
-    .trim();
+  let heading = decode(stripTags(rawHeading)).replace(/\s+/g, ' ').trim();
   for (const prefix of [`§ ${citation}`, citation]) {
     if (heading.toLowerCase().startsWith(prefix.toLowerCase())) {
       heading = heading.slice(prefix.length).trim();
