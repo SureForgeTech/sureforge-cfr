@@ -516,4 +516,26 @@ describe('regulatory-text fidelity outside Title 38', () => {
     });
     expect(extractReferences(section?.text ?? '', 26)).toEqual(['1.162-2']);
   });
+
+  it('preserves the hierarchy and quoted material of a four-digit Title 12 part', () => {
+    const xml = `<DIV1 N="12" TYPE="TITLE">
+<DIV2 N="A" TYPE="SUBTITLE"><DIV3 N="I" TYPE="SUBCHAPTER"><DIV5 N="1026" TYPE="PART">
+<DIV8 N="1026.17" TYPE="SECTION">
+<HEAD>&#xA7; 1026.17 Example heading.</HEAD>
+<P>Example provision.</P>
+<EXTRACT><P>(a) Quoted example.</P><P>(b) Second quoted paragraph.</P></EXTRACT>
+</DIV8></DIV5></DIV3></DIV2></DIV1>`;
+
+    const sections = parseTitleXml(xml);
+    expect(sections).toHaveLength(1);
+    const expected =
+      'Example provision.\n\nExtract:\n\n(a) Quoted example.\n\n(b) Second quoted paragraph.';
+    expect(sections[0]).toMatchObject({
+      citation: '1026.17',
+      heading: 'Example heading.',
+      path: '/title:12/subtitle:A/subchapter:I/part:1026',
+      text: expected,
+      markdown: expected,
+    });
+  });
 });
