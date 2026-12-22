@@ -30,6 +30,37 @@ describe('vibe-ui: copy-paste UI components', () => {
     expect(res.output).not.toContain('export function');
   });
 
+  it('keeps the citation badge title-aware and linked only to its supplied source URL', () => {
+    const react = runVibeUiCommand({ component: 'citation-badge' }).output;
+    expect(react).toContain('title: number');
+    expect(react).toContain('sourceUrl: string');
+    expect(react).toContain('href={sourceUrl}');
+    expect(react).toContain('{title} C.F.R. § {citation}');
+    expect(react).not.toContain('title-38');
+    expect(react).not.toContain('38 C.F.R. §');
+
+    const html = runVibeUiCommand({ component: 'citation-badge', framework: 'html' }).output;
+    expect(html).toContain('href="{{sourceUrl}}"');
+    expect(html).toContain('{{title}} C.F.R. § {{citation}}');
+    expect(html).not.toContain('title-38');
+  });
+
+  it('keeps generic search copy CFR-wide and labels Title 38-specific examples', () => {
+    const react = runVibeUiCommand({ component: 'search-bar' }).output;
+    const html = runVibeUiCommand({ component: 'search-bar', framework: 'html' }).output;
+    expect(react).toContain('Search the CFR');
+    expect(html).toContain('Search the CFR');
+    expect(react).not.toContain('Search Title 38');
+    expect(html).not.toContain('Search Title 38');
+    expect(react).toContain('Title 38 clinical semantic mapping');
+
+    const list = runVibeUiCommand({ list: true }).output;
+    expect(list).toContain('Title 38 / VA-specific');
+    expect(
+      VIBE_UI_COMPONENTS.find((component) => component.id === 'evaluator')?.description,
+    ).toContain('Title 38 / VA-specific');
+  });
+
   it('writes component snippet to file on disk when write is specified', () => {
     const tempDir = mkdtempSync(path.join(os.tmpdir(), 'cfr-vibe-ui-'));
     try {
