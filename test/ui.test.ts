@@ -1021,6 +1021,40 @@ describe('UI demo notice and copy label (issue #315)', () => {
 });
 
 describe('UI statutory authority list (issue #399)', () => {
+  it('renders Title 28 part authority with its OLRC link', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/28%20CFR%2016.3');
+    expect(harness.calls[0]?.url).toBe('/api/v1/sections/28%20CFR%2016.3');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('16.3', 'Rules of conduct.'),
+      title: 28,
+      part: '16',
+      subpart: null,
+      path: '/title:28/chapter:I/part:16',
+      sourceUrl: 'https://www.ecfr.gov/current/title-28/section-16.3',
+      sourceUrlAtIndexDate: 'https://www.ecfr.gov/on/2026-10-16/title-28/section-16.3',
+      statutoryAuthority: [
+        {
+          uscTitle: 5,
+          uscSection: '552',
+          scope: 'part',
+          url: 'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section552&num=0&edition=prelim',
+        },
+      ],
+    });
+    await harness.flush();
+
+    const list = harness.element('section-authority');
+    const link = list.childNodes
+      .flatMap((item) => item.childNodes)
+      .find((node) => node.tagName === 'A');
+    expect(list.allText).toContain('5 U.S.C. § 552');
+    expect(list.allText).toContain('part authority');
+    expect(link?.href).toBe(
+      'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section552&num=0&edition=prelim',
+    );
+  });
+
   it('renders scoped statutory citations as links and labels them current', async () => {
     const harness = makeHarness();
     await harness.navigate('#/section/4.125');
