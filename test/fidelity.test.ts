@@ -489,3 +489,31 @@ describe('construct classes survive the parser (M1 inventory, behaviour only)', 
     expect(simple?.text).toContain('(a) When an agency discloses information');
   });
 });
+
+// This synthetic fixture isolates the citation and rendering shapes without
+// asserting the wording of the regulation.
+describe('regulatory-text fidelity outside Title 38', () => {
+  it('preserves a hyphenated Title 26 citation, its hierarchy, and its footnote', () => {
+    const xml = `<DIV1 N="26" TYPE="TITLE">
+<DIV2 N="A" TYPE="SUBTITLE"><DIV3 N="I" TYPE="SUBCHAPTER"><DIV5 N="1" TYPE="PART">
+<DIV8 N="1.162-1" TYPE="SECTION">
+<HEAD>&#xA7; 1.162-1 Example heading.</HEAD>
+<P>(a) See &#xA7; 1.162-2 for the related example.</P>
+<FP>Example footnote.</FP>
+</DIV8></DIV5></DIV3></DIV2></DIV1>`;
+
+    const sections = parseTitleXml(xml);
+    const [section] = sections;
+    const expected = '(a) See § 1.162-2 for the related example.\n\nFootnote:\n\nExample footnote.';
+
+    expect(sections).toHaveLength(1);
+    expect(section).toMatchObject({
+      citation: '1.162-1',
+      heading: 'Example heading.',
+      path: '/title:26/subtitle:A/subchapter:I/part:1',
+      text: expected,
+      markdown: expected,
+    });
+    expect(extractReferences(section?.text ?? '', 26)).toEqual(['1.162-2']);
+  });
+});
