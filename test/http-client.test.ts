@@ -52,6 +52,69 @@ describe('HttpClient', () => {
     expect(message).not.toContain('secret');
   });
 
+  it('refuses same-origin redirects by default too', async () => {
+    let calls = 0;
+    const client = makeClient(async () => {
+      calls += 1;
+      return new Response(null, {
+        status: 302,
+        headers: { location: '/api/resource/canonical' },
+      });
+    });
+    await expect(client.getText(URL_UNDER_TEST)).rejects.toThrow(/redirect refused/);
+    expect(calls).toBe(1);
+  });
+
+  it('follows only an opted-in same-origin enhanced-renderer redirect', async () => {
+    const calls: string[] = [];
+    const client = makeClient(async (input, init) => {
+      const url = new URL(String(input));
+      calls.push(url.href);
+      expect(init?.redirect).toBe('manual');
+      if (calls.length === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: `/api/renderer/v1/content/enhanced/2026-01-01/title-48?section=52.204-21`,
+          },
+        });
+      }
+      return okResponse('<div class="section">ok</div>');
+    });
+    await expect(
+      client.getText(
+        new URL(
+          'https://example.test/api/renderer/v1/content/enhanced/2026-01-01/title-48?section=52.204-21',
+        ),
+        { redirect: 'same-origin-renderer' },
+      ),
+    ).resolves.toContain('ok');
+    expect(calls).toEqual([
+      'https://example.test/api/renderer/v1/content/enhanced/2026-01-01/title-48?section=52.204-21',
+      'https://example.test/api/renderer/v1/content/enhanced/2026-01-01/title-48?section=52.204-21',
+    ]);
+  });
+
+  it('refuses opted-in redirects outside the renderer origin and path', async () => {
+    for (const location of [
+      'https://other.example/api/renderer/v1/content/enhanced/2026-01-01/title-48',
+      '/api/versioner/v1/full/2026-01-01/title-48.xml',
+    ]) {
+      let calls = 0;
+      const client = makeClient(async () => {
+        calls += 1;
+        return new Response(null, { status: 302, headers: { location } });
+      });
+      await expect(
+        client.getText(
+          new URL('https://example.test/api/renderer/v1/content/enhanced/2026-01-01/title-48'),
+          { redirect: 'same-origin-renderer' },
+        ),
+      ).rejects.toThrow(/redirect refused/);
+      expect(calls).toBe(1);
+    }
+  });
+
   it('returns the body on success', async () => {
     const client = makeClient(async () => okResponse('hello'));
     await expect(client.getText(URL_UNDER_TEST)).resolves.toBe('hello');
