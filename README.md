@@ -389,6 +389,18 @@ named volume, healthcheck, and sync left explicit
 (`docker compose run --rm cfr-free sync`) so starts never trigger a surprise
 download.
 
+After a release is published, verify the exact version from the public
+registry with a fresh cache before announcing it:
+
+```bash
+npm run verify:published -- 0.2.7
+```
+
+It retries while the registry propagates, checks the tarball's integrity,
+installs it into an isolated prefix, and checks the CLI version and an MCP
+handshake. On failure it prints the verified GitHub release tarball as the
+install fallback.
+
 The package is on npm (`npm view cfr-free version` prints the latest; see
 [Quickstart](#quickstart)). Releases publish from the `v*`-tag workflow
 with OIDC provenance (no publish token), gated behind the

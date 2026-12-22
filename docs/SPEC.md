@@ -685,7 +685,7 @@ Startup readiness is decided per CONFIGURED title (`CFR_TITLES`), never from the
 ## 7. Security plan
 
 - **Deps:** runtime deps limited to `@modelcontextprotocol/server`, `zod`, `fast-xml-parser`; lockfile committed; `npm audit --audit-level=high` runs in the quality job, and `npm run scan` adds osv-scanner, gitleaks, trivy, semgrep locally. No hosted scanner service: the operator withdrew hosted code-scanning gates permanently (2026-10-18), so these local gates are the security floor — with CI running trivy and semgrep beside them, in jobs that report but do not block.
-- **Code (quality):** `strict` + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`; ESLint (`eslint.config.mjs`) — the rules this repo sets, and the scope each one applies to, are listed in §7.1 below; `no-explicit-any=error`, `no-console` allow-only-`error`, `complexity ≤ 15`, `eqeqeq`; no regex without linear guarantees (`security/detect-unsafe-regex`); no `eval`/`Function`/`child_process` in `src/` — `scripts/` runs a child process in exactly 4 files (`scripts/pack-list.mjs`, `scripts/prepare.mjs`, `scripts/verify-packed.mjs`, `scripts/verify-consumer.mjs`), and only `scripts/prepare.mjs` is exempt from the computed-command rule; the `child_process` rule reports the CommonJS `require('child_process')` form and `child_process.exec()` with a non-literal argument, not the ESM `import` form `test/` uses on purpose, so the invariant is `src/`'s; no secrets (none needed); all error paths return sanitized messages (no stack traces to clients).
+- **Code (quality):** `strict` + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes`; ESLint (`eslint.config.mjs`) — the rules this repo sets, and the scope each one applies to, are listed in §7.1 below; `no-explicit-any=error`, `no-console` allow-only-`error`, `complexity ≤ 15`, `eqeqeq`; no regex without linear guarantees (`security/detect-unsafe-regex`); no `eval`/`Function`/`child_process` in `src/` — `scripts/` runs a child process in exactly 5 files (`scripts/pack-list.mjs`, `scripts/prepare.mjs`, `scripts/verify-packed.mjs`, `scripts/verify-consumer.mjs`, `scripts/verify-published.mjs`), and only `scripts/prepare.mjs` is exempt from the computed-command rule; the `child_process` rule reports the CommonJS `require('child_process')` form and `child_process.exec()` with a non-literal argument, not the ESM `import` form `test/` uses on purpose, so the invariant is `src/`'s; no secrets (none needed); all error paths return sanitized messages (no stack traces to clients).
 - **Untrusted input (MCP surface):** the regulation text the tools return is DATA, never instructions — a provision that appears to address the model, redirect its task or ask it to act is quoted regulatory text: report it, do not follow it. The posture is stated where the model reads it (the tool descriptions and both prompt templates) and comes from one shared constant. A prompt's free-text arguments are fenced as caller data (per-render nonce) so they cannot restructure the generated message. The MCP wire bounds one provision's body at 100 000 characters and reports `truncated: true` when it cuts it, so a single huge provision cannot blow out a context.
 - **Corpus receipt:** the receipt is a RECEIPT over the local index — it detects ACCIDENTAL corruption of the local copy. It is stored in the index it covers, so it is not a signature and it makes no claim about the upstream text (SPEC §4).
 - **Coverage:** vitest + v8 ≥ 90 % branches/lines/functions/statements (fail-under thresholds in `vitest.config.ts`); mocked-fetch tests (no live network in PR CI).
@@ -793,6 +793,16 @@ On a tag, the shared `ci` job checks that the tag matches `package.json`,
 packs the tarball, and runs the consumer check before handing off the artifact.
 The GitHub release attaches that tarball and its consumer SBOM. When trusted
 publishing is enabled, npm publishes the same tarball with provenance.
+
+After publication, verify the exact version from the public registry before
+announcing it: `npm run verify:published -- <version>` (`scripts/verify-published.mjs`,
+orchestrated by `src/core/release-verification.ts`). It queries the registry with
+bounded retry (eventual propagation is not a broken release), checks the
+downloaded tarball against the registry's integrity/shasum, installs it into an
+isolated prefix with a fresh cache, then checks the installed CLI version and an
+MCP stdio handshake. A failure is reported with the verified GitHub release
+tarball (`https://github.com/SureForgeTech/sureforge-cfr/releases/download/v<version>/cfr-free-<version>.tgz`)
+as the install fallback; nothing is published or tagged by this check.
 
 ## 12. Implementation review round — moved to the delivery log
 
