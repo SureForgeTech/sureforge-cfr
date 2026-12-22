@@ -143,7 +143,7 @@ describe('parseSectionRenderer', () => {
         _label === 'invalid expected citation' ? 'not-a-citation' : '52.204-21',
         48,
       ),
-    ).toThrow(new RegExp(message));
+    ).toThrow(message);
   });
 
   it('rejects appendix renderer metadata', () => {
