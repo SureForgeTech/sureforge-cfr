@@ -489,3 +489,30 @@ describe('construct classes survive the parser (M1 inventory, behaviour only)', 
     expect(simple?.text).toContain('(a) When an agency discloses information');
   });
 });
+
+describe('synthetic non-Title-38 fidelity fixture', () => {
+  it('parses a hyphenated Title 48 FAR section and its inherited part authority', () => {
+    // Deliberately synthetic: this offline fixture pins parser behavior, not
+    // the wording or hierarchy of a particular eCFR snapshot.
+    const xml =
+      '<ECFR><DIV1 N="48" TYPE="TITLE"><HEAD>Title 48</HEAD>' +
+      '<DIV2 N="A" TYPE="SUBTITLE"><HEAD>Subtitle A</HEAD>' +
+      '<DIV3 N="1" TYPE="CHAPTER"><HEAD>Chapter 1</HEAD>' +
+      '<DIV4 N="C" TYPE="SUBCHAPTER"><HEAD>Subchapter C</HEAD>' +
+      '<DIV5 N="52" TYPE="PART"><HEAD>Part 52</HEAD>' +
+      '<SECAUTH TYPE="N">(Authority: 41 U.S.C. 1303)</SECAUTH>' +
+      '<DIV8 N="52.219-9" TYPE="SECTION">' +
+      '<HEAD>§ 52.219-9 Small business subcontracting plan.</HEAD>' +
+      '<P>Offerors must comply with § 52.219-9 and 48 CFR 52.219-9.</P>' +
+      '</DIV8></DIV5></DIV4></DIV3></DIV2></DIV1></ECFR>';
+    const [section] = parseTitleXml(xml);
+
+    expect(section?.citation).toBe('52.219-9');
+    expect(section?.heading).toBe('Small business subcontracting plan.');
+    expect(section?.path).toBe('/title:48/subtitle:A/chapter:1/subchapter:C/part:52');
+    expect(section?.text).toBe('Offerors must comply with § 52.219-9 and 48 CFR 52.219-9.');
+    expect(section?.markdown).toBe('Offerors must comply with § 52.219-9 and 48 CFR 52.219-9.');
+    expect(extractReferences(section?.text ?? '', 48)).toEqual(['52.219-9']);
+    expect(section?.partAuthority).toBe('(Authority: 41 U.S.C. 1303)');
+  });
+});
