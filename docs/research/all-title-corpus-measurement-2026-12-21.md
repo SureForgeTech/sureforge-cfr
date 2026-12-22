@@ -24,10 +24,11 @@ The full-fidelity probe ran on `main` at `826e1f9` (PR #420):
 
 - Probed: 49 titles; 49 succeeded and 0 failed.
 - Duration: 470 seconds.
-- Provisions: 231,363, plus 4,096 appendices.
+- Provisions: 231,363 total (227,267 sections + 4,096 appendices).
 - XML downloaded: 811,840,178 bytes (774.2 MiB).
 - Largest XML: Title 40 at 157,510,202 bytes, with 26,024 provisions.
 - Next largest reported: Title 26 at 87,447,806 bytes.
 
-The probe covered the 2026-12-17 catalog and the BUILD/RUN limits. These are
-probe measurements, not sync or SQLite measurements.
+The probe measures the XML documents and parsed provision counts across the 49
+active titles reported for the 2026-12-17 catalog; it is not a sync, SQLite
+storage, or search-ranking measurement.
