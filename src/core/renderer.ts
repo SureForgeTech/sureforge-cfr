@@ -126,6 +126,21 @@ function stripMedia(html: string): string {
   return output;
 }
 
+/**
+ * The text of one table cell.
+ *
+ * A cell can hold line breaks or several paragraphs (`10<br>20`,
+ * `<p>First</p><p>Second</p>`). Stripping the tags first would glue the
+ * words together ("1020", "FirstSecond") and silently alter the regulatory
+ * table, so the boundaries become spaces BEFORE the tags go.
+ */
+function cellText(html: string): string {
+  const spaced = html
+    .replace(/<br\b[^>]*>/gi, ' ')
+    .replace(/<\/(?:p|div|li|h[1-6]|blockquote)\s*>/gi, ' ');
+  return decode(stripTags(spaced)).replace(/\s+/g, ' ').trim();
+}
+
 function render(html: string): { text: string; markdown: string } {
   const tables: Array<{ text: string; markdown: string }> = [];
   const body = stripMedia(html)
@@ -147,7 +162,7 @@ function render(html: string): { text: string; markdown: string } {
     .replace(/<table\b[^>]*>([\s\S]*?)<\/table\s*>/gi, (_all, table: string) => {
       const rows = [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr\s*>/gi)].map((row) =>
         [...(row[1] ?? '').matchAll(/<(?:td|th)\b[^>]*>([\s\S]*?)<\/(?:td|th)\s*>/gi)].map((cell) =>
-          decode(stripTags(cell[1] ?? '')).trim(),
+          cellText(cell[1] ?? ''),
         ),
       );
       const md = rows.map(

@@ -48,7 +48,8 @@ describe('parseSectionRenderer', () => {
         <p>Link <a href="https://example.test/a">secure</a> and <a href="http://example.test/b">plain</a> and
         <a href="https://u:p@example.test/c">auth</a> and <a href="https://[bad">bad</a> and <a>none</a>.</p>
         <ul><li>One</li><li>Two</li></ul>
-        <table><tr><th>Head | one</th><th>Head 2</th></tr><tr><td>Cell 1</td><td>Cell 2</td></tr></table>
+        <table><tr><th>Head | one</th><th>Head 2</th></tr><tr><td>Cell 1</td><td>Cell 2</td></tr>
+        <tr><td>10<br>20</td><td><p>First</p><p>Second</p></td></tr></table>
         <h1>Heading</h1><blockquote>Quote</blockquote>
         <div><p>Nested <strong>bold</strong></p></div>
       `,
@@ -70,6 +71,9 @@ describe('parseSectionRenderer', () => {
     expect(section.text).toContain('Head | one | Head 2');
     expect(section.text).not.toContain('ignored');
     expect(section.markdown).toContain('| Head \\| one | Head 2 |');
+    // Cell boundaries survive as spaces instead of concatenating values.
+    expect(section.text).toContain('10 20 | First Second');
+    expect(section.markdown).toContain('| 10 20 | First Second |');
     expect(section.markdown).toContain('| --- | --- |');
   });
 
