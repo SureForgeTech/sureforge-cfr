@@ -52,9 +52,14 @@ function formatRecord(label: string, message: string, fields: LogFields = {}): s
     .filter((value): value is string => typeof value === 'string' && value !== '');
   const titles = fields['titles'];
   if (Array.isArray(titles) && titles.length > 0) details.push(nameTitles(titles as number[]));
-  // JSON escaped control characters; plain text must not let one through to
-  // the terminal, where it could move the cursor or restyle the screen.
-  return `${label}: ${[message, ...details].join(' — ')}`.replace(/\p{Cc}+/gu, ' ');
+  if (typeof fields['title'] === 'number') details.push(nameTitles([fields['title']]));
+  // Plain text must not let a control or invisible formatting character
+  // through to the terminal, where it could move the cursor, restyle the
+  // screen or reorder the words.
+  return `${label}: ${[message, ...details].join(' — ')}`.replace(
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu,
+    ' ',
+  );
 }
 
 /**
@@ -100,7 +105,9 @@ export function createTerminalLogger(
       startedAt = now();
       print(
         `${initial ? 'Downloading' : 'Updating'} federal regulations from eCFR.gov (${countTitles(titles)}).` +
-          (titles > LONG_SYNC_TITLES ? ' This takes a few minutes.' : ''),
+          (titles > LONG_SYNC_TITLES
+            ? ' This takes a few minutes and about 2 GB of disk space.'
+            : ''),
       );
     },
     begin: (title) => {

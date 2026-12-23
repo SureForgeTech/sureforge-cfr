@@ -16,7 +16,7 @@ A self-hosted **Code of Federal Regulations (CFR) data service ("Titan")** plus 
 Single npm package, one CLI (`cfr-free`) with subcommands (default: `mcp`):
 
 ```
-mcp  mcp install  vibe  sync  diff  compare  redline  historical  search  get  refs  cite-check  doctor  serve  demo  export  verify  help  version
+mcp  mcp install  vibe  update  diff  compare  redline  historical  search  get  refs  cite-check  doctor  serve  demo  export  verify  help  version
 ```
 
 Signatures and one-line purposes live in `USAGE` (`src/cli.ts`); `help`
@@ -199,7 +199,7 @@ flowchart TD
     I -->|"no"| J["Batch sync report<br/>completed + failed titles<br/>exit nonzero if any failed"]
 ```
 
-A single-title sync (`sync --title N`, or one configured title) throws on failure instead of the batch report, and a failed startup refresh serves the existing index (§6).
+A single-title sync (`update --title N`, or one configured title) throws on failure instead of the batch report, and a failed startup refresh serves the existing index (§6).
 
 Parse rule: walk `<DIVn>` nodes by their `TYPE` attribute (`TITLE|CHAPTER|PART|SUBPART|SUBJGRP|SECTION|APPENDIX`), maintaining an identifier stack → each section gets `path`, `part`, `subpart` columns. Headings from `<HEAD>` (strip `§ 4.125 ` prefix). Sanity check: parsed count vs. structure count; hard-fail on 0, warn on mismatch.
 

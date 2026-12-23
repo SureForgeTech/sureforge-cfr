@@ -11,6 +11,7 @@ import {
   failureMessage,
   main,
   parseArgs,
+  detectTerminal,
   SYNC_REMOVED_IN,
   USAGE,
 } from '../src/cli.js';
@@ -1330,6 +1331,48 @@ describe('main: at a terminal', () => {
     });
   });
 
+  it.each([
+    ['nothing', undefined],
+    ['stdin only', { stdin: true, stdout: false }],
+    ['stdout only', { stdin: false, stdout: true }],
+    ['stderr only', { stdin: false, stdout: false, stderr: { write: () => undefined } }],
+  ])('bare cfr-free stays the MCP server with a terminal on %s', async (_name, terminal) => {
+    await withIndex(async (indexPath) => {
+      // An empty index with auto-sync off stops the server before it takes
+      // over this process's stdio; the welcome screen would print first.
+      const { out, io } = makeIo({ CFR_INDEX_PATH: indexPath, CFR_AUTO_SYNC: '0' });
+      const code = await main([], terminal === undefined ? io : { ...io, terminal });
+      expect(code).toBe(EXIT.INDEX_UNAVAILABLE);
+      expect(out).toEqual([]);
+    });
+  });
+
+  it('reads each stream on its own, and a pipe is not a terminal', () => {
+    const write = (): void => undefined;
+    const tty = { isTTY: true, write };
+    expect(detectTerminal({ stdin: {}, stdout: {}, stderr: { write } })).toEqual({
+      stdin: false,
+      stdout: false,
+    });
+    expect(detectTerminal({ stdin: tty, stdout: {}, stderr: tty })).toEqual({
+      stdin: true,
+      stdout: false,
+      stderr: tty,
+    });
+  });
+
+  it('explains an unreachable title list the same way as an unreachable title', async () => {
+    await withIndex(async (indexPath) => {
+      vi.stubGlobal('fetch', async () => {
+        throw new TypeError('fetch failed');
+      });
+      const { err, io } = atTerminal({ CFR_INDEX_PATH: indexPath });
+      expect(await main([], io)).toBe(1);
+      expect(err.join('')).toContain('could not build the index from eCFR');
+      expect(err.join('')).not.toContain('/api/versioner');
+    });
+  }, 30_000);
+
   it('reports a failed first download in plain words, once', async () => {
     await withIndex(async (indexPath) => {
       vi.stubGlobal('fetch', async () => {
@@ -1349,7 +1392,7 @@ describe('main: at a terminal', () => {
       const { out, io } = atTerminal({ CFR_INDEX_PATH: indexPath, CFR_TITLES: '38,32' });
       expect(await main(['update'], io)).toBe(0);
       expect(out.join('')).toBe(
-        '2 sections and 1 appendices in 2 titles (eCFR issue date 2026-10-09, 2026-11-06)\n',
+        '2 sections and 1 appendix in 2 titles (eCFR issue date 2026-10-09, 2026-11-06)\n',
       );
     });
   });

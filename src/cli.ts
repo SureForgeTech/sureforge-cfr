@@ -58,7 +58,7 @@ Usage:
                               combine <ratings...> (38 C.F.R. § 4.25 VA math)
                               playground (launch instant visual developer sandbox)
   cfr-free update [--title N|all]  Get the latest regulations (all active titles by default)
-  cfr-free sync           Old name for update; will be removed in ${SYNC_REMOVED_IN}
+  cfr-free sync [--title N|all]  Old name for update; will be removed in ${SYNC_REMOVED_IN}
   cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
                              (to defaults to the selected title's indexed issue date)
   cfr-free compare <from_snapshot> <to_snapshot>  Offline comparison of two stored
@@ -1245,10 +1245,26 @@ export interface MainIO {
    * end. Absent for pipes, services, tests and MCP clients, which keep the
    * JSON log and the full `update` summary lines.
    */
-  terminal?: {
-    readonly stdin: boolean;
-    readonly stdout: boolean;
-    readonly stderr?: TerminalStream;
+  terminal?: Terminal;
+}
+
+/** The standard streams that are a terminal; see {@link MainIO.terminal}. */
+export interface Terminal {
+  readonly stdin: boolean;
+  readonly stdout: boolean;
+  readonly stderr?: TerminalStream;
+}
+
+/** Read which of a process's standard streams are a terminal. */
+export function detectTerminal(streams: {
+  readonly stdin: { readonly isTTY?: boolean };
+  readonly stdout: { readonly isTTY?: boolean };
+  readonly stderr: TerminalStream & { readonly isTTY?: boolean };
+}): Terminal {
+  return {
+    stdin: streams.stdin.isTTY === true,
+    stdout: streams.stdout.isTTY === true,
+    ...(streams.stderr.isTTY === true ? { stderr: streams.stderr } : {}),
   };
 }
 
@@ -1462,18 +1478,20 @@ function formatSyncSummary(report: SyncReport, multi: boolean): string {
  * title, receipts included.
  */
 function formatSyncOverview(reports: readonly SyncReport[]): string {
-  const total = (pick: (report: SyncReport) => number): string =>
-    reports.reduce((sum, report) => sum + pick(report), 0).toLocaleString('en-US');
+  const total = (pick: (report: SyncReport) => number, one: string, many: string): string => {
+    const sum = reports.reduce((running, report) => running + pick(report), 0);
+    return `${sum.toLocaleString('en-US')} ${sum === 1 ? one : many}`;
+  };
   const dates = [...new Set(reports.map((report) => report.issueDate))].sort();
   const lines = [
-    `${total((report) => report.sections)} sections and ${total((report) => report.appendices)} ` +
-      `appendices in ${reports.length} titles (eCFR issue date ${dates.join(', ')})`,
+    `${total((report) => report.sections, 'section', 'sections')} and ` +
+      `${total((report) => report.appendices, 'appendix', 'appendices')} ` +
+      `in ${reports.length} titles (eCFR issue date ${dates.join(', ')})`,
   ];
   // Stated for the same reason as in formatSyncSummary (review finding P1-01).
   if (reports.some((report) => report.imageContentSections > 0)) {
-    lines.push(
-      `${total((report) => report.imageContentSections)} provisions contain image content not included`,
-    );
+    const images = total((report) => report.imageContentSections, 'provision', 'provisions');
+    lines.push(`Images are not included: ${images} affected`);
   }
   for (const { title, changes } of reports) {
     const { changed, added, removed } = changes;
@@ -1738,11 +1756,7 @@ if (isMainModule()) {
     out: (chunk) => void process.stdout.write(chunk),
     err: (chunk) => void process.stderr.write(chunk),
     env: process.env,
-    terminal: {
-      stdin: process.stdin.isTTY === true,
-      stdout: process.stdout.isTTY === true,
-      ...(process.stderr.isTTY === true ? { stderr: process.stderr } : {}),
-    },
+    terminal: detectTerminal(process),
   };
   main(process.argv.slice(2), io).then(
     (code) => {

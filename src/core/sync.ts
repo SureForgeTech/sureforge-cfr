@@ -212,12 +212,18 @@ function verifyAgainstStructure(
   sections: readonly RawSection[],
   structure: StructureNode,
   logger: Logger,
+  title: number,
 ): { expectedSections: number; expectedAppendices: number } {
   const expectedSections = countNodes(structure, 'section');
   const expectedAppendices = countNodes(structure, 'appendix');
   const actual = countKinds(sections);
   if (actual.sections !== expectedSections || actual.appendices !== expectedAppendices) {
     logger.warn('parsed counts differ from structure tree', {
+      title,
+      // The same counts in words, for a log that is read rather than parsed.
+      detail:
+        `indexed ${actual.sections} sections and ${actual.appendices} appendices, ` +
+        `eCFR lists ${expectedSections} and ${expectedAppendices}`,
       expectedSections,
       actualSections: actual.sections,
       expectedAppendices,
@@ -343,7 +349,7 @@ export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
       `parsed zero sections for title ${title} — eCFR XML format may have changed (see docs/SPEC.md §3)`,
     );
   }
-  const expected = verifyAgainstStructure(sections, structure, logger);
+  const expected = verifyAgainstStructure(sections, structure, logger, title);
   const counts = countKinds(sections);
   const imageContentSections = countImageContentSections(sections);
 

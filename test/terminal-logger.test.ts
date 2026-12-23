@@ -33,6 +33,12 @@ describe('createTerminalLogger', () => {
     );
   });
 
+  it('says which title a warning is about', () => {
+    const { chunks, stream } = capture();
+    createTerminalLogger(stream).warn('counts differ', { title: 7, detail: 'indexed 1 of 2' });
+    expect(chunks.join('')).toBe('Warning: counts differ — indexed 1 of 2 — Title 7\n');
+  });
+
   it('shortens a long title list', () => {
     const { chunks, stream } = capture();
     createTerminalLogger(stream).warn('missing', { titles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
@@ -41,8 +47,8 @@ describe('createTerminalLogger', () => {
 
   it('never passes a control character through to the terminal', () => {
     const { chunks, stream } = capture();
-    createTerminalLogger(stream).error('bad', { message: 'a\u001b[2Jb\nc\u009bd' });
-    expect(chunks.join('')).toBe('Error: bad — a [2Jb c d\n');
+    createTerminalLogger(stream).error('bad', { message: 'a\u001b[2Jb\nc\u009bd\u202ee\u2028f' });
+    expect(chunks.join('')).toBe('Error: bad — a [2Jb c d e f\n');
   });
 
   it('redraws one progress line and ends with a summary', () => {
@@ -81,7 +87,7 @@ describe('createTerminalLogger', () => {
     some.syncProgress?.start(12, false);
     some.syncProgress?.end([5]);
     expect(screen(partial.chunks)).toBe(
-      'Updating federal regulations from eCFR.gov (12 titles). This takes a few minutes.\n' +
+      'Updating federal regulations from eCFR.gov (12 titles). This takes a few minutes and about 2 GB of disk space.\n' +
         'Done: 11 titles ready in 1s.\nWarning: could not update Title 5.\n',
     );
     const total = capture();

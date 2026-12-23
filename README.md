@@ -136,12 +136,12 @@ npm install -g cfr-free
 
 # or, with no install at all:
 npx -y cfr-free version         # prints the installed version
-npx -y cfr-free update            # build the local index (every active title by default)
+npx -y cfr-free update          # build the local index (every active title by default)
 npx -y cfr-free serve           # HTTP API on http://127.0.0.1:8787
 ```
 
 At a terminal, `cfr-free` on its own downloads the regulations the first time
-(a few minutes for every title), then shows what to do next. When its input or
+(a few minutes and about 2 GB of disk space for every title), then shows what to do next. When its input or
 output is not a terminal, as when an AI app starts it, it is the MCP server.
 
 `update` is the new name of `sync` from 0.2.6 on; 0.2.5 and earlier only know
@@ -215,7 +215,7 @@ npm ci                  # install the pinned dependencies
 npm run build           # compile to dist/ (the CLI entry point is dist/cli.js)
 
 node dist/cli.js version        # prints the tree's version (verifies the build)
-node dist/cli.js update           # build the local index (every active title by default)
+node dist/cli.js update         # build the local index (every active title by default)
 node dist/cli.js serve          # HTTP API on http://127.0.0.1:8787
 # or
 node dist/cli.js mcp            # MCP server on stdio (default command)
@@ -776,7 +776,7 @@ eCFR API ──sync──▶ SQLite (sections + FTS5 + structure meta)
 - `src/mcp/` — MCP server and tool registrations
 - `src/titan/` — HTTP JSON API
 - `src/commands/` — one entrypoint per subcommand: `mcp`, `mcp install`,
-  `sync`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
+  `update`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
   `refs`, `cite-check`, `doctor`, `serve`, `export`, `verify`, and the
   `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
 - `docs/SPEC.md` — the design authority; `docs/research/delivery-log.md` —
