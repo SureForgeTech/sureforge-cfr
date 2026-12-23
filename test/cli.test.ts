@@ -1397,6 +1397,24 @@ describe('main: at a terminal', () => {
     });
   });
 
+  it('a partly failed update names the title it did rebuild, without the receipt', async () => {
+    await withIndex(async (indexPath) => {
+      const all = makeMultiTitleSyncFetch();
+      const fetchWithout32: FetchLike = async (input, init) => {
+        if (String(input).includes('title-32')) throw new TypeError('fetch failed');
+        return await all(input, init);
+      };
+      vi.stubGlobal('fetch', fetchWithout32);
+      const { out, err, io } = atTerminal({ CFR_INDEX_PATH: indexPath, CFR_TITLES: '38,32' });
+      expect(await main(['update'], io)).toBe(1);
+      expect(out.join('')).toContain(
+        'in 1 title (eCFR issue date 2026-10-09)\nUpdated: Title 38\n',
+      );
+      expect(out.join('')).not.toContain('corpus hash');
+      expect(err.join('')).toContain('cfr-free: Title 32: could not build the index from eCFR');
+    });
+  }, 30_000);
+
   it('says so when some titles could not be downloaded, instead of Ready', async () => {
     await withIndex(async (indexPath) => {
       const all = makeMultiTitleSyncFetch();

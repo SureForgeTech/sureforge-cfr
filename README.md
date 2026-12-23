@@ -153,21 +153,21 @@ neither a compiler nor a checkout — it is the fastest way in.
 ### 3. From a release tarball (no compiler)
 
 ```bash
-npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.5/cfr-free-0.2.5.tgz version  # -> 0.2.5
-npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.5/cfr-free-0.2.5.tgz serve    # HTTP API on http://127.0.0.1:8787
+npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.6/cfr-free-0.2.6.tgz version  # -> 0.2.6
+npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.6/cfr-free-0.2.6.tgz serve    # HTTP API on http://127.0.0.1:8787
 ```
 
 Every GitHub release carries the package tarball at
-`releases/download/<tag>/cfr-free-<version>.tgz`; for `v0.2.5` that
+`releases/download/<tag>/cfr-free-<version>.tgz`; for `v0.2.6` that
 tarball holds the same contents the npm registry serves (verified
-2026-12-19 by unpacking both and diffing the trees: identical).
+2026-12-23 by unpacking both and diffing the trees: identical).
 `npx` installs the tarball directly from the URL — the `cfr-free`
 package itself never comes from the registry, no compiler runs on
 first use, and the version in the URL pins the release exactly.
 `npx` does still fetch the package's runtime dependencies from npm
-(they are not bundled). Verified on the `v0.2.5` release,
-2026-12-19: the `version` command above prints `0.2.5` and `serve`
-answered `/health` with HTTP 200 against a local fixture index.
+(they are not bundled). Verified on the `v0.2.6` release,
+2026-12-23: the `version` command above prints `0.2.6` and `serve --demo`
+answered `/health` with HTTP 200.
 Swap the tag and filename together to pick another release.
 
 ### 4. From GitHub (no publish step)

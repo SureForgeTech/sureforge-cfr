@@ -1475,9 +1475,10 @@ function formatSyncSummary(report: SyncReport, multi: boolean): string {
 /**
  * A multi-title sync summed up for a person: the totals, then only the
  * titles whose provisions changed. Piped output keeps one full line per
- * title, receipts included.
+ * title, receipts included. After a partly failed run (`partial`) every
+ * rebuilt title is named, changed or not.
  */
-function formatSyncOverview(reports: readonly SyncReport[]): string {
+function formatSyncOverview(reports: readonly SyncReport[], partial: boolean): string {
   const total = (pick: (report: SyncReport) => number, one: string, many: string): string => {
     const sum = reports.reduce((running, report) => running + pick(report), 0);
     return `${sum.toLocaleString('en-US')} ${sum === 1 ? one : many}`;
@@ -1486,12 +1487,24 @@ function formatSyncOverview(reports: readonly SyncReport[]): string {
   const lines = [
     `${total((report) => report.sections, 'section', 'sections')} and ` +
       `${total((report) => report.appendices, 'appendix', 'appendices')} ` +
-      `in ${reports.length} titles (eCFR issue date ${dates.join(', ')})`,
+      `in ${reports.length} ${reports.length === 1 ? 'title' : 'titles'} (eCFR issue date ${dates.join(', ')})`,
   ];
+  if (partial) {
+    const names = reports.map((report) => report.title).join(', ');
+    lines.push(`Updated: ${reports.length === 1 ? 'Title' : 'Titles'} ${names}`);
+  }
   // Stated for the same reason as in formatSyncSummary (review finding P1-01).
   if (reports.some((report) => report.imageContentSections > 0)) {
     const images = total((report) => report.imageContentSections, 'provision', 'provisions');
     lines.push(`Images are not included: ${images} affected`);
+  }
+  if (reports.some((report) => report.collapsedDuplicates > 0)) {
+    const repeats = total((report) => report.collapsedDuplicates, 'repeat', 'repeats');
+    lines.push(`Duplicates: ${repeats} collapsed`);
+  }
+  if (reports.some((report) => report.partDisambiguated > 0)) {
+    const shared = total((report) => report.partDisambiguated, 'citation', 'citations');
+    lines.push(`Same citation in several parts: ${shared} told apart by part`);
   }
   for (const { title, changes } of reports) {
     const { changed, added, removed } = changes;
@@ -1503,11 +1516,16 @@ function formatSyncOverview(reports: readonly SyncReport[]): string {
 }
 
 /** What `update` prints on stdout for the titles that were rebuilt. */
-function formatSyncReports(reports: readonly SyncReport[], multi: boolean, io: MainIO): string {
+function formatSyncReports(
+  reports: readonly SyncReport[],
+  multi: boolean,
+  io: MainIO,
+  partial = false,
+): string {
   if (reports.length === 0) return '';
   const text =
-    reports.length > 1 && io.terminal?.stdout === true
-      ? formatSyncOverview(reports)
+    multi && io.terminal?.stdout === true
+      ? formatSyncOverview(reports, partial)
       : reports.map((report) => formatSyncSummary(report, multi)).join('\n');
   return `${text}\n`;
 }
@@ -1722,7 +1740,7 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
  */
 function reportFailure(error: unknown, logger: Logger | undefined, io: MainIO): number {
   if (error instanceof SyncBatchError) {
-    io.out(formatSyncReports(error.reports, true, io));
+    io.out(formatSyncReports(error.reports, true, io, true));
     for (const failure of error.failures) {
       io.err(`cfr-free: Title ${failure.title}: ${failureMessage(failure.error)}\n`);
     }

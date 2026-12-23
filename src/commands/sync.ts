@@ -2,24 +2,14 @@ import { titleSyncOrder, type AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { Store, type TitleScope } from '../core/store.js';
 import type { SyncDeps, SyncReport } from '../core/sync.js';
-import { createEcfrApi, syncWithGuidance, type EnsureIndexDeps } from './ensure-index.js';
-
-interface TitleSyncFailure {
-  readonly title: number;
-  readonly error: unknown;
-}
-
-/** The failed titles grouped by reason, so one outage reads as one reason. */
-function describeFailures(failures: readonly TitleSyncFailure[]): string {
-  const byReason = new Map<string, number[]>();
-  for (const { title, error } of failures) {
-    const reason = error instanceof Error ? error.message : String(error);
-    byReason.set(reason, [...(byReason.get(reason) ?? []), title]);
-  }
-  return [...byReason]
-    .map(([reason, titles]) => `Title ${titles.join(', ')}: ${reason}`)
-    .join('; ');
-}
+import {
+  createEcfrApi,
+  describeFailures,
+  syncWithGuidance,
+  withUpstreamGuidance,
+  type EnsureIndexDeps,
+  type TitleSyncFailure,
+} from './ensure-index.js';
 
 /** An all-titles sync may commit some titles even when others failed. */
 export class SyncBatchError extends Error {
@@ -72,7 +62,7 @@ export async function runSyncCommand(
   const selected = scope ?? (config.syncAllTitles === true ? 'all' : undefined);
   let titles: readonly number[];
   if (selected === 'all') {
-    const catalog = await ecfr.getSyncTitles();
+    const catalog = await withUpstreamGuidance(() => ecfr.getSyncTitles(), logger, '');
     titles = catalog.active;
     for (const title of catalog.reserved) logger.info('skipping reserved CFR title', { title });
   } else {

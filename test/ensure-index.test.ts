@@ -97,10 +97,10 @@ const TITLE_32_STRUCTURE = {
  * records every pathname the client asked for, so a test can prove which
  * fetches the startup decision actually caused.
  */
-function multiTitleEcfr(
+function multiTitleFetch(
   options: { readonly failTitle?: number | undefined; readonly fetched?: string[] } = {},
-): EcfrApi {
-  const fetchFn: FetchLike = async (input) => {
+): FetchLike {
+  return async (input) => {
     const url = new URL(String(input));
     options.fetched?.push(url.pathname);
     if (url.pathname.endsWith('/titles.json')) {
@@ -132,6 +132,11 @@ function multiTitleEcfr(
     }
     return new Response(title32 ? TITLE_32_XML : MINIMAL_XML, { status: 200 });
   };
+}
+
+/** An offline client over {@link multiTitleFetch}. */
+function multiTitleEcfr(options: Parameters<typeof multiTitleFetch>[0] = {}): EcfrApi {
+  const fetchFn = multiTitleFetch(options);
   return new EcfrApi(new HttpClient({ fetchFn, sleep: async () => undefined, retries: 0 }));
 }
 
@@ -314,21 +319,108 @@ describe('ensureIndex', () => {
     const temp = openTempStore();
     try {
       const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38,32' });
+      // Both titles are due, so Title 38 is refreshed in the same run.
+      temp.store.setMeta('synced_at', '2020-01-01T00:00:00.000Z');
       const logger = createTestLogger();
       const freshness = await ensureIndex(temp.store, config, logger, {
         createEcfr: () => multiTitleEcfr({ failTitle: 32 }),
       });
       expect(freshness).toBe('stale');
-      expect(
-        logger.records.some(
-          (record) => record.level === 'warn' && record.message.includes('refresh failed'),
-        ),
-      ).toBe(true);
+      const warning = logger.records.find(
+        (record) => record.level === 'warn' && record.message.includes('refresh failed'),
+      );
+      // Only the title that failed is named, not every title attempted.
+      expect(warning?.fields).toMatchObject({ titles: [32] });
+      expect(JSON.stringify(warning?.fields)).not.toContain('Title 32');
       // The failure was the SECONDARY title's, and it is on the record.
       const errors = logger.records.filter((record) => record.level === 'error');
       expect(JSON.stringify(errors)).toContain('title-32');
-      expect(temp.store.countSections(38)).toBe(FIXTURE_SECTIONS.length);
+      expect(temp.store.countSections(38)).toBe(1);
       expect(temp.store.countSections(32)).toBe(0);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('says a shared reason once when every title fails, and that it was every title', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const working = multiTitleFetch();
+      // Readable title list, unreadable documents: the reason names the title.
+      const fetchFn: FetchLike = async (input, init) =>
+        String(input).includes('/full/')
+          ? new Response('<ECFR></ECFR>', { status: 200 })
+          : await working(input, init);
+      const failure = ensureIndex(temp.store, loadConfig({}), createTestLogger(), {
+        createEcfr: () =>
+          new EcfrApi(new HttpClient({ fetchFn, sleep: async () => undefined, retries: 0 })),
+      });
+      await expect(failure).rejects.toThrow(
+        /^all 2 titles failed: parsed zero sections for the title — /,
+      );
+      await expect(failure).rejects.not.toThrow(/zero sections.*zero sections/);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('says a shared reason once, and names both titles, when a third succeeds', async () => {
+    const temp = openTempStore();
+    try {
+      // Due for a refresh, so it is attempted beside two titles eCFR does not list.
+      temp.store.setMeta('synced_at', '2020-01-01T00:00:00.000Z');
+      const logger = createTestLogger();
+      const state = await ensureIndex(temp.store, loadConfig({ CFR_TITLES: '38,40,41' }), logger, {
+        createEcfr: () => multiTitleEcfr(),
+      });
+      expect(state).toBe('stale');
+      const warning = logger.records.find((record) => record.message.includes('refresh failed'));
+      expect(warning?.fields).toMatchObject({ titles: [40, 41] });
+      const message = String((warning?.fields as Record<string, unknown>)['message']);
+      expect(message.match(/does not include the title/g)).toHaveLength(1);
+      expect(message).not.toMatch(/Title|all 2/);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('names no title when the title list itself could not be read', async () => {
+    const temp = openTempStore();
+    try {
+      temp.store.setMeta('synced_at', '2020-01-01T00:00:00.000Z');
+      const logger = createTestLogger();
+      expect(
+        await ensureIndex(temp.store, loadConfig({}), logger, { createEcfr: offlineEcfr }),
+      ).toBe('stale');
+      const warning = logger.records.find((record) => record.message.includes('refresh failed'));
+      expect(warning?.fields).not.toHaveProperty('titles');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('gives each title its own reason when titles fail for different reasons', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const config = loadConfig({ CFR_AUTO_SYNC: '1', CFR_TITLES: '38,32' });
+      const working = multiTitleFetch();
+      const fetchFn: FetchLike = async (input, init) => {
+        if (String(input).includes('title-32')) throw new TypeError('network disabled in tests');
+        if (String(input).includes('title-38')) return new Response('', { status: 404 });
+        return await working(input, init);
+      };
+      const failure = ensureIndex(temp.store, config, createTestLogger(), {
+        createEcfr: () =>
+          new EcfrApi(new HttpClient({ fetchFn, sleep: async () => undefined, retries: 0 })),
+      });
+      await expect(failure).rejects.toMatchObject({
+        exitCode: 1,
+        message:
+          'Title 38: could not build the index from eCFR — eCFR answered HTTP 404. ' +
+          'Title 32: could not build the index from eCFR — eCFR could not be reached. ' +
+          'Check your network connection and try again. ' +
+          'Run `cfr-free update` to build the index.',
+      });
     } finally {
       temp.cleanup();
     }
@@ -357,11 +449,21 @@ describe('ensureIndex', () => {
     const temp = openTempStore({ seed: false });
     try {
       const config = loadConfig({});
-      const state = await ensureIndex(temp.store, config, createTestLogger(), {
+      const logger = createTestLogger();
+      const state = await ensureIndex(temp.store, config, logger, {
         createEcfr: () => multiTitleEcfr({ failTitle: 32 }),
       });
       expect(state).toBe('stale');
       expect(temp.store.storeSummary().titles).toEqual([38]);
+      const incomplete = logger.records.find(({ message }) => message.includes('incomplete'));
+      expect(incomplete?.fields).toMatchObject({ titles: [32] });
+      // The next start retries that one title: one title is not "all 1 titles".
+      await ensureIndex(temp.store, config, logger, {
+        createEcfr: () => multiTitleEcfr({ failTitle: 32 }),
+      });
+      const retried = logger.records.find(({ message }) => message.includes('refresh failed'));
+      expect(retried?.fields).toMatchObject({ titles: [32] });
+      expect(JSON.stringify(retried?.fields)).not.toContain('all 1');
     } finally {
       temp.cleanup();
     }

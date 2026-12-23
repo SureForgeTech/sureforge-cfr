@@ -68,6 +68,18 @@ describe('syncInWorker', () => {
     expect(logger.records.filter((record) => record.fields?.['detail'] === '')).toHaveLength(0);
   });
 
+  it('keeps a worker error at error level, so CFR_LOG_LEVEL=error still shows it', async () => {
+    const logger = createTestLogger();
+    const record = JSON.stringify({ level: 'error', message: 'failed', url: '/api/versioner' });
+    const failing = dataUrl(`process.stderr.write(${JSON.stringify(`${record}\n`)});`);
+    await syncInWorker(loadConfig({}), logger, { workerUrl: failing });
+    await vi.waitFor(() => {
+      expect(logger.records).toContainEqual(
+        expect.objectContaining({ level: 'error', fields: { detail: record } }),
+      );
+    });
+  });
+
   it('shows a person the warnings of a refresh that succeeds, and nothing routine', async () => {
     const chunks: string[] = [];
     const terminal = createTerminalLogger({ write: (chunk: string) => void chunks.push(chunk) });

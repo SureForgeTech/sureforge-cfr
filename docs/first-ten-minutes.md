@@ -42,7 +42,7 @@ Three things the README records, kept here so they are not lost along the way:
   leaves a command on PATH that does not run (measured; the README has the
   details). Use `npx`, a project-local install, the npm route or Docker.
 - **The routes are not all the same version of the tool**: npm gives the
-  latest **published** release (`0.2.5`, checked 2026-12-19, which syncs every
+  latest **published** release (`0.2.6`, checked 2026-12-23, which syncs every
   active title by default), the GitHub route compiles the default branch
   (the version in that tree's `package.json`, including multi-title sync,
   search, section reads, and export via `CFR_TITLES`), a checkout runs the
@@ -86,7 +86,8 @@ synced <sections> sections + <appendices> appendices (issue date <YYYY-MM-DD>; <
 ```
 
 With several titles, a terminal shows the totals and the titles that changed;
-redirected output keeps one such line per title.
+redirected output keeps one such line per title. From 0.2.7 on, if some titles
+fail, a terminal names every title that was updated.
 
 That is the whole of stdout, but it is not the whole of the output: progress
 goes to stderr. At a terminal it is one line that updates in place; otherwise,

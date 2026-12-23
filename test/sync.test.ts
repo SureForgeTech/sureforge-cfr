@@ -1029,6 +1029,25 @@ describe('sync command title selection', () => {
     }
   });
 
+  it('says in plain words that the title list could not be reached', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const logger = createTestLogger();
+      const run = runSyncCommand(loadConfig({ CFR_INDEX_PATH: temp.indexPath }), logger, {
+        createEcfr: () =>
+          makeEcfr(async () => {
+            throw new TypeError('fetch failed');
+          }),
+      });
+      // The refresh worker passes on only this message.
+      await expect(run).rejects.toThrow(/eCFR could not be reached/);
+      await expect(run).rejects.not.toThrow(/\/api\/versioner/);
+      expect(JSON.stringify(logger.records)).toContain('/api/versioner');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('skips reserved titles and reports failures with completed titles', async () => {
     const temp = openTempStore({ seed: false });
     try {
