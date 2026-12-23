@@ -66,7 +66,7 @@ function checkIndex(config: AppConfig): {
         id: 'index',
         status: 'warn',
         summary: `No local index found at ${config.indexPath}`,
-        fix: 'Run `cfr-free sync` (or `cfr-free demo` for instant offline demo mode).',
+        fix: 'Run `cfr-free update` (or `cfr-free demo` for instant offline demo mode).',
       },
     };
   }
@@ -105,7 +105,9 @@ function checkIndex(config: AppConfig): {
         id: 'index',
         status: summary.provisions > 0 ? 'ok' : 'warn',
         summary: `Index readable: ${summary.provisions} provision(s) across ${titlesLabel}`,
-        ...(summary.provisions === 0 ? { fix: 'Run `cfr-free sync` to populate provisions.' } : {}),
+        ...(summary.provisions === 0
+          ? { fix: 'Run `cfr-free update` to populate provisions.' }
+          : {}),
       },
     };
   } catch (error) {
@@ -116,7 +118,7 @@ function checkIndex(config: AppConfig): {
         id: 'index',
         status: 'error',
         summary: `Index failed integrity/open check: ${message}`,
-        fix: 'Run `cfr-free verify` to inspect, or remove the corrupted file and run `cfr-free sync`.',
+        fix: 'Run `cfr-free verify` to inspect, or remove the corrupted file and run `cfr-free update`.',
       },
     };
   } finally {

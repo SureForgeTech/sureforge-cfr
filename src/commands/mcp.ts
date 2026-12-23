@@ -14,7 +14,11 @@ import { startRefreshScheduler, type RefreshScheduler } from './refresh-schedule
  * stdout carries JSON-RPC only; all logs go to stderr. The process stays
  * alive on the stdin handle and shuts down cleanly on SIGINT/SIGTERM.
  */
-export async function runMcpCommand(config: AppConfig, logger: Logger): Promise<void> {
+export async function runMcpCommand(
+  config: AppConfig,
+  logger: Logger,
+  options: { /** Called once the server accepts requests. */ readonly onReady?: () => void } = {},
+): Promise<void> {
   // Startup open (issue #383): adopt a supported older schema in place so
   // an upgraded install launches its documented MCP server directly — no
   // manual repair sync first. Adoption is transactional and preserves rows.
@@ -74,6 +78,7 @@ export async function runMcpCommand(config: AppConfig, logger: Logger): Promise<
 
     await server.connect(new StdioServerTransport());
     logger.info('mcp server ready', { index: config.indexPath, freshness });
+    options.onReady?.();
   } catch (error) {
     scheduler?.dispose();
     closeStore();

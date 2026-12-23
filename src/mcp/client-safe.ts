@@ -8,7 +8,7 @@ import { ServiceError, StructureError } from '../core/errors.js';
  * generic for unrecognized errors. Both surfaces now share one contract:
  *
  * - `ServiceError` / `StructureError` messages are documented user-facing
- *   guidance (e.g. "run `cfr-free sync`", "part '999' not found …" with its
+ *   guidance (e.g. "run `cfr-free update`", "part '999' not found …" with its
  *   `available` alternatives) → returned verbatim, exactly as HTTP serves them
  *   (http-server.ts returns `error.message` for these two classes).
  * - Everything else → the fixed `'internal server error'`.

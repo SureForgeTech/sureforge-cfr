@@ -503,7 +503,7 @@ describe('Store schema versioning', () => {
       raw.exec('PRAGMA user_version = 99');
       raw.close();
       expect(() => Store.open(file)).toThrow(/schema version 99/);
-      expect(() => Store.open(file)).toThrow(/cfr-free sync/);
+      expect(() => Store.open(file)).toThrow(/cfr-free update/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -548,7 +548,7 @@ describe('Store schema versioning', () => {
     try {
       // The unchanged fail-open message: sync can now actually rebuild.
       expect(() => Store.open(v1.file)).toThrow(/schema version 1 is not supported/);
-      expect(() => Store.open(v1.file)).toThrow(/cfr-free sync/);
+      expect(() => Store.open(v1.file)).toThrow(/cfr-free update/);
     } finally {
       v1.cleanup();
     }

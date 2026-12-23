@@ -80,7 +80,7 @@ no API keys, no telemetry — one Node process and one SQLite file.
 
 - Node.js **≥ 22.16** (uses the built-in `node:sqlite` with FTS5; Node 22.16 is
   the first release whose `node:sqlite` enables it)
-- Network access only for `cfr-free sync`, `cfr-free diff`,
+- Network access only for `cfr-free update`, `cfr-free diff`,
   `cfr-free redline` and `cfr-free historical` (sync fetches every active title by default — scope it with
   `CFR_TITLES`; the two-date views fetch twice); the startup
   refresh — of an empty index, or of a configured title that is missing
@@ -121,7 +121,7 @@ start (syncing every active title by default — scope it with
 `CFR_TITLES`) and serves the API on
 <http://127.0.0.1:8787>; the index persists in the `cfr-data` volume. Any
 CLI command works the same way, e.g. `docker run --rm -v cfr-data:/data
-cfr-free:local sync` to refresh, or `… export
+cfr-free:local update` to refresh, or `… export
 /data/backup.sqlite` to snapshot into the volume. Details under
 [Docker](#docker) below.
 
@@ -136,9 +136,16 @@ npm install -g cfr-free
 
 # or, with no install at all:
 npx -y cfr-free version         # prints the installed version
-npx -y cfr-free sync            # build the local index (every active title by default)
+npx -y cfr-free update          # build the local index (every active title by default)
 npx -y cfr-free serve           # HTTP API on http://127.0.0.1:8787
 ```
+
+At a terminal, `cfr-free` on its own downloads the regulations the first time
+(a few minutes and about 2 GB of disk space for every title), then shows what to do next. When its input or
+output is not a terminal, as when an AI app starts it, it is the MCP server.
+
+`update` is the new name of `sync` from 0.2.6 on; 0.2.5 and earlier only know
+`sync`. The old name still works, with a notice, and is removed in 0.2.8.
 
 The published tarball ships the compiled `dist/`, so this route needs
 neither a compiler nor a checkout — it is the fastest way in.
@@ -208,7 +215,7 @@ npm ci                  # install the pinned dependencies
 npm run build           # compile to dist/ (the CLI entry point is dist/cli.js)
 
 node dist/cli.js version        # prints the tree's version (verifies the build)
-node dist/cli.js sync           # build the local index (every active title by default)
+node dist/cli.js update         # build the local index (every active title by default)
 node dist/cli.js serve          # HTTP API on http://127.0.0.1:8787
 # or
 node dist/cli.js mcp            # MCP server on stdio (default command)
@@ -251,12 +258,12 @@ config stays uniform.
 title, and every hit says which title it belongs to (`--title all` searches
 every stored title, the default).
 
-`cfr-free sync` writes the index at `~/.cfr-free/index.sqlite`. To try it
+`cfr-free update` writes the index at `~/.cfr-free/index.sqlite`. To try it
 against a throwaway index instead of your own, point `CFR_INDEX_PATH`
 somewhere else:
 
 ```bash
-CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js sync   # then delete the file
+CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js update   # then delete the file
 ```
 
 ### Reading, checking and diagnosing from the command line
@@ -376,7 +383,7 @@ The container syncs on first start (every active title by default — scope it
 with `CFR_TITLES`), then serves
 the HTTP API; the index persists in the `cfr-data` volume mounted at `/data`.
 Any CLI command works the same way, e.g.
-`docker run --rm -v cfr-data:/data cfr-free:local sync` to
+`docker run --rm -v cfr-data:/data cfr-free:local update` to
 refresh, or `… export /data/backup.sqlite` to snapshot into the volume.
 
 The image runs as a non-root user and binds `0.0.0.0` inside the container with the remote opt-in already set. That part is a container-networking requirement, not an exposure decision: a process bound to the container's own `127.0.0.1` cannot be reached through a published port, so the **published port is the exposure gate** — and the documented default publishes on loopback. Outside Docker the CLI still defaults to `127.0.0.1` with `CFR_ALLOW_REMOTE=1` required. When you do expose it, a per-peer token-bucket rate limit (60-burst, 10 tokens/s) turns on automatically. The budget is spent by cost, not by request: a read of the local index costs one token, and a route that pulls the whole upstream document from eCFR costs ten.
@@ -386,7 +393,7 @@ Behind a TLS-terminating proxy, add `Strict-Transport-Security` there rather tha
 Compose is the one-command deployment, and it binds loopback too:
 `docker compose up -d --build` serves the API on `127.0.0.1:8787` with a
 named volume, healthcheck, and sync left explicit
-(`docker compose run --rm cfr-free sync`) so starts never trigger a surprise
+(`docker compose run --rm cfr-free update`) so starts never trigger a surprise
 download.
 
 After a release is published, verify the exact version from the public
@@ -438,7 +445,7 @@ export CFR_INDEX_PATH=/tmp/smoke.sqlite   # never your real index
 node dist/cli.js version                  # -> 0.2.3
 
 # 2. network: build the index (~2-3 MB, ~5 s)
-node dist/cli.js sync
+node dist/cli.js update
 # -> synced 2953 sections + 17 appendices (issue date 2026-10-16; ...
 #    9 provisions contain image content not included; 2134 ms; corpus hash ...)
 
@@ -702,8 +709,11 @@ MCP client configs stay uniform):
 | `CFR_TRUSTED_PROXIES` | unset                      | Comma-separated proxy IPs trusted to forward client addresses for rate limiting                   |
 | `CFR_LOG_LEVEL`       | `info`                     | `debug` \| `info` \| `warn` \| `error`                                                            |
 
-Logs are structured JSON lines on **stderr** only — stdout is reserved for
-MCP's JSON-RPC protocol.
+Logs go to **stderr** only — stdout is reserved for MCP's JSON-RPC protocol.
+They are structured JSON lines, except when stderr is a terminal and
+`CFR_LOG_LEVEL` is not set: then a person is reading, and they become a
+progress line plus plain-text warnings and errors. Set `CFR_LOG_LEVEL=info` to
+see the JSON lines at a terminal.
 
 ### Exit codes
 
@@ -766,7 +776,7 @@ eCFR API ──sync──▶ SQLite (sections + FTS5 + structure meta)
 - `src/mcp/` — MCP server and tool registrations
 - `src/titan/` — HTTP JSON API
 - `src/commands/` — one entrypoint per subcommand: `mcp`, `mcp install`,
-  `sync`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
+  `update`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
   `refs`, `cite-check`, `doctor`, `serve`, `export`, `verify`, and the
   `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
 - `docs/SPEC.md` — the design authority; `docs/research/delivery-log.md` —

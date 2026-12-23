@@ -1,3 +1,5 @@
+import { createInterface } from 'node:readline';
+import type { Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { titleSyncOrder, type AppConfig } from '../config.js';
 import { HttpClient } from '../core/http-client.js';
@@ -34,7 +36,7 @@ export function createEcfrApi(): EcfrApi {
  * may have changed") says something different and keeps its own message.
  *
  * `nextStep` is the caller's advice, and the two callers are in different
- * places: the `cfr-free sync` command must not be told to run itself, while
+ * places: the `cfr-free update` command must not be told to run itself, while
  * an automatic sync during `serve` can be.
  */
 export async function syncWithGuidance(
@@ -42,8 +44,17 @@ export async function syncWithGuidance(
   logger: Logger,
   nextStep: string,
 ): Promise<SyncReport> {
+  return await withUpstreamGuidance(() => syncIndex(deps), logger, nextStep);
+}
+
+/** Run one eCFR-backed step of a sync with the {@link syncWithGuidance} error contract. */
+async function withUpstreamGuidance<T>(
+  step: () => Promise<T>,
+  logger: Logger,
+  nextStep: string,
+): Promise<T> {
   try {
-    return await syncIndex(deps);
+    return await step();
   } catch (error) {
     const failure = upstreamFailure(error);
     if (failure === null) throw error;
@@ -58,9 +69,9 @@ export async function syncWithGuidance(
       message: failure.detail,
     });
     const advice = failure.advice === '' ? '' : ` ${failure.advice}`;
-    const step = nextStep === '' ? '' : ` ${nextStep}`;
+    const next = nextStep === '' ? '' : ` ${nextStep}`;
     throw new CommandError(
-      `could not build the index from eCFR — ${failure.reason}.${advice}${step}`,
+      `could not build the index from eCFR — ${failure.reason}.${advice}${next}`,
       EXIT.ERROR,
     );
   }
@@ -79,6 +90,8 @@ export async function syncWithGuidance(
  *   startup sync failed. The warning names the titles in either case.
  */
 export type Freshness = 'fresh' | 'synced' | 'stale';
+
+const SYNC_NEXT_STEP = 'Run `cfr-free update` to build the index.';
 
 /** Injectable dependencies (tests supply an offline eCFR client). */
 export interface EnsureIndexDeps {
@@ -115,7 +128,8 @@ async function syncAllTitles(
   const ecfr = (deps.createEcfr ?? createEcfrApi)();
   let selected = config.titles;
   if (config.syncAllTitles === true) {
-    selected = (await ecfr.getSyncTitles()).active;
+    selected = (await withUpstreamGuidance(() => ecfr.getSyncTitles(), logger, SYNC_NEXT_STEP))
+      .active;
     store.saveActiveTitleCatalog(selected);
     if (only !== undefined) {
       only = titleReadiness(store, config)
@@ -126,20 +140,64 @@ async function syncAllTitles(
   const ordered = titleSyncOrder(selected, config.syncAllTitles === true);
   const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
   const failures: unknown[] = [];
-  for (const title of titles) {
-    try {
-      await syncWithGuidance(
-        { ecfr, store, logger, title },
-        logger,
-        'Run `cfr-free sync` to build the index.',
-      );
-    } catch (error) {
-      if (config.syncAllTitles !== true && titles.length === 1) throw error;
-      failures.push(error);
-      logger.warn('could not sync configured CFR title', { title });
+  const failedTitles: number[] = [];
+  logger.syncProgress?.start(titles.length, store.storeSummary().provisions === 0);
+  try {
+    for (const title of titles) {
+      logger.syncProgress?.begin(title);
+      try {
+        await syncWithGuidance({ ecfr, store, logger, title }, logger, SYNC_NEXT_STEP);
+      } catch (error) {
+        failedTitles.push(title);
+        if (config.syncAllTitles !== true && titles.length === 1) throw error;
+        failures.push(error);
+        logger.warn('could not sync configured CFR title', { title });
+      }
     }
+  } finally {
+    logger.syncProgress?.end(failedTitles);
   }
   if (failures.length > 0) throw failures[0];
+}
+
+/** One JSON log line's fields, or null for anything else (a crash trace, say). */
+function parseLogLine(line: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(line);
+    return typeof parsed === 'object' && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pass a refresh worker's stderr on to the parent's log.
+ *
+ * The JSON log wraps the output as it arrives. A person at a terminal gets
+ * each warning and error as if the parent had raised it, so a refresh that
+ * succeeds with provisions missing still says so; routine records are left
+ * out there, as everywhere else.
+ */
+function forwardWorkerLog(stderr: Readable, logger: Logger): void {
+  if (logger.syncProgress === undefined) {
+    stderr.on('data', (chunk: Buffer) => {
+      const line = String(chunk).trim();
+      if (line.length > 0) logger.warn('refresh worker', { detail: line });
+    });
+    return;
+  }
+  createInterface({ input: stderr }).on('line', (line) => {
+    if (line.trim() === '') return;
+    const record = parseLogLine(line);
+    if (record === null || typeof record['message'] !== 'string') {
+      logger.warn('refresh worker', { detail: line });
+      return;
+    }
+    const { level, message, ...fields } = record;
+    if (level === 'warn' || level === 'error') logger[level](message as string, fields);
+  });
 }
 
 /**
@@ -170,10 +228,7 @@ export function syncInWorker(
       // worker logs its sync progress there.
       stderr: true,
     });
-    worker.stderr?.on('data', (chunk: Buffer) => {
-      const line = String(chunk).trim();
-      if (line.length > 0) logger.warn('refresh worker', { detail: line });
-    });
+    if (worker.stderr !== null) forwardWorkerLog(worker.stderr, logger);
     worker.on('message', (message: { ok: boolean; message?: string }) => {
       if (!message.ok) {
         logger.error('refresh worker reported failure', { message: message.message ?? null });
@@ -253,7 +308,7 @@ export async function ensureIndex(
   if (store.storeSummary().provisions === 0) {
     if (!config.autoSync) {
       throw new CommandError(
-        `index at ${config.indexPath} is empty — run \`cfr-free sync\` first`,
+        `index at ${config.indexPath} is empty — run \`cfr-free update\` first`,
         EXIT.INDEX_UNAVAILABLE,
       );
     }
@@ -305,7 +360,7 @@ export async function ensureIndex(
     logger.warn('configured titles are missing from the index', {
       titles: missing,
       index: config.indexPath,
-      advice: 'run `cfr-free sync` to build them',
+      advice: 'run `cfr-free update` to build them',
     });
     return 'stale';
   }

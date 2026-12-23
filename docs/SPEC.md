@@ -16,7 +16,7 @@ A self-hosted **Code of Federal Regulations (CFR) data service ("Titan")** plus 
 Single npm package, one CLI (`cfr-free`) with subcommands (default: `mcp`):
 
 ```
-mcp  mcp install  vibe  sync  diff  compare  redline  historical  search  get  refs  cite-check  doctor  serve  demo  export  verify  help  version
+mcp  mcp install  vibe  update  diff  compare  redline  historical  search  get  refs  cite-check  doctor  serve  demo  export  verify  help  version
 ```
 
 Signatures and one-line purposes live in `USAGE` (`src/cli.ts`); `help`
@@ -91,12 +91,13 @@ src/
   config.ts           env config, zod-validated
   exit-codes.ts       process exit-code contract for CLI automation
   logger.ts           stderr-only structured logging (stdout is JSON-RPC)
+  terminal-logger.ts  the same log as plain text and one progress line, for a person at a terminal
   process-utils.ts    idempotent shutdown handling shared by serve/mcp
   version.ts          package-version resolution seam
   commands/           per-subcommand entrypoints (cite-check, compare, diff,
                       doctor, export, get, historical, mcp, mcp-install,
                       redline, refs, search, serve, sync, verify, vibe,
-                      vibe-ui)
+                      vibe-ui, welcome)
                       plus internal helper modules (ensure-index,
                       refresh-scheduler, sync-worker, upstream-guidance)
   core/
@@ -176,7 +177,7 @@ Endpoints (base `https://www.ecfr.gov`, fixed origin — no SSRF surface):
 2. `GET /api/versioner/v1/structure/{date}/title-{N}.json` (~124 KB for Title 38) → browse tree, stored in `meta`.
 3. `GET /api/versioner/v1/full/{date}/title-{N}.xml` (~2 MB gzip'd for Title 38, verified: 2953 SECTION + 17 APPENDIX DIVs, exact match with structure JSON) → parsed in one pass.
 
-**Which titles a sync covers.** Sync defaults to the active eCFR catalog and skips reserved titles. Set `CFR_TITLES` to a comma-separated subset or use `cfr-free sync --title N` for a single rebuild. `CFR_TITLES=all` and `--title all` request the full catalog. The sync commits each title independently, reports failed and completed titles, and exits nonzero if any title fails. Full-catalog syncs run in ascending order. For an explicit list, Title 38 runs first if included, followed by the remaining titles in ascending order. Each title owns its rows and metadata, including its issue date and corpus receipt. Title 38 retains the legacy global metadata keys for existing databases. Search defaults to all indexed titles. A bare citation must resolve to one provision across the index. A title-qualified citation selects one authority.
+**Which titles a sync covers.** Sync defaults to the active eCFR catalog and skips reserved titles. Set `CFR_TITLES` to a comma-separated subset or use `cfr-free update --title N` for a single rebuild. `CFR_TITLES=all` and `--title all` request the full catalog. The sync commits each title independently, reports failed and completed titles, and exits nonzero if any title fails. Full-catalog syncs run in ascending order. For an explicit list, Title 38 runs first if included, followed by the remaining titles in ascending order. Each title owns its rows and metadata, including its issue date and corpus receipt. Title 38 retains the legacy global metadata keys for existing databases. Search defaults to all indexed titles. A bare citation must resolve to one provision across the index. A title-qualified citation selects one authority.
 
 Catalog sync records the active title list in the index. Until the next catalog fetch, offline readiness uses this recorded list, or the built-in catalog when the index has no record.
 
@@ -198,7 +199,7 @@ flowchart TD
     I -->|"no"| J["Batch sync report<br/>completed + failed titles<br/>exit nonzero if any failed"]
 ```
 
-A single-title sync (`sync --title N`, or one configured title) throws on failure instead of the batch report, and a failed startup refresh serves the existing index (§6).
+A single-title sync (`update --title N`, or one configured title) throws on failure instead of the batch report, and a failed startup refresh serves the existing index (§6).
 
 Parse rule: walk `<DIVn>` nodes by their `TYPE` attribute (`TITLE|CHAPTER|PART|SUBPART|SUBJGRP|SECTION|APPENDIX`), maintaining an identifier stack → each section gets `path`, `part`, `subpart` columns. Headings from `<HEAD>` (strip `§ 4.125 ` prefix). Sanity check: parsed count vs. structure count; hard-fail on 0, warn on mismatch.
 
@@ -679,7 +680,7 @@ flowchart TD
     B --> R["Repair current-version objects if needed<br/>edges + FTS, startup/sync opens only"]
     R --> C{"index empty?"}
     C -->|"yes"| D{"auto-sync on?"}
-    D -->|"no"| E["exit 3: run cfr-free sync first"]
+    D -->|"no"| E["exit 3: run cfr-free update first"]
     D -->|"yes"| F["sync configured titles"]
     F --> G{"index still empty?"}
     G -->|"yes"| H["fail startup"]
@@ -695,7 +696,11 @@ flowchart TD
     M --> S
 ```
 
-Startup readiness is decided per CONFIGURED title (`CFR_TITLES`), never from the serving title's status alone: with `CFR_AUTO_SYNC != 0`, an empty index — or any configured title missing from it, unrecorded, or older than `CFR_MAX_AGE_DAYS` (default 7) — is synced first (progress → stderr; only the titles that need it), then serve. With auto-sync off nothing is fetched: a configured title missing from the index is reported by a warning that names it while the store still serves the titles it holds (an entirely empty index still refuses to start, exit 3). No stdout logging ever.
+Startup readiness is decided per CONFIGURED title (`CFR_TITLES`), never from the serving title's status alone: with `CFR_AUTO_SYNC != 0`, an empty index — or any configured title missing from it, unrecorded, or older than `CFR_MAX_AGE_DAYS` (default 7) — is synced first (progress → stderr; only the titles that need it), then serve. With auto-sync off nothing is fetched: a configured title missing from the index is reported by a warning that names it while the store still serves the titles it holds (an entirely empty index still refuses to start, exit 3). No stdout logging ever. The stderr log is JSON lines unless stderr is a terminal and `CFR_LOG_LEVEL` is unset; then it is one progress line plus plain-text warnings and errors.
+
+Bare `cfr-free` is the MCP server, except when stdin and stdout are both terminals: then it prepares the index, prints what is ready and what to run next, and exits. `cfr-free mcp` is always the server.
+
+`cfr-free update` rebuilds the index. `cfr-free sync` is its old name: it still works, prints a notice on stderr, and is removed in 0.2.8 (owner decision, 2026-12-23).
 
 ## 7. Security plan
 

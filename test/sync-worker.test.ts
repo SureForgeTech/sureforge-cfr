@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig, type AppConfig } from '../src/config.js';
+import { createTerminalLogger } from '../src/terminal-logger.js';
 import { createTestLogger } from './helpers.js';
 import { syncInWorker } from '../src/commands/ensure-index.js';
 import {
@@ -65,6 +66,28 @@ describe('syncInWorker', () => {
     });
     // A blank line carries no detail, so it must never become a record.
     expect(logger.records.filter((record) => record.fields?.['detail'] === '')).toHaveLength(0);
+  });
+
+  it('shows a person the warnings of a refresh that succeeds, and nothing routine', async () => {
+    const chunks: string[] = [];
+    const terminal = createTerminalLogger({ write: (chunk: string) => void chunks.push(chunk) });
+    // Written the way a pipe delivers it: several records in one chunk, and
+    // one record split across two.
+    const drifting = dataUrl(
+      `import { parentPort } from 'node:worker_threads';
+       const line = (record) => JSON.stringify(record) + '\\n';
+       const drift = line({ level: 'warn', message: 'counts differ', title: 7 });
+       process.stderr.write(line({ level: 'info', message: 'index rebuilt' }) + drift.slice(0, 9));
+       process.stderr.write(drift.slice(9) + '\\n' + 'not json\\n');
+       process.stderr.write(line({ level: 'error', message: 'request failed for /api/x', url: '/api/x', kind: 'network' }));
+       parentPort.postMessage({ ok: true });`,
+    );
+    await expect(syncInWorker(config, terminal, { workerUrl: drifting })).resolves.toBeUndefined();
+    await vi.waitFor(() => {
+      expect(chunks.join('')).toBe(
+        'Warning: counts differ — Title 7\nWarning: refresh worker — not json\n',
+      );
+    });
   });
 
   it('logs a failure the worker reports on the port without failing the exit code', async () => {

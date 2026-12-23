@@ -127,12 +127,12 @@ export function registerResources(server: McpServer, service: CFRService, logger
         // a null must never serialize as JSON `null` content — that reads as
         // an indistinguishable-from-success response. ServiceError (not a
         // plain Error) keeps this guidance on the client-safe list: the
-        // message is user-facing ("run `cfr-free sync`"), matching the
+        // message is user-facing ("run `cfr-free update`"), matching the
         // ServiceError this miss would throw once getSection stops returning
         // null.
         if (section === null) {
           throw new ServiceError(
-            'Section 3.1 is not in the local index (no sync yet or not yet parsed); run `cfr-free sync` first',
+            'Section 3.1 is not in the local index (no sync yet or not yet parsed); run `cfr-free update` first',
             'not_found',
           );
         }

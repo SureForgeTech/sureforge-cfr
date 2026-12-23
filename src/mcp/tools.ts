@@ -857,7 +857,7 @@ export function registerTools(
         'One-call readiness verdict for the local index: "ready" (query away), "stale" (older than ' +
         'CFR_MAX_AGE_DAYS — verify results against the current eCFR), "degraded" (structure drift — ' +
         'provisions may be missing; verify against the current eCFR), or "empty" (no index yet — ' +
-        'run `cfr-free sync`). Clients should gate queries on this before spending tool calls.',
+        'run `cfr-free update`). Clients should gate queries on this before spending tool calls.',
       outputSchema: healthOutputSchema,
       annotations: READ_ONLY_ANNOTATIONS,
     },
@@ -884,7 +884,7 @@ export function registerTools(
         'copies kept with `cfr-free export <path>`): which provisions were added, removed or changed ' +
         'between the revision the `from_snapshot` file holds and the revision the `to_snapshot` file ' +
         'holds. The comparison reads the two files and never contacts eCFR or fetches anything — ' +
-        'obtaining a snapshot is a separate, explicit step (`cfr-free sync` to refresh the index, ' +
+        'obtaining a snapshot is a separate, explicit step (`cfr-free update` to refresh the index, ' +
         '`cfr-free export <path>` to store a copy). Each snapshot names the eCFR issue date it was ' +
         'built from, so unlike the date-based `diff_issues` tool these dates are RECORDED revision ' +
         'stamps, and every change carries both of them, its citation, its hierarchy path, a dated ' +

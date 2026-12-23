@@ -86,7 +86,7 @@ jobs:
       - name: Build image
         run: docker build -t cfr-free:release .
       - name: Sync a real index inside the container
-        run: docker run --rm -v cfr-release-vol:/data cfr-free:release sync
+        run: docker run --rm -v cfr-release-vol:/data cfr-free:release update
       - name: Serve and verify the HTTP surface
         run: |
           docker run -d --name cfr -v cfr-release-vol:/data -p 8787:8787 cfr-free:release

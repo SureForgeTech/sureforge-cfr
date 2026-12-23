@@ -162,7 +162,7 @@ describe('ensureIndex', () => {
         exitCode: 3,
       });
       await expect(ensureIndex(temp.store, config, createTestLogger())).rejects.toThrow(
-        /cfr-free sync/,
+        /cfr-free update/,
       );
     } finally {
       temp.cleanup();
@@ -379,7 +379,7 @@ describe('ensureIndex', () => {
       const failure = ensureIndex(temp.store, config, logger, { createEcfr: offlineEcfr });
       await expect(failure).rejects.toThrow(/could not build the index from eCFR/);
       await expect(failure).rejects.toThrow(/eCFR could not be reached/);
-      await expect(failure).rejects.toThrow(/cfr-free sync/);
+      await expect(failure).rejects.toThrow(/cfr-free update/);
       await expect(failure).rejects.not.toThrow(/\/api\/versioner/);
       // The detail belongs in the log, where an operator can act on it.
       const logged = logger.records.filter((record) => record.level === 'error');

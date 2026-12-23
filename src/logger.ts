@@ -4,12 +4,24 @@ export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 /** Structured, machine-readable fields attached to a log record. */
 export type LogFields = Record<string, unknown>;
 
+/** Progress of one multi-title sync, for a logger that shows it to a person. */
+export interface SyncProgress {
+  /** The sync is about to fetch `titles` titles; `initial` when the index was empty. */
+  start(titles: number, initial: boolean): void;
+  /** Work on one title begins. */
+  begin(title: number): void;
+  /** The sync is over; `failed` names the titles that did not succeed. */
+  end(failed: readonly number[]): void;
+}
+
 /** Minimal logger interface; implementations must never write to stdout. */
 export interface Logger {
   debug(message: string, fields?: LogFields): void;
   info(message: string, fields?: LogFields): void;
   warn(message: string, fields?: LogFields): void;
   error(message: string, fields?: LogFields): void;
+  /** Present only on the terminal logger; the JSON log has a record per step instead. */
+  readonly syncProgress?: SyncProgress;
 }
 
 /** Writable target for log lines (stderr by default: stdout is JSON-RPC). */
