@@ -48,7 +48,7 @@ export async function syncWithGuidance(
 }
 
 /** Run one eCFR-backed step of a sync with the {@link syncWithGuidance} error contract. */
-async function withUpstreamGuidance<T>(
+export async function withUpstreamGuidance<T>(
   step: () => Promise<T>,
   logger: Logger,
   nextStep: string,
@@ -93,16 +93,73 @@ export type Freshness = 'fresh' | 'synced' | 'stale';
 
 const SYNC_NEXT_STEP = 'Run `cfr-free update` to build the index.';
 
+/** One title a multi-title sync could not rebuild, and why. */
+export interface TitleSyncFailure {
+  readonly title: number;
+  readonly error: unknown;
+}
+
+/** The failed titles grouped by reason, so one outage reads as one reason. */
+export function describeFailures(failures: readonly TitleSyncFailure[]): string {
+  const byReason = new Map<string, number[]>();
+  for (const { title, error } of failures) {
+    const reason = error instanceof Error ? error.message : String(error);
+    byReason.set(reason, [...(byReason.get(reason) ?? []), title]);
+  }
+  return [...byReason]
+    .map(([reason, titles]) => `Title ${titles.join(', ')}: ${reason}`)
+    .join('; ');
+}
+
+/** A startup sync that rebuilt some titles, or none, and which ones failed. */
+class StartupSyncError extends CommandError {
+  readonly failedTitles: readonly number[];
+
+  constructor(failures: readonly TitleSyncFailure[]) {
+    // The next step is the same for every title, so it is said once, and
+    // only for a failure to reach eCFR: running the update again does not
+    // help with a document this version cannot read.
+    const retry = failures.some(({ error }) => error instanceof CommandError);
+    super(`${describeFailures(failures)}${retry ? ` ${SYNC_NEXT_STEP}` : ''}`, EXIT.ERROR);
+    this.failedTitles = failures.map(({ title }) => title);
+  }
+}
+
 /** Injectable dependencies (tests supply an offline eCFR client). */
 export interface EnsureIndexDeps {
   readonly createEcfr?: () => EcfrApi;
+}
+
+/** The titles one startup sync covers, in sync order; see {@link syncAllTitles}. */
+async function titlesToSync(
+  store: Store,
+  config: AppConfig,
+  logger: Logger,
+  ecfr: EcfrApi,
+  onlyThese?: readonly number[],
+): Promise<readonly number[]> {
+  let only = onlyThese;
+  let selected = config.titles;
+  if (config.syncAllTitles === true) {
+    selected = (await withUpstreamGuidance(() => ecfr.getSyncTitles(), logger, SYNC_NEXT_STEP))
+      .active;
+    store.saveActiveTitleCatalog(selected);
+    if (only !== undefined) {
+      only = titleReadiness(store, config)
+        .filter((entry) => entry.needsSync)
+        .map((entry) => entry.title);
+    }
+  }
+  const ordered = titleSyncOrder(selected, config.syncAllTitles === true);
+  return only === undefined ? ordered : ordered.filter((title) => only.includes(title));
 }
 
 /**
  * Sync configured titles sequentially with one shared eCFR client. The full
  * catalog runs in ascending order. Explicit lists put Title 38 first when
  * included. A multi-title run attempts the remaining titles after a failure,
- * then throws the first error. Successful titles stay committed.
+ * then throws one error naming each failed title and its reason. Successful
+ * titles stay committed.
  *
  * `options.only` narrows the run to a subset — the startup readiness path
  * syncs exactly the titles that are missing or stale, so a fresh Title 38
@@ -124,40 +181,27 @@ async function syncAllTitles(
   deps: EnsureIndexDeps = {},
   options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
-  let only = options.only;
   const ecfr = (deps.createEcfr ?? createEcfrApi)();
-  let selected = config.titles;
-  if (config.syncAllTitles === true) {
-    selected = (await withUpstreamGuidance(() => ecfr.getSyncTitles(), logger, SYNC_NEXT_STEP))
-      .active;
-    store.saveActiveTitleCatalog(selected);
-    if (only !== undefined) {
-      only = titleReadiness(store, config)
-        .filter((entry) => entry.needsSync)
-        .map((entry) => entry.title);
-    }
-  }
-  const ordered = titleSyncOrder(selected, config.syncAllTitles === true);
-  const titles = only === undefined ? ordered : ordered.filter((title) => only.includes(title));
-  const failures: unknown[] = [];
-  const failedTitles: number[] = [];
+  const titles = await titlesToSync(store, config, logger, ecfr, options.only);
+  const single = config.syncAllTitles !== true && titles.length === 1;
+  const failures: TitleSyncFailure[] = [];
   logger.syncProgress?.start(titles.length, store.storeSummary().provisions === 0);
   try {
     for (const title of titles) {
       logger.syncProgress?.begin(title);
       try {
-        await syncWithGuidance({ ecfr, store, logger, title }, logger, SYNC_NEXT_STEP);
+        const nextStep = single ? SYNC_NEXT_STEP : '';
+        await syncWithGuidance({ ecfr, store, logger, title }, logger, nextStep);
       } catch (error) {
-        failedTitles.push(title);
-        if (config.syncAllTitles !== true && titles.length === 1) throw error;
-        failures.push(error);
+        failures.push({ title, error });
+        if (single) throw error;
         logger.warn('could not sync configured CFR title', { title });
       }
     }
   } finally {
-    logger.syncProgress?.end(failedTitles);
+    logger.syncProgress?.end(failures.map((failure) => failure.title));
   }
-  if (failures.length > 0) throw failures[0];
+  if (failures.length > 0) throw new StartupSyncError(failures);
 }
 
 /** One JSON log line's fields, or null for anything else (a crash trace, say). */
@@ -345,7 +389,8 @@ export async function ensureIndex(
     } catch (error) {
       logger.warn('refresh failed, serving existing index', {
         message: error instanceof Error ? error.message : String(error),
-        titles: needsSync,
+        // Only the titles that failed: the others were refreshed.
+        titles: error instanceof StartupSyncError ? error.failedTitles : needsSync,
       });
       return 'stale';
     }

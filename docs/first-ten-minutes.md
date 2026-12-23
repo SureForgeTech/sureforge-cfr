@@ -42,7 +42,7 @@ Three things the README records, kept here so they are not lost along the way:
   leaves a command on PATH that does not run (measured; the README has the
   details). Use `npx`, a project-local install, the npm route or Docker.
 - **The routes are not all the same version of the tool**: npm gives the
-  latest **published** release (`0.2.5`, checked 2026-12-19, which syncs every
+  latest **published** release (`0.2.6`, checked 2026-12-23, which syncs every
   active title by default), the GitHub route compiles the default branch
   (the version in that tree's `package.json`, including multi-title sync,
   search, section reads, and export via `CFR_TITLES`), a checkout runs the
