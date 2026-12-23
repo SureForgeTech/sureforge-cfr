@@ -1037,6 +1037,8 @@ describe('sync command title selection', () => {
         createEcfr: () => makeEcfr(makeTitleFetch({ failTitle32Full: true })),
       });
       await expect(run).rejects.toBeInstanceOf(SyncBatchError);
+      // The refresh worker passes on only this message, so it carries the reason.
+      await expect(run).rejects.toThrow(/Title 32: could not build the index from eCFR/);
       await expect(run).rejects.toMatchObject({
         reports: [{ title: 38 }],
         failures: [{ title: 32 }],

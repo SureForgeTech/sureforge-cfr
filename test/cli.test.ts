@@ -1397,16 +1397,49 @@ describe('main: at a terminal', () => {
     });
   });
 
-  it('CFR_LOG_LEVEL asks for the JSON log even at a terminal', async () => {
+  it('says so when some titles could not be downloaded, instead of Ready', async () => {
+    await withIndex(async (indexPath) => {
+      const all = makeMultiTitleSyncFetch();
+      const fetchWithout32: FetchLike = async (input, init) => {
+        if (String(input).includes('title-32')) throw new TypeError('fetch failed');
+        return await all(input, init);
+      };
+      vi.stubGlobal('fetch', fetchWithout32);
+      const { out, err, io } = atTerminal({ CFR_INDEX_PATH: indexPath, CFR_TITLES: '38,32' });
+      expect(await main([], io)).toBe(0);
+      expect(out.join('')).toContain(
+        'Usable, but some titles are missing or out of date: 2 provisions in 1 title',
+      );
+      expect(out.join('')).toContain('Run `cfr-free update` to finish.');
+      expect(out.join('')).not.toContain('Ready');
+      expect(err.join('')).toContain('could not update Title 32');
+    });
+  }, 30_000);
+
+  it('CFR_LOG_LEVEL asks for the JSON log, at that level, even at a terminal', async () => {
     await withIndex(async (indexPath) => {
       vi.stubGlobal('fetch', makeMultiTitleSyncFetch());
-      const { err, io } = atTerminal({
-        CFR_INDEX_PATH: indexPath,
-        CFR_TITLES: '38',
-        CFR_LOG_LEVEL: 'error',
+      const logged: string[] = [];
+      const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        logged.push(String(chunk));
+        return true;
       });
-      expect(await main(['update'], io)).toBe(0);
-      expect(err.join('')).toBe('');
+      try {
+        const env = { CFR_INDEX_PATH: indexPath, CFR_TITLES: '38' };
+        const info = atTerminal({ ...env, CFR_LOG_LEVEL: 'info' });
+        expect(await main(['update'], info.io)).toBe(0);
+        const messages = logged.map((line) => (JSON.parse(line) as { message: string }).message);
+        expect(messages).toContain('index rebuilt');
+        expect(info.err.join('')).toBe('');
+
+        logged.length = 0;
+        const error = atTerminal({ ...env, CFR_LOG_LEVEL: 'error' });
+        expect(await main(['update'], error.io)).toBe(0);
+        expect(logged).toEqual([]);
+        expect(error.err.join('')).toBe('');
+      } finally {
+        spy.mockRestore();
+      }
     });
   });
 });

@@ -23,6 +23,18 @@ export const REPEATED_RECORDS: ReadonlySet<string> = new Set([
   'could not sync configured CFR title',
 ]);
 
+/**
+ * An upstream failure's own `message` field replaces the record's name in
+ * the JSON log, so one read back from the refresh worker is known by the
+ * request it names. The worker's failure message gives the plain reason.
+ */
+function repeatsPlainLine(message: string, fields: LogFields = {}): boolean {
+  return (
+    REPEATED_RECORDS.has(message) ||
+    (typeof fields['url'] === 'string' && typeof fields['kind'] === 'string')
+  );
+}
+
 const BAR_WIDTH = 24;
 const TITLES_SHOWN = 8;
 /** Above this many titles a download takes minutes, so the reader is told. */
@@ -129,7 +141,7 @@ export function createTerminalLogger(
   const report =
     (label: string) =>
     (message: string, fields?: LogFields): void => {
-      if (!REPEATED_RECORDS.has(message)) print(formatRecord(label, message, fields));
+      if (!repeatsPlainLine(message, fields)) print(formatRecord(label, message, fields));
     };
 
   return {

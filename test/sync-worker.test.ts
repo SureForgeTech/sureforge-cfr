@@ -79,6 +79,7 @@ describe('syncInWorker', () => {
        const drift = line({ level: 'warn', message: 'counts differ', title: 7 });
        process.stderr.write(line({ level: 'info', message: 'index rebuilt' }) + drift.slice(0, 9));
        process.stderr.write(drift.slice(9) + '\\n' + 'not json\\n');
+       process.stderr.write(line({ level: 'error', message: 'request failed for /api/x', url: '/api/x', kind: 'network' }));
        parentPort.postMessage({ ok: true });`,
     );
     await expect(syncInWorker(config, terminal, { workerUrl: drifting })).resolves.toBeUndefined();

@@ -191,12 +191,12 @@ function forwardWorkerLog(stderr: Readable, logger: Logger): void {
   createInterface({ input: stderr }).on('line', (line) => {
     if (line.trim() === '') return;
     const record = parseLogLine(line);
-    if (record === null) {
+    if (record === null || typeof record['message'] !== 'string') {
       logger.warn('refresh worker', { detail: line });
       return;
     }
     const { level, message, ...fields } = record;
-    if (level === 'warn' || level === 'error') logger[level](String(message), fields);
+    if (level === 'warn' || level === 'error') logger[level](message as string, fields);
   });
 }
 

@@ -9,6 +9,18 @@ interface TitleSyncFailure {
   readonly error: unknown;
 }
 
+/** The failed titles grouped by reason, so one outage reads as one reason. */
+function describeFailures(failures: readonly TitleSyncFailure[]): string {
+  const byReason = new Map<string, number[]>();
+  for (const { title, error } of failures) {
+    const reason = error instanceof Error ? error.message : String(error);
+    byReason.set(reason, [...(byReason.get(reason) ?? []), title]);
+  }
+  return [...byReason]
+    .map(([reason, titles]) => `Title ${titles.join(', ')}: ${reason}`)
+    .join('; ');
+}
+
 /** An all-titles sync may commit some titles even when others failed. */
 export class SyncBatchError extends Error {
   override readonly name = 'SyncBatchError';
@@ -16,7 +28,7 @@ export class SyncBatchError extends Error {
     readonly reports: readonly SyncReport[],
     readonly failures: readonly TitleSyncFailure[],
   ) {
-    super('some CFR titles failed to sync');
+    super(`some CFR titles failed to sync: ${describeFailures(failures)}`);
   }
 }
 
