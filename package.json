@@ -1,7 +1,7 @@
 {
   "name": "cfr-free",
   "mcpName": "io.github.SureForgeTech/sureforge-cfr",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "SureForge CFR indexes all 49 active U.S. CFR titles by default for local search and citation lookup via MCP, CLI, and HTTP.",
   "keywords": [
     "cfr",

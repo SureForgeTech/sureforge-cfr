@@ -107,8 +107,11 @@ export function describeFailures(failures: readonly TitleSyncFailure[]): string 
     byReason.set(reason, [...(byReason.get(reason) ?? []), title]);
   }
   return [...byReason]
-    .map(([reason, titles]) => `Title ${titles.join(', ')}: ${reason}`)
-    .join('; ');
+    .map(([reason, titles]) => {
+      const sentence = reason.endsWith('.') ? reason : `${reason}.`;
+      return `${titles.length === 1 ? 'Title' : 'Titles'} ${titles.join(', ')}: ${sentence}`;
+    })
+    .join(' ');
 }
 
 /** A startup sync that rebuilt some titles, or none, and which ones failed. */
@@ -120,7 +123,14 @@ class StartupSyncError extends CommandError {
     // only for a failure to reach eCFR: running the update again does not
     // help with a document this version cannot read.
     const retry = failures.some(({ error }) => error instanceof CommandError);
-    super(`${describeFailures(failures)}${retry ? ` ${SYNC_NEXT_STEP}` : ''}`, EXIT.ERROR);
+    // One shared reason needs no title numbers: the progress summary and the
+    // refresh warning already name the titles.
+    const reasons = new Set(
+      failures.map(({ error }) => (error instanceof Error ? error.message : String(error))),
+    );
+    const [shared] = reasons;
+    const text = reasons.size === 1 && shared !== undefined ? shared : describeFailures(failures);
+    super(`${text}${retry ? ` ${SYNC_NEXT_STEP}` : ''}`, EXIT.ERROR);
     this.failedTitles = failures.map(({ title }) => title);
   }
 }

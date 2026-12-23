@@ -331,6 +331,7 @@ describe('ensureIndex', () => {
       );
       // Only the title that failed is named, not every title attempted.
       expect(warning?.fields).toMatchObject({ titles: [32] });
+      expect(JSON.stringify(warning?.fields)).not.toContain('Title 32');
       // The failure was the SECONDARY title's, and it is on the record.
       const errors = logger.records.filter((record) => record.level === 'error');
       expect(JSON.stringify(errors)).toContain('title-32');
@@ -358,7 +359,7 @@ describe('ensureIndex', () => {
       await expect(failure).rejects.toMatchObject({
         exitCode: 1,
         message:
-          'Title 38: could not build the index from eCFR — eCFR answered HTTP 404.; ' +
+          'Title 38: could not build the index from eCFR — eCFR answered HTTP 404. ' +
           'Title 32: could not build the index from eCFR — eCFR could not be reached. ' +
           'Check your network connection and try again. ' +
           'Run `cfr-free update` to build the index.',
