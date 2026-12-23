@@ -87,7 +87,8 @@ export async function withUpstreamGuidance<T>(
  *   configured titles that were missing or stale) and it succeeded.
  * - `stale` — startup serves an existing index that does NOT cover every
  *   configured title: a title is missing and auto-sync is off, or the
- *   startup sync failed. The warning names the titles in either case.
+ *   startup sync failed. The warning names the titles, unless eCFR's title
+ *   list itself could not be read.
  */
 export type Freshness = 'fresh' | 'synced' | 'stale';
 
@@ -105,7 +106,9 @@ export interface TitleSyncFailure {
  */
 function reasonWithoutTitle({ title, error }: TitleSyncFailure): string {
   const reason = error instanceof Error ? error.message : String(error);
-  return reason.replaceAll(`title ${title}`, 'the title');
+  return reason.replace(/\btitle (\d+)\b/g, (text, number: string) =>
+    Number(number) === title ? 'the title' : text,
+  );
 }
 
 /** The failed titles grouped by reason, so one outage reads as one reason. */
@@ -136,8 +139,9 @@ class StartupSyncError extends CommandError {
     let text = describeFailures(failures);
     if (shared !== undefined && others.length === 0) {
       // One shared reason needs no list of numbers: either it was every
-      // title, or the progress summary and the refresh warning name them.
-      text = failures.length === attempted ? `all ${attempted} titles failed: ${shared}` : shared;
+      // title, or the startup warning's `titles` field carries them.
+      const everyTitle = attempted > 1 && failures.length === attempted;
+      text = everyTitle ? `all ${attempted} titles failed: ${shared}` : shared;
     }
     super(`${text}${retry ? ` ${SYNC_NEXT_STEP}` : ''}`, EXIT.ERROR);
     this.failedTitles = failures.map(({ title }) => title);
@@ -401,6 +405,7 @@ export async function ensureIndex(
       if (store.storeSummary().provisions === 0) throw error;
       logger.warn('initial sync incomplete, serving indexed titles', {
         message: error instanceof Error ? error.message : String(error),
+        ...(error instanceof StartupSyncError ? { titles: error.failedTitles } : {}),
       });
       return 'stale';
     }

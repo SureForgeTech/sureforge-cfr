@@ -449,11 +449,21 @@ describe('ensureIndex', () => {
     const temp = openTempStore({ seed: false });
     try {
       const config = loadConfig({});
-      const state = await ensureIndex(temp.store, config, createTestLogger(), {
+      const logger = createTestLogger();
+      const state = await ensureIndex(temp.store, config, logger, {
         createEcfr: () => multiTitleEcfr({ failTitle: 32 }),
       });
       expect(state).toBe('stale');
       expect(temp.store.storeSummary().titles).toEqual([38]);
+      const incomplete = logger.records.find(({ message }) => message.includes('incomplete'));
+      expect(incomplete?.fields).toMatchObject({ titles: [32] });
+      // The next start retries that one title: one title is not "all 1 titles".
+      await ensureIndex(temp.store, config, logger, {
+        createEcfr: () => multiTitleEcfr({ failTitle: 32 }),
+      });
+      const retried = logger.records.find(({ message }) => message.includes('refresh failed'));
+      expect(retried?.fields).toMatchObject({ titles: [32] });
+      expect(JSON.stringify(retried?.fields)).not.toContain('all 1');
     } finally {
       temp.cleanup();
     }
