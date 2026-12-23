@@ -577,13 +577,13 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
   const downgradeError = (version: number): StoreError =>
     new StoreError(
       `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — ` +
-        'downgrade is unsupported; delete the index file and run `cfr-free sync`',
+        'downgrade is unsupported; delete the index file and run `cfr-free update`',
     );
   const version = readVersion();
   if (version > SCHEMA_VERSION) throw downgradeError(version);
   if (version !== 0 && version < SCHEMA_VERSION && !allowSchemaUpgrade) {
     throw new StoreError(
-      `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — rebuild it with \`cfr-free sync\``,
+      `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — rebuild it with \`cfr-free update\``,
     );
   }
   // Gate passed: only now may this open write to the file.

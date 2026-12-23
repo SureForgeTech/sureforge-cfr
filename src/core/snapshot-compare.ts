@@ -23,7 +23,7 @@ import { IMAGE_MARKER_PREFIX } from './xml.js';
  * citation lists only; this one reads two files the operator already stored,
  * works with no network access and no eCFR client, and carries a short
  * line-level summary, the hierarchy path and a dated source URL per change.
- * Obtaining a snapshot stays a separate, explicit step (`cfr-free sync` to
+ * Obtaining a snapshot stays a separate, explicit step (`cfr-free update` to
  * refresh the index, `cfr-free export <path>` to store a copy of it).
  */
 

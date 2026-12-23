@@ -36,7 +36,7 @@ export async function runDiffCommand(
     // no issue date from it, producing a confusing error instead of this one.
     if (!existsSync(config.indexPath)) {
       throw new CommandError(
-        `no index at ${config.indexPath} — run \`cfr-free sync\` first`,
+        `no index at ${config.indexPath} — run \`cfr-free update\` first`,
         EXIT.INDEX_UNAVAILABLE,
       );
     }
@@ -57,7 +57,7 @@ export async function runDiffCommand(
     }
     if (resolvedTo === undefined) {
       throw new CommandError(
-        `index at ${config.indexPath} has no issue date — run \`cfr-free sync\` first`,
+        `index at ${config.indexPath} has no issue date — run \`cfr-free update\` first`,
         EXIT.INDEX_UNAVAILABLE,
       );
     }

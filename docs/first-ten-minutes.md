@@ -66,7 +66,7 @@ README’s [Docker section](../README.md#docker).
 ## 2. Build the local index
 
 ```bash
-npx -y cfr-free sync
+npx -y cfr-free update
 ```
 
 This is the step that downloads the corpus: it pulls every active title by
@@ -79,16 +79,23 @@ depends on the title set and your network; scoped to one title it is a
 single full-title fetch, and the full-catalog
 measurement is tracked on issue #307.
 
-The command writes one line to stdout:
+For a single title the command writes one line to stdout:
 
 ```text
 synced <sections> sections + <appendices> appendices (issue date <YYYY-MM-DD>; <what changed>; <duration> ms; corpus hash <sha256>)
 ```
 
-That line is the whole of stdout, but it is not the whole of the output: the
-progress log (`resolving eCFR issue date`, `fetching title structure`,
-`fetching full title XML`, `index rebuilt`) goes to stderr, one JSON object
-per line. Redirecting stdout leaves the summary on its own.
+With several titles, a terminal shows the totals and the titles that changed;
+redirected output keeps one such line per title.
+
+That is the whole of stdout, but it is not the whole of the output: progress
+goes to stderr. At a terminal it is one line that updates in place; otherwise,
+or with `CFR_LOG_LEVEL` set, it is a log (`resolving eCFR issue date`,
+`fetching title structure`, `fetching full title XML`, `index rebuilt`), one
+JSON object per line. Redirecting stdout leaves the summary on its own.
+
+`update` was called `sync` up to 0.2.5. The old name still works, with a
+notice, and is removed in 0.2.8.
 
 Four parts of that line matter. The **issue date** is the eCFR revision your
 index holds — every search result, and every citation you take from it, is
@@ -137,11 +144,10 @@ status object — for the fields below, ask the server.
 npx -y cfr-free serve
 ```
 
-`serve` prints nothing on stdout — the ready line is a structured log on
-stderr. When you see the line below, it is serving:
+When you see the line below, it is serving:
 
 ```text
-{"time":"…","level":"info","message":"http api listening","url":"http://127.0.0.1:8787","freshness":"fresh"}
+Serving on http://127.0.0.1:8787
 ```
 
 Leave the server running. Open a second terminal for the remaining commands,
@@ -271,7 +277,7 @@ section reads and copy-a-citation over the same JSON API.
 
 | What you see                                                 | Exit | What it means                                          | What to do                                        |
 | ------------------------------------------------------------ | ---- | ------------------------------------------------------ | ------------------------------------------------- |
-| ``index at … is empty — run `cfr-free sync` first``          | 3    | no index yet, and auto-sync is off (`CFR_AUTO_SYNC=0`) | run `cfr-free sync`, or unset `CFR_AUTO_SYNC`     |
+| ``index at … is empty — run `cfr-free update` first``        | 3    | no index yet, and auto-sync is off (`CFR_AUTO_SYNC=0`) | run `cfr-free update`, or unset `CFR_AUTO_SYNC`   |
 | `unknown option for search: --bogus`                         | 2    | unrecognized CLI option                                | run `cfr-free help` to see supported options      |
 | `the search query needs at least 3 characters`               | 2    | the query is too short (checked before opening index)  | use a longer query                                |
 | `port 8787 is already in use`                                | 4    | the bind failed                                        | set `CFR_PORT`                                    |

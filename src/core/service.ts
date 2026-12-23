@@ -1272,13 +1272,13 @@ export class CFRService {
       this.store.getMeta(`title.${title}.structure_json`) ??
       (title === DEFAULT_TITLE ? this.store.getMeta('structure_json') : null);
     if (structureJson === null) {
-      throw new ServiceError('index has no structure data — run `cfr-free sync`', 'not_found');
+      throw new ServiceError('index has no structure data — run `cfr-free update`', 'not_found');
     }
     let structure;
     try {
       structure = parseStructure(JSON.parse(structureJson));
     } catch {
-      throw new ServiceError('stored structure is unreadable — run `cfr-free sync`', 'not_found');
+      throw new ServiceError('stored structure is unreadable — run `cfr-free update`', 'not_found');
     }
     const result = browseStructure(structure, {
       subtitle: parsed.data.subtitle,

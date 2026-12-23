@@ -1,7 +1,7 @@
 import { titleSyncOrder, type AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { Store, type TitleScope } from '../core/store.js';
-import type { SyncReport } from '../core/sync.js';
+import type { SyncDeps, SyncReport } from '../core/sync.js';
 import { createEcfrApi, syncWithGuidance, type EnsureIndexDeps } from './ensure-index.js';
 
 interface TitleSyncFailure {
@@ -20,8 +20,29 @@ export class SyncBatchError extends Error {
   }
 }
 
+/** Sync each title in turn; one title's failure does not stop the next. */
+async function syncTitles(
+  titles: readonly number[],
+  deps: Omit<SyncDeps, 'title'>,
+): Promise<{ reports: SyncReport[]; failures: TitleSyncFailure[] }> {
+  const reports: SyncReport[] = [];
+  const failures: TitleSyncFailure[] = [];
+  for (const title of titles) {
+    deps.logger.syncProgress?.begin(title);
+    // No next step: the reader IS `cfr-free update`, so telling them to run
+    // `cfr-free update` again would be circular. The advice that comes with
+    // the failure says what to do instead.
+    try {
+      reports.push(await syncWithGuidance({ ...deps, title }, deps.logger, ''));
+    } catch (error) {
+      failures.push({ title, error });
+    }
+  }
+  return { reports, failures };
+}
+
 /**
- * `cfr-free sync` — force a full rebuild of the local index.
+ * `cfr-free update` — force a full rebuild of the local index.
  *
  * Every `config.titles` entry is synced SEQUENTIALLY, in ascending order: each sync commits its own title's rows
  * and meta in one transaction before the next title starts, so a failure
@@ -52,21 +73,14 @@ export async function runSyncCommand(
   const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
   try {
     if (selected === 'all') store.saveActiveTitleCatalog(titles);
-    const reports: SyncReport[] = [];
-    const failures: TitleSyncFailure[] = [];
-    for (const title of titleSyncOrder(titles, selected === 'all')) {
-      // No next step: the reader IS `cfr-free sync`, so telling them to run
-      // `cfr-free sync` again would be circular. The advice that comes with
-      // the failure says what to do instead.
-      try {
-        reports.push(await syncWithGuidance({ ecfr, store, logger, title }, logger, ''));
-      } catch (error) {
-        if (selected !== 'all' && titles.length === 1) throw error;
-        failures.push({ title, error });
-      }
-    }
-    if (failures.length > 0) throw new SyncBatchError(reports, failures);
-    return reports;
+    const ordered = titleSyncOrder(titles, selected === 'all');
+    logger.syncProgress?.start(ordered.length, store.storeSummary().provisions === 0);
+    const { reports, failures } = await syncTitles(ordered, { ecfr, store, logger });
+    logger.syncProgress?.end(failures.map((failure) => failure.title));
+    const [first] = failures;
+    if (first === undefined) return reports;
+    if (selected !== 'all' && titles.length === 1) throw first.error;
+    throw new SyncBatchError(reports, failures);
   } finally {
     store.close();
   }

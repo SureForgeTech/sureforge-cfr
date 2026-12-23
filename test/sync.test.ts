@@ -615,7 +615,7 @@ describe('syncIndex change reporting', () => {
       });
 
       // 3) Second sync (issue date B) — runs the same code path as a real
-      //    concurrent `cfr-free sync` would after the interleave above.
+      //    concurrent `cfr-free update` would after the interleave above.
       const report = await syncIndex({
         ecfr: makeEcfr(makeFetch({ issueDate: '2026-10-16' })),
         store: temp.store,

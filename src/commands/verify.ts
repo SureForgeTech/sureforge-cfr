@@ -91,7 +91,7 @@ export function runVerifyCommand(
   if (shape.kind === 'missing') {
     logger.warn('verification found no file', { path: resolved });
     throw refuse(
-      'no index or snapshot here — run `cfr-free sync` first, or store a snapshot with `cfr-free export <path>`',
+      'no index or snapshot here — run `cfr-free update` first, or store a snapshot with `cfr-free export <path>`',
     );
   }
   if (shape.kind === 'unreadable') {

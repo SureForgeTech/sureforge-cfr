@@ -109,7 +109,7 @@ scan output says `pass: gitleaks` and `pass: osv-scanner` rather than `skip:`.
   functions.
 - Prettier is authoritative for formatting — never hand-format.
 - Error messages are actionable and free of stack traces; logs are structured
-  JSON on stderr.
+  JSON on stderr (plain text when a person is at a terminal).
 
 ## Testing
 

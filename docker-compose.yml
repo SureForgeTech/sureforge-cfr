@@ -1,7 +1,7 @@
 # Single-command deployment of the cfr-free HTTP API + MCP server.
 #
 #   docker compose up -d --build        # serve on 127.0.0.1:8787
-#   docker compose run --rm cfr-free sync   # build/refresh the local index
+#   docker compose run --rm cfr-free update   # build/refresh the local index
 #
 # The published port binds to loopback by default; change the left side of
 # "127.0.0.1:8787:8787" (and only with an auth proxy in front) to expose it.
@@ -19,7 +19,7 @@ services:
       - '127.0.0.1:8787:8787'
     environment:
       CFR_MAX_AGE_DAYS: '14'
-      # Sync explicitly (`docker compose run --rm cfr-free sync`) so the API
+      # Sync explicitly (`docker compose run --rm cfr-free update`) so the API
       # never triggers a surprise full-download on start.
       CFR_AUTO_SYNC: '0'
       CFR_LOG_LEVEL: 'info'
