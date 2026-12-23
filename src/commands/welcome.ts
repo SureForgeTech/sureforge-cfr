@@ -1,6 +1,6 @@
 import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
-import { Store } from '../core/store.js';
+import { DEFAULT_TITLE, Store } from '../core/store.js';
 import { VERSION } from '../version.js';
 import { ensureIndex, type EnsureIndexDeps } from './ensure-index.js';
 
@@ -38,7 +38,12 @@ export async function runWelcomeCommand(
     // Titles can sit on different issue dates; the oldest is the only one
     // that is true of all of them.
     const oldest = titles
-      .map((title) => store.getMeta(`title.${title}.issue_date`))
+      .map(
+        (title) =>
+          store.getMeta(`title.${title}.issue_date`) ??
+          // An index from before the per-title keys has only this one.
+          (title === DEFAULT_TITLE ? store.getMeta('issue_date') : null),
+      )
       .filter((date) => date !== null)
       .sort()[0];
     const dated = oldest === undefined ? '' : `, current through ${oldest}`;

@@ -1,3 +1,5 @@
+import { createInterface } from 'node:readline';
+import type { Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { titleSyncOrder, type AppConfig } from '../config.js';
 import { HttpClient } from '../core/http-client.js';
@@ -158,6 +160,46 @@ async function syncAllTitles(
   if (failures.length > 0) throw failures[0];
 }
 
+/** One JSON log line's fields, or null for anything else (a crash trace, say). */
+function parseLogLine(line: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(line);
+    return typeof parsed === 'object' && parsed !== null
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pass a refresh worker's stderr on to the parent's log.
+ *
+ * The JSON log wraps the output as it arrives. A person at a terminal gets
+ * each warning and error as if the parent had raised it, so a refresh that
+ * succeeds with provisions missing still says so; routine records are left
+ * out there, as everywhere else.
+ */
+function forwardWorkerLog(stderr: Readable, logger: Logger): void {
+  if (logger.syncProgress === undefined) {
+    stderr.on('data', (chunk: Buffer) => {
+      const line = String(chunk).trim();
+      if (line.length > 0) logger.warn('refresh worker', { detail: line });
+    });
+    return;
+  }
+  createInterface({ input: stderr }).on('line', (line) => {
+    if (line.trim() === '') return;
+    const record = parseLogLine(line);
+    if (record === null) {
+      logger.warn('refresh worker', { detail: line });
+      return;
+    }
+    const { level, message, ...fields } = record;
+    if (level === 'warn' || level === 'error') logger[level](String(message), fields);
+  });
+}
+
 /**
  * Run a full multi-title sync in a worker thread (review finding F4).
  *
@@ -186,10 +228,7 @@ export function syncInWorker(
       // worker logs its sync progress there.
       stderr: true,
     });
-    worker.stderr?.on('data', (chunk: Buffer) => {
-      const line = String(chunk).trim();
-      if (line.length > 0) logger.warn('refresh worker', { detail: line });
-    });
+    if (worker.stderr !== null) forwardWorkerLog(worker.stderr, logger);
     worker.on('message', (message: { ok: boolean; message?: string }) => {
       if (!message.ok) {
         logger.error('refresh worker reported failure', { message: message.message ?? null });

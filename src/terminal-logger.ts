@@ -21,7 +21,6 @@ export interface TerminalLoggerOptions {
 export const REPEATED_RECORDS: ReadonlySet<string> = new Set([
   'eCFR request failed',
   'could not sync configured CFR title',
-  'refresh worker',
 ]);
 
 const BAR_WIDTH = 24;
