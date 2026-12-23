@@ -342,6 +342,63 @@ describe('ensureIndex', () => {
     }
   });
 
+  it('says a shared reason once when every title fails, and that it was every title', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const working = multiTitleFetch();
+      // Readable title list, unreadable documents: the reason names the title.
+      const fetchFn: FetchLike = async (input, init) =>
+        String(input).includes('/full/')
+          ? new Response('<ECFR></ECFR>', { status: 200 })
+          : await working(input, init);
+      const failure = ensureIndex(temp.store, loadConfig({}), createTestLogger(), {
+        createEcfr: () =>
+          new EcfrApi(new HttpClient({ fetchFn, sleep: async () => undefined, retries: 0 })),
+      });
+      await expect(failure).rejects.toThrow(
+        /^all 2 titles failed: parsed zero sections for the title — /,
+      );
+      await expect(failure).rejects.not.toThrow(/zero sections.*zero sections/);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('says a shared reason once, and names both titles, when a third succeeds', async () => {
+    const temp = openTempStore();
+    try {
+      // Due for a refresh, so it is attempted beside two titles eCFR does not list.
+      temp.store.setMeta('synced_at', '2020-01-01T00:00:00.000Z');
+      const logger = createTestLogger();
+      const state = await ensureIndex(temp.store, loadConfig({ CFR_TITLES: '38,40,41' }), logger, {
+        createEcfr: () => multiTitleEcfr(),
+      });
+      expect(state).toBe('stale');
+      const warning = logger.records.find((record) => record.message.includes('refresh failed'));
+      expect(warning?.fields).toMatchObject({ titles: [40, 41] });
+      const message = String((warning?.fields as Record<string, unknown>)['message']);
+      expect(message.match(/does not include the title/g)).toHaveLength(1);
+      expect(message).not.toMatch(/Title|all 2/);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('names no title when the title list itself could not be read', async () => {
+    const temp = openTempStore();
+    try {
+      temp.store.setMeta('synced_at', '2020-01-01T00:00:00.000Z');
+      const logger = createTestLogger();
+      expect(
+        await ensureIndex(temp.store, loadConfig({}), logger, { createEcfr: offlineEcfr }),
+      ).toBe('stale');
+      const warning = logger.records.find((record) => record.message.includes('refresh failed'));
+      expect(warning?.fields).not.toHaveProperty('titles');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('gives each title its own reason when titles fail for different reasons', async () => {
     const temp = openTempStore({ seed: false });
     try {

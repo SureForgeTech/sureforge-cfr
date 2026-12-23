@@ -1498,6 +1498,14 @@ function formatSyncOverview(reports: readonly SyncReport[], partial: boolean): s
     const images = total((report) => report.imageContentSections, 'provision', 'provisions');
     lines.push(`Images are not included: ${images} affected`);
   }
+  if (reports.some((report) => report.collapsedDuplicates > 0)) {
+    const repeats = total((report) => report.collapsedDuplicates, 'repeat', 'repeats');
+    lines.push(`Duplicates: ${repeats} collapsed`);
+  }
+  if (reports.some((report) => report.partDisambiguated > 0)) {
+    const shared = total((report) => report.partDisambiguated, 'citation', 'citations');
+    lines.push(`Same citation in several parts: ${shared} told apart by part`);
+  }
   for (const { title, changes } of reports) {
     const { changed, added, removed } = changes;
     if (changed + added + removed > 0) {

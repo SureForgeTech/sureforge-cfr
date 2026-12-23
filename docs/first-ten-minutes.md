@@ -85,9 +85,9 @@ For a single title the command writes one line to stdout:
 synced <sections> sections + <appendices> appendices (issue date <YYYY-MM-DD>; <what changed>; <duration> ms; corpus hash <sha256>)
 ```
 
-With several titles, a terminal shows the totals and the titles that changed,
-or every title that was updated if some of the others failed; redirected output
-keeps one such line per title.
+With several titles, a terminal shows the totals and the titles that changed;
+redirected output keeps one such line per title. From 0.2.7 on, if some titles
+fail, a terminal names every title that was updated.
 
 That is the whole of stdout, but it is not the whole of the output: progress
 goes to stderr. At a terminal it is one line that updates in place; otherwise,

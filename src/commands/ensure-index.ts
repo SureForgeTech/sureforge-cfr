@@ -99,12 +99,21 @@ export interface TitleSyncFailure {
   readonly error: unknown;
 }
 
+/**
+ * A failure's reason without its own title number, so the same fault in
+ * every title reads as one reason. The caller names the titles.
+ */
+function reasonWithoutTitle({ title, error }: TitleSyncFailure): string {
+  const reason = error instanceof Error ? error.message : String(error);
+  return reason.replaceAll(`title ${title}`, 'the title');
+}
+
 /** The failed titles grouped by reason, so one outage reads as one reason. */
 export function describeFailures(failures: readonly TitleSyncFailure[]): string {
   const byReason = new Map<string, number[]>();
-  for (const { title, error } of failures) {
-    const reason = error instanceof Error ? error.message : String(error);
-    byReason.set(reason, [...(byReason.get(reason) ?? []), title]);
+  for (const failure of failures) {
+    const reason = reasonWithoutTitle(failure);
+    byReason.set(reason, [...(byReason.get(reason) ?? []), failure.title]);
   }
   return [...byReason]
     .map(([reason, titles]) => {
@@ -114,22 +123,22 @@ export function describeFailures(failures: readonly TitleSyncFailure[]): string 
     .join(' ');
 }
 
-/** A startup sync that rebuilt some titles, or none, and which ones failed. */
+/** A startup sync of several titles in which some, or all, failed. */
 class StartupSyncError extends CommandError {
   readonly failedTitles: readonly number[];
 
-  constructor(failures: readonly TitleSyncFailure[]) {
+  constructor(failures: readonly TitleSyncFailure[], attempted: number) {
     // The next step is the same for every title, so it is said once, and
     // only for a failure to reach eCFR: running the update again does not
     // help with a document this version cannot read.
     const retry = failures.some(({ error }) => error instanceof CommandError);
-    // One shared reason needs no title numbers: the progress summary and the
-    // refresh warning already name the titles.
-    const reasons = new Set(
-      failures.map(({ error }) => (error instanceof Error ? error.message : String(error))),
-    );
-    const [shared] = reasons;
-    const text = reasons.size === 1 && shared !== undefined ? shared : describeFailures(failures);
+    const [shared, ...others] = new Set(failures.map(reasonWithoutTitle));
+    let text = describeFailures(failures);
+    if (shared !== undefined && others.length === 0) {
+      // One shared reason needs no list of numbers: either it was every
+      // title, or the progress summary and the refresh warning name them.
+      text = failures.length === attempted ? `all ${attempted} titles failed: ${shared}` : shared;
+    }
     super(`${text}${retry ? ` ${SYNC_NEXT_STEP}` : ''}`, EXIT.ERROR);
     this.failedTitles = failures.map(({ title }) => title);
   }
@@ -211,7 +220,21 @@ async function syncAllTitles(
   } finally {
     logger.syncProgress?.end(failures.map((failure) => failure.title));
   }
-  if (failures.length > 0) throw new StartupSyncError(failures);
+  if (failures.length > 0) throw new StartupSyncError(failures, titles.length);
+}
+
+/**
+ * The titles a failed refresh warning names: only those that failed. When
+ * the title list itself could not be read, no title was attempted, so none
+ * is named.
+ */
+function failedTitles(
+  error: unknown,
+  config: AppConfig,
+  attempted: readonly number[],
+): { titles?: readonly number[] } {
+  if (error instanceof StartupSyncError) return { titles: error.failedTitles };
+  return config.syncAllTitles === true ? {} : { titles: attempted };
 }
 
 /** One JSON log line's fields, or null for anything else (a crash trace, say). */
@@ -238,7 +261,11 @@ function forwardWorkerLog(stderr: Readable, logger: Logger): void {
   if (logger.syncProgress === undefined) {
     stderr.on('data', (chunk: Buffer) => {
       const line = String(chunk).trim();
-      if (line.length > 0) logger.warn('refresh worker', { detail: line });
+      if (line.length === 0) return;
+      // An error stays an error, or CFR_LOG_LEVEL=error would drop the only
+      // record of which request failed.
+      const isError = line.split('\n').some((entry) => parseLogLine(entry)?.['level'] === 'error');
+      logger[isError ? 'error' : 'warn']('refresh worker', { detail: line });
     });
     return;
   }
@@ -399,8 +426,7 @@ export async function ensureIndex(
     } catch (error) {
       logger.warn('refresh failed, serving existing index', {
         message: error instanceof Error ? error.message : String(error),
-        // Only the titles that failed: the others were refreshed.
-        titles: error instanceof StartupSyncError ? error.failedTitles : needsSync,
+        ...failedTitles(error, config, needsSync),
       });
       return 'stale';
     }
