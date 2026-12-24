@@ -20,13 +20,14 @@ const SECTION_SIGN_RE = new RegExp(
 );
 
 /** The agency name a contractor writes, in CAPS: `so far 4.5 percent` is prose. */
-const AGENCY_NAME_RE = /\b(FAR|DFARS)\b\s+/g;
-const AGENCY_CLAUSE_RE = /clause\s+/iy;
+const AGENCY_NAME_RE = /\b(FAR|DFARS)\)?\s+/g;
+const AGENCY_CLAUSE_RE = /(?:clauses?|provisions?)\s+/iy;
 const AGENCY_SIGN_RE = /§§?\s*/y;
 const AGENCY_PAREN_RE = /\s*\([^()]*\)\s*/y;
-const AGENCY_NUMBER_RE = /\d{1,4}\.\d{1,4}[a-z]{0,3}/iy;
-const AGENCY_NUMBER_TAIL_RE = /-\d{1,4}[a-z]{0,3}/y;
-const AGENCY_SEPARATOR_RE = /(?:,|;|&|\band\b|\bor\b)/iy;
+const AGENCY_NUMBER_RE = /\d{1,4}\.\d+[a-z]{0,3}/iy;
+const AGENCY_NUMBER_TAIL_RE = /-\d+[a-z]{0,3}/y;
+const AGENCY_SEPARATOR_RE = /(?:,|;|&|\/|\band\b|\bor\b)/iy;
+const AGENCY_BULLET_RE = /[-*•]\s*/y;
 const AGENCY_GAP_RE = /\s*/y;
 const SENTENCE_END_CHARS = '.,;:!?)]}"\'';
 
@@ -123,10 +124,11 @@ function collectBareCitations(
   return matches;
 }
 
-interface AgencyItem {
+interface AgencyNum {
   readonly number: string;
   readonly numberEnd: number;
   readonly followed: boolean;
+  readonly soft: boolean;
 }
 
 function skipParens(text: string, at: number): number {
@@ -144,6 +146,8 @@ function agencyItemStart(text: string, at: number): number {
   for (;;) {
     AGENCY_GAP_RE.lastIndex = pos;
     pos = skipParens(text, pos + (AGENCY_GAP_RE.exec(text)?.[0] ?? '').length);
+    AGENCY_BULLET_RE.lastIndex = pos;
+    pos += AGENCY_BULLET_RE.exec(text)?.[0].length ?? 0;
     AGENCY_SEPARATOR_RE.lastIndex = pos;
     const separator = AGENCY_SEPARATOR_RE.exec(text);
     if (separator === null) return pos;
@@ -151,11 +155,8 @@ function agencyItemStart(text: string, at: number): number {
   }
 }
 
-/**
- * Read one clause number out of running text. The FIRST number after the name needs a
- * boundary — a plain word there is prose — but a number after a list separator is a list item.
- */
-function readAgencyItem(text: string, at: number, first: boolean): AgencyItem | null {
+/** Read one clause number out of running text; strong = a hyphen, or three digits after the dot. */
+function readAgencyItem(text: string, at: number, first: boolean, soft: boolean): AgencyNum | null {
   const start = agencyItemStart(text, at);
   AGENCY_NUMBER_RE.lastIndex = start;
   const numberMatch = AGENCY_NUMBER_RE.exec(text);
@@ -169,6 +170,7 @@ function readAgencyItem(text: string, at: number, first: boolean): AgencyItem | 
     number += tail[0];
     pos = tail.index + tail[0].length;
   }
+  const strong = /-|\.\d{3}/.test(number);
   // The number ends BEFORE its parentheticals: a bare `§ X.Y` inside one is its own citation.
   const parensEnd = skipParens(text, pos);
   AGENCY_GAP_RE.lastIndex = parensEnd;
@@ -176,14 +178,16 @@ function readAgencyItem(text: string, at: number, first: boolean): AgencyItem | 
   const after = parensEnd + gap.length;
   AGENCY_SEPARATOR_RE.lastIndex = after;
   const separator = AGENCY_SEPARATOR_RE.exec(text);
+  const followed = separator !== null;
   const accepted =
-    separator !== null ||
-    number.includes('-') ||
+    followed ||
+    strong ||
     gap.includes('\n') ||
     after >= text.length ||
-    SENTENCE_END_CHARS.includes(text[after] ?? '');
+    SENTENCE_END_CHARS.includes(text.charAt(after));
   if (first && !accepted) return null;
-  return { number, numberEnd: pos, followed: separator !== null };
+  if (soft && !strong) return null;
+  return { number, numberEnd: pos, followed, soft: !followed && gap.includes('\n') };
 }
 
 function agencyItem(name: string, number: string): ExtractedItem | null {
@@ -215,13 +219,15 @@ function collectAgencyCitations(text: string): {
     const sign = AGENCY_SIGN_RE.exec(text);
     if (sign !== null) pos = sign.index + sign[0].length;
     let end = -1;
+    let soft = false;
     for (;;) {
-      const item = readAgencyItem(text, pos, end < 0);
+      const item = readAgencyItem(text, pos, end < 0, soft);
       if (item === null) break;
+      soft = item.soft;
       const parsed = agencyItem(name, item.number);
-      if (parsed !== null) matches.push({ pos: nameMatch.index, item: parsed });
-      end = item.numberEnd;
-      if (!item.followed) break;
+      if (parsed !== null) matches.push({ pos: item.numberEnd - item.number.length, item: parsed });
+      if (end < 0) end = item.numberEnd;
+      if (!item.followed && !item.soft) break;
       pos = skipParens(text, item.numberEnd);
     }
     if (end >= 0) spans.push({ start: nameMatch.index, end });
