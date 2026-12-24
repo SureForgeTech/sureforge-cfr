@@ -597,11 +597,15 @@ describe('ensureIndex', () => {
       const deps = { createEcfr: () => multiTitleEcfr() };
       const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
       // Title 35 is reserved: eCFR does not list it, so it can never sync.
-      await expect(runSyncCommand(config, createTestLogger(), deps, 35)).rejects.toThrow();
+      const logger = createTestLogger();
+      const warned = (): string => logger.records.map(({ message }) => message).join('\n');
+      await expect(runSyncCommand(config, logger, deps, 35)).rejects.toThrow();
       expect(temp.store.chosenTitles()).toBeUndefined();
+      expect(warned()).toMatch(/no choice of titles is saved.*cfr-free update --title 35`/);
       await runSyncCommand(config, createTestLogger(), deps, 32);
-      await expect(runSyncCommand(config, createTestLogger(), deps, 35)).rejects.toThrow();
+      await expect(runSyncCommand(config, logger, deps, 35)).rejects.toThrow();
       expect(temp.store.chosenTitles()).toEqual([32, 38]);
+      expect(warned()).toContain('leave out Title 35');
       const updated = await runSyncCommand(config, createTestLogger(), deps);
       expect(updated.map(({ title }) => title)).toEqual([38, 32]);
     } finally {
@@ -622,6 +626,11 @@ describe('ensureIndex', () => {
       expect(service.verifyCitations('See § 4.125.').indexNotice).toMatch(held);
       expect(formatCiteCheckReport(service.verifyCitations('See § 99.999.'))).toMatch(held);
       expect(service.verifyCitations('See 38 CFR 4.125.')).not.toHaveProperty('indexNotice');
+      expect(service.getSection('4.125').notice).toMatch(held);
+      expect(service.getSection('38 CFR 4.125').notice).toBeNull();
+      expect(() => service.getSection('99.999')).toThrow(held);
+      const [miss] = service.getSectionsBatch(['99.999']).results;
+      expect(JSON.stringify(miss)).toMatch(held);
     } finally {
       temp.cleanup();
     }

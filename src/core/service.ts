@@ -956,6 +956,8 @@ export class CFRService {
     }
     const candidates = this.partScopedCandidates(citation, title);
     if (candidates !== '') parts.push(candidates);
+    const held = title === undefined ? chosenTitlesNote(this.store) : undefined;
+    if (held !== undefined) parts.push(held);
     if (mentions.length > 0) parts.push(`Indexed sections that mention it: ${mentions.join(', ')}`);
     return parts.join('. ');
   }
@@ -1088,7 +1090,7 @@ export class CFRService {
     }
     const scope = requested === undefined ? normalized.title : requested;
     const row = this.resolveSection(normalized.citation, normalized.kind, scope);
-    return this.sectionDetail(row);
+    return this.sectionDetail(row, scope === undefined);
   }
 
   /**
@@ -1128,7 +1130,7 @@ export class CFRService {
     const all = this.store.rowsForCitation(name);
     const rows = all.filter((row) => scope === undefined || row.title === scope);
     const row = this.uniqueSection(name, rows);
-    if (row !== undefined) return this.sectionDetail(row);
+    if (row !== undefined) return this.sectionDetail(row, scope === undefined);
     if (all.length === 0) {
       // Nothing anywhere carries this name, so it is not a citation this
       // index knows — UNLESS the index holds it part-scoped, in which case
@@ -1147,8 +1149,10 @@ export class CFRService {
     throw new ServiceError(this.notFoundMessage(name, scope), 'not_found');
   }
 
-  private sectionDetail(row: SectionRow): SectionDetail {
+  /** `untitled` says that the read named no title, so other titles matter. */
+  private sectionDetail(row: SectionRow, untitled: boolean): SectionDetail {
     const status = this.indexFreshness(row.title);
+    const held = untitled ? chosenTitlesNote(this.store) : undefined;
     const gap = verificationGap(row.citation, row.title);
     return {
       title: row.title,
@@ -1209,7 +1213,7 @@ export class CFRService {
       // Citation support uses the same title-scoped edges as citedBy.
       citationSupport: this.store.citationSupport(row.citation, row.title),
       indexStale: status.stale,
-      notice: noticeFor(status, row.title),
+      notice: [noticeFor(status, row.title), held].filter(Boolean).join('. ') || null,
       demo: this.demo,
     };
   }

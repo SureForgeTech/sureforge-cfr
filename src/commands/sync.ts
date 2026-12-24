@@ -6,6 +6,7 @@ import {
   createEcfrApi,
   describeFailures,
   syncWithGuidance,
+  warnUnsavedTitles,
   withChosenTitles,
   withUpstreamGuidance,
   type EnsureIndexDeps,
@@ -80,7 +81,9 @@ export async function runSyncCommand(
     const ordered = titleSyncOrder(titles, selected === 'all');
     logger.syncProgress?.start(ordered.length, store.storeSummary().provisions === 0);
     const { reports, failures } = await syncTitles(ordered, { ecfr, store, logger });
-    logger.syncProgress?.end(failures.map((failure) => failure.title));
+    const failed = failures.map((failure) => failure.title);
+    logger.syncProgress?.end(failed);
+    warnUnsavedTitles(store, logger, failed);
     const [first] = failures;
     if (first === undefined) return reports;
     if (selected !== 'all' && titles.length === 1) throw first.error;

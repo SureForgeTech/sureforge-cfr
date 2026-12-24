@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { titleSyncOrder, type AppConfig } from '../config.js';
-import type { IndexCoverage } from './index-preparation.js';
+import { updateCommand, type IndexCoverage } from './index-preparation.js';
 import { HttpClient } from '../core/http-client.js';
 import { EcfrApi } from '../core/ecfr.js';
 import { CommandError, EXIT } from '../exit-codes.js';
@@ -167,6 +167,20 @@ export function withChosenTitles(store: Store, config: AppConfig): AppConfig {
   return chosen === undefined ? config : { ...config, titles: chosen, syncAllTitles: false };
 }
 
+/**
+ * Say what a failed title means for later commands: only titles that were
+ * synced become part of the remembered choice.
+ */
+export function warnUnsavedTitles(store: Store, logger: Logger, failed: readonly number[]): void {
+  const unsaved = failed.filter((title) => store.countSections(title) === 0);
+  if (unsaved.length === 0 || store.activeTitleCatalog() !== undefined) return;
+  const effect =
+    store.chosenTitles() === undefined
+      ? 'no choice of titles is saved, so commands without CFR_TITLES cover all titles (about 2 GB)'
+      : `commands without CFR_TITLES leave out Title ${unsaved.join(', ')}, which did not download`;
+  logger.warn(`${effect}. To add what is missing, run ${updateCommand(unsaved)}`);
+}
+
 /** Renew the titles eCFR has not changed; returns the ones to download. */
 async function changedTitles(
   store: Store,
@@ -257,7 +271,9 @@ async function syncAllTitles(
       }
     }
   } finally {
-    logger.syncProgress?.end(failures.map((failure) => failure.title));
+    const failed = failures.map((failure) => failure.title);
+    logger.syncProgress?.end(failed);
+    warnUnsavedTitles(store, logger, failed);
   }
   if (failures.length > 0) throw new StartupSyncError(failures, titles.length);
 }

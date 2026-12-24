@@ -71,8 +71,7 @@ npx -y cfr-free update
 
 This is the step that downloads the corpus: it pulls every active title by
 default (or the comma-separated CFR titles 1–50 named in `CFR_TITLES`, such
-as `CFR_TITLES=38,32`, to scope it down; keep it set for every later command,
-or the next one starts downloading the other titles) from the
+as `CFR_TITLES=38,32`, to scope it down) from the
 [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1) and writes one
 SQLite file — `~/.cfr-free/index.sqlite` by default (`CFR_INDEX_PATH` moves
 it; see [Configuration](../README.md#configuration)). How long that takes
@@ -80,9 +79,13 @@ depends on the title set and your network. All 49 titles took about 4 minutes
 and 1.8 GB of disk in one measured run (0.2.6, December 2026); a small title
 takes seconds.
 
-The index remembers a choice of titles: later commands keep to it, with or
-without `CFR_TITLES`. `cfr-free update --title N` adds a title, and
-`cfr-free update --title all` switches to every title.
+From 0.2.7 on, the index remembers a choice of titles: later commands without
+`CFR_TITLES` keep to the titles it holds. There are two exceptions. If the first
+title you choose fails to download, nothing is remembered yet, so repeat that
+command before a plain `update`. And once every title was asked for, the index
+keeps covering every title. `npx -y cfr-free update --title N` adds a title, and
+`npx -y cfr-free update --title all` switches to every title. With 0.2.6, keep
+`CFR_TITLES` set for every command.
 
 For a single title the command writes one line to stdout:
 
