@@ -1,6 +1,11 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
-import { normalizeCitation, normalizeTitledCitation, upstreamCitation } from './citations.js';
+import {
+  normalizeCitation,
+  normalizeTitledCitation,
+  parseAgencyCitation,
+  upstreamCitation,
+} from './citations.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
 import { extractCrossTitleReferences, extractReferences } from './references.js';
 import { verifyCitationsInStore, type CitationVerificationReport } from './cite-check.js';
@@ -1127,7 +1132,18 @@ export class CFRService {
   ): SectionDetail {
     const parsed = citationInputSchema.safeParse(citationInput);
     if (!parsed.success) toServiceError(parsed.error, CITATION_HINTS);
-    const normalized = parseCitation(parsed.data);
+    // An agency name (FAR, DFARS) stands for a title, so it is read BEFORE
+    // the ordinary citation parse: a prefix that disagrees with its part is
+    // reported here, not corrected.
+    const agency = parseAgencyCitation(parsed.data);
+    if (agency !== null && agency.kind === 'mismatch') {
+      throw new ServiceError(agency.message, 'invalid_input');
+    }
+    // A body the strict grammar does not model is read the way the `48 CFR` form is.
+    if (agency !== null && agency.kind === 'loose') {
+      return this.readLooseSection(`${agency.title} CFR ${agency.body}`, titleInput);
+    }
+    const normalized = agency ?? parseCitation(parsed.data);
     if (normalized === null) {
       // The strict grammar exists to keep search-pin heuristics honest. A
       // READ, though, should serve every stored provision: part-scoped

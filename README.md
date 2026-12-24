@@ -317,6 +317,16 @@ cfr-free get 4.125 --format json --refs --cited-by
 cfr-free get 70.1 --title 32 --format text
 ```
 
+Contractors write acquisitions clauses by the name of their regulation, and
+`get` reads them in that form: the FAR is Title 48 parts 1-99, the DFARS
+parts 200-299. A name that disagrees with the part it carries
+(`FAR 252.204-7012`) is reported with the reason, never silently corrected.
+
+```bash
+cfr-free get "FAR 52.204-21"
+cfr-free get "DFARS clause 252.204-7012"
+```
+
 `cfr-free refs` reshapes the same provision into its citation graph —
 outgoing same-title and cross-title references, incoming `citedBy`,
 Structural Citation Support counts and statutory authority links — with

@@ -112,6 +112,82 @@ export function normalizeTitledCitation(input: string): TitledCitation | null {
 }
 
 /**
+ * A citation that names an agency acquisition regulation the way a
+ * contractor writes it (`FAR 52.204-21`, `DFARS clause 252.204-7012`); a
+ * MISMATCH IS AN ANSWER — the reader cannot know which the caller meant, so
+ * the disagreement is reported, never corrected.
+ */
+export type AgencyCitation =
+  | { readonly kind: 'section'; readonly citation: string; readonly title: number }
+  | { readonly kind: 'loose'; readonly body: string; readonly title: number }
+  | { readonly kind: 'mismatch'; readonly message: string };
+
+/** FAR is Title 48 chapter 1 (parts 1-99); DFARS is chapter 2 (parts 200-299). */
+const AGENCY_RANGES = new Map<string, { title: number; firstPart: number; lastPart: number }>([
+  ['FAR', { title: 48, firstPart: 1, lastPart: 99 }],
+  ['DFARS', { title: 48, firstPart: 200, lastPart: 299 }],
+]);
+
+/** The agency name and the provision it names. */
+const AGENCY_PREFIX_RE = /^(FAR|DFARS)\s+(.*)$/i;
+
+/** The `clause` word a contractor writes between the name and the number. */
+const CLAUSE_WORD_RE = /^clause\s+/i;
+
+/**
+ * The trailing qualifiers a contractor writes after a clause number: a
+ * paragraph designator (`(b)`, `(1)`, `(iv)`) or an effective date
+ * (`(NOV 2024)`, `(JUNE 2020)`, `(Nov. 2024)`). A date needs a month NAME,
+ * so `(note)` and `(XYZ 2024)` are NOT qualifiers and are left alone.
+ */
+const TRAILING_QUALIFIER_RE =
+  /\s*\((?:[a-z]|\d+|[ivxlcdm]+|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4})\)$/i;
+
+function stripTrailingQualifiers(text: string): string {
+  let stripped = text;
+  for (;;) {
+    const next = stripped.replace(TRAILING_QUALIFIER_RE, '');
+    if (next === stripped) return stripped;
+    stripped = next;
+  }
+}
+
+/**
+ * Parse a citation that names its agency regulation into the Title 48
+ * provision it means. The name stands for a title, so it DECIDES the title;
+ * the part it carries must fall in that title's range, or be reported.
+ *
+ * A body the strict grammar does not model (`215.404-71-1`) comes back
+ * LOOSE: the caller reads it through the same lookup the `48 CFR` form uses.
+ *
+ * @returns The provision and its title, a loose body, a mismatch to REPORT, or `null`.
+ */
+export function parseAgencyCitation(input: string): AgencyCitation | null {
+  const trimmed = collapseWhitespace(input);
+  if (trimmed.length === 0 || trimmed.length > MAX_CITATION_LENGTH) return null;
+  const match = AGENCY_PREFIX_RE.exec(trimmed);
+  if (match === null) return null;
+  const name = (match[1] ?? '').toUpperCase();
+  const range = AGENCY_RANGES.get(name);
+  if (range === undefined) return null;
+  const stripped = stripTrailingQualifiers((match[2] ?? '').replace(CLAUSE_WORD_RE, ''));
+  const body = parseCitationBody(stripped);
+  // An appendix name is not a section number: the loose lookup is for sections.
+  if (body !== null && body.kind !== 'section') return null;
+  // The part the name claims: the leading digits are the part; a bare fragment claims none.
+  const citation = body === null ? stripped.replace(/^§\s*/, '') : body.citation;
+  const part = Number.parseInt(citation, 10);
+  if (citation.includes('.') && (part < range.firstPart || part > range.lastPart)) {
+    const message =
+      `${name} covers Title ${range.title} parts ${range.firstPart}-${range.lastPart}, ` +
+      `but ${citation} is part ${part} — the prefix and the part disagree`;
+    return { kind: 'mismatch', message };
+  }
+  if (body === null) return { kind: 'loose', body: stripped, title: range.title };
+  return { kind: 'section', citation: body.citation, title: range.title };
+}
+
+/**
  * The one provision in a parsed document that a citation names.
  *
  * CR-17 found two functions named `findProvision` with the same intent and
