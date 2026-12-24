@@ -117,6 +117,18 @@ describe('a list that a title does not end', () => {
     ],
     ['FAR:\n| 1 | 52.204-21 |', ['52.204-21']],
     ['FAR:\n| [X] | 52.212-5 |', ['52.212-5']],
+    ['FAR 52.204-21\n1) 52.212-5\n252.204-7012', ['52.204-21', '52.212-5']],
+    [
+      'DFARS 252.204-7012\n| 52.204-21 | Basic Safeguarding |\n- 200.167-1 Government Property',
+      ['252.204-7012', '200.167-1'],
+    ],
+    [
+      'DFARS 252.204-7012\n| 52.204-21 |\n- 200.167-1, 552.1',
+      ['252.204-7012', '200.167-1', '552.1'],
+    ],
+    ['FAR:\n| 1 | 52.204-21 |\n| 2 | 52.212-5 |', ['52.204-21', '52.212-5']],
+    ['FAR:\n| ' + 'a'.repeat(197) + ' ' + ', '.repeat(60) + '52.204-21 Title', []],
+    ['FAR:\nDFARS:\n52.204-21', []],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
   });
@@ -180,6 +192,10 @@ describe('a name that starts a new list', () => {
     [
       'FAR\n52.204-21 Title (FAR 4.1903(a))\n52.212-5 Title (FAR 12.301(b)(4))\n52.219-8 Title',
       ['FAR 52.204-21', 'FAR 4.1903', 'FAR 52.212-5', 'FAR 12.301', 'FAR 52.219-8'],
+    ],
+    [
+      'FAR\n52.204-21 Title (FAR 4.1903(a)(b)(c))\n52.212-5 Title',
+      ['FAR 52.204-21', 'FAR 4.1903', 'FAR 52.212-5'],
     ],
     [
       'FAR\n52.204-21 Title (see DFARS 204.7304(c))\n52.212-5 Title',
