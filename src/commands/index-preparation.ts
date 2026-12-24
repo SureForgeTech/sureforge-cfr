@@ -17,6 +17,8 @@ export interface IndexCoverage {
   readonly missing: readonly number[];
   /** True when any configured title is missing or stale. */
   readonly needsSync: boolean;
+  /** True when every active title is configured, not a choice of them. */
+  readonly allTitles: boolean;
 }
 
 export interface IndexPreparationDeps {
@@ -25,6 +27,18 @@ export interface IndexPreparationDeps {
   readonly build: () => Promise<void>;
   readonly logger: Logger;
   readonly now?: () => number;
+}
+
+/**
+ * The command that downloads `titles`, for a person to type. It names them,
+ * because a terminal does not have the `CFR_TITLES` an MCP app sets, and it
+ * goes through npx, because that install puts no `cfr-free` on the PATH.
+ */
+export function updateCommand(titles: readonly number[], allTitles = false): string {
+  const [first, ...others] = titles;
+  if (allTitles || first === undefined) return '`npx -y cfr-free update --title all`';
+  const rest = others.length === 0 ? '' : ` (then the same for ${others.join(', ')})`;
+  return `\`npx -y cfr-free update --title ${first}\`${rest}`;
 }
 
 function elapsed(ms: number): string {
@@ -54,7 +68,7 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
     });
 
   return () => {
-    const { expected, missing } = deps.coverage();
+    const { expected, missing, allTitles } = deps.coverage();
     if (missing.length === 0) return { kind: 'ready' };
     const ready = expected.length - missing.length;
     const progress = `${ready} of ${expected.length} CFR titles ready`;
@@ -73,7 +87,8 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
         message:
           'The regulation index could not be downloaded, so there is no answer. Check the ' +
           'connection to www.ecfr.gov and the free disk space (every title needs about 2 GB), ' +
-          'then run `cfr-free update` in a terminal: it shows the reason.',
+          `then run ${updateCommand(missing, allTitles)} in a terminal: it shows the reason. ` +
+          'If the app sets CFR_INDEX_PATH, set it there too.',
       };
     }
     return {
@@ -82,7 +97,8 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
         `INCOMPLETE INDEX: ${progress}. ` +
         (running
           ? 'The rest are still downloading. '
-          : 'The rest could not be downloaded; run `cfr-free update` in a terminal. ') +
+          : `The rest could not be downloaded; run ${updateCommand(missing, allTitles)} in a ` +
+            'terminal, with CFR_INDEX_PATH set if the app sets it. ') +
         'A provision not found here may still exist. ' +
         `Titles not covered: ${missing.join(', ')}.`,
     };
