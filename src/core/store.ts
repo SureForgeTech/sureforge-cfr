@@ -1440,7 +1440,16 @@ export class Store {
 
   /** The latest active title list learned from eCFR, if one was saved. */
   activeTitleCatalog(): readonly number[] | undefined {
-    const saved = this.getMeta('active_title_catalog');
+    return this.savedTitles('active_title_catalog');
+  }
+
+  /** The titles chosen for this index; a full sync replaces the choice for good. */
+  chosenTitles(): readonly number[] | undefined {
+    return this.activeTitleCatalog() === undefined ? this.savedTitles('chosen_titles') : undefined;
+  }
+
+  private savedTitles(key: string): readonly number[] | undefined {
+    const saved = this.getMeta(key);
     if (saved === null) return undefined;
     const entries = saved.split(',');
     if (entries.some((entry) => !/^[1-9][0-9]?$/.test(entry))) return undefined;
@@ -1450,8 +1459,25 @@ export class Store {
 
   /** Record catalog scope before a full sync so failed titles remain visible. */
   saveActiveTitleCatalog(titles: readonly number[]): void {
+    this.saveTitles('active_title_catalog', titles);
+  }
+
+  /** Record a choice of titles before syncing them; titles already held stay in it. */
+  addChosenTitles(titles: readonly number[]): void {
+    if (this.activeTitleCatalog() !== undefined) return;
+    const before = this.chosenTitles() ?? [];
+    this.saveTitles('chosen_titles', [...before, ...this.indexedTitles(), ...titles]);
+  }
+
+  private saveTitles(key: string, titles: readonly number[]): void {
     const sorted = [...new Set(titles)].sort((left, right) => left - right);
-    this.stmt(UPSERT_META_SQL).run('active_title_catalog', sorted.join(','));
+    this.stmt(UPSERT_META_SQL).run(key, sorted.join(','));
+  }
+
+  /** Record that a title's rows were found current at `at`, without rebuilding them. */
+  renewSyncedAt(title: number, at: string): void {
+    this.stmt(UPSERT_META_SQL).run(`title.${title}.synced_at`, at);
+    if (title === DEFAULT_TITLE) this.stmt(UPSERT_META_SQL).run('synced_at', at);
   }
 
   getMeta(key: string): string | null {

@@ -5,7 +5,7 @@ import { CFRService, type PresentedHit, type SearchResponse } from '../core/serv
 import { Store } from '../core/store.js';
 import { readsClaimsShorthand } from '../core/titles.js';
 import type { Logger } from '../logger.js';
-import { ensureIndex, createEcfrApi } from './ensure-index.js';
+import { ensureIndex, createEcfrApi, withChosenTitles } from './ensure-index.js';
 
 /**
  * The search parameters the CLI accepts, mirroring the HTTP query
@@ -71,7 +71,7 @@ export async function runSearchCommand(
       }
     }
     const service = new CFRService(store, config.maxAgeDays, createEcfrApi(), logger, {
-      statusTitle: servingTitle(config.titles),
+      statusTitle: servingTitle(withChosenTitles(store, config).titles),
       demo: options.demo === true,
     });
     const result = service.search({ query: effectiveQuery, ...options });

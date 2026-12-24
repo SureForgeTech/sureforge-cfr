@@ -6,6 +6,7 @@ import {
   createEcfrApi,
   describeFailures,
   syncWithGuidance,
+  withChosenTitles,
   withUpstreamGuidance,
   type EnsureIndexDeps,
   type TitleSyncFailure,
@@ -59,22 +60,24 @@ export async function runSyncCommand(
   scope?: TitleScope,
 ): Promise<SyncReport[]> {
   const ecfr = (deps.createEcfr ?? createEcfrApi)();
-  const selected = scope ?? (config.syncAllTitles === true ? 'all' : undefined);
-  let titles: readonly number[];
-  if (selected === 'all') {
-    const catalog = await withUpstreamGuidance(() => ecfr.getSyncTitles(), logger, '');
-    titles = catalog.active;
-    for (const title of catalog.reserved) logger.info('skipping reserved CFR title', { title });
-  } else {
-    titles = selected === undefined ? config.titles : [selected];
-  }
   // allowSchemaUpgrade: sync adopts an older on-disk schema in place
   // (transactionally, rows preserved) and then wholesale-rebuilds every
   // row, instead of refusing to open the very file it exists to rebuild.
   // Downgrades still fail inside open().
   const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
   try {
-    if (selected === 'all') store.saveActiveTitleCatalog(titles);
+    const { titles: configured, syncAllTitles } = withChosenTitles(store, config);
+    const selected = scope ?? (syncAllTitles === true ? 'all' : undefined);
+    let titles: readonly number[];
+    if (selected === 'all') {
+      const catalog = await withUpstreamGuidance(() => ecfr.getSyncTitles(), logger, '');
+      titles = catalog.active;
+      for (const title of catalog.reserved) logger.info('skipping reserved CFR title', { title });
+      store.saveActiveTitleCatalog(titles);
+    } else {
+      titles = selected === undefined ? configured : [selected];
+      store.addChosenTitles(titles);
+    }
     const ordered = titleSyncOrder(titles, selected === 'all');
     logger.syncProgress?.start(ordered.length, store.storeSummary().provisions === 0);
     const { reports, failures } = await syncTitles(ordered, { ecfr, store, logger });

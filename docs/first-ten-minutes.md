@@ -79,6 +79,10 @@ depends on the title set and your network; scoped to one title it is a
 single full-title fetch, and the full-catalog
 measurement is tracked on issue #307.
 
+The index remembers a choice of titles: later commands keep to it, with or
+without `CFR_TITLES`. `cfr-free update --title N` adds a title, and
+`cfr-free update --title all` switches to every title.
+
 For a single title the command writes one line to stdout:
 
 ```text

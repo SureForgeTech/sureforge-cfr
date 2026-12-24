@@ -193,6 +193,17 @@ export class EcfrApi {
     return { active: [...active], reserved: [...reserved].filter((title) => !active.has(title)) };
   }
 
+  /** The date eCFR last published a change to each title, in one request. */
+  async getLatestIssueDates(): Promise<ReadonlyMap<number, string>> {
+    const dates = new Map<number, string>();
+    for (const entry of await this.titleCatalog()) {
+      if (entry.latest_issue_date !== null) {
+        dates.set(entry.number, assertDate(entry.latest_issue_date));
+      }
+    }
+    return dates;
+  }
+
   /** Resolve a title's current issue date (eCFR rejects dates past it). */
   async getTitleSchedule(title: number = TITLE_38): Promise<TitleSchedule> {
     const titleNumber = assertTitle(title);

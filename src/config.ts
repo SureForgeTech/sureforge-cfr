@@ -31,6 +31,8 @@ export interface AppConfig {
   readonly titles: readonly number[];
   /** Expand the catalog on an explicit sync. */
   readonly syncAllTitles?: boolean;
+  /** `CFR_TITLES` names nothing, so an index built for chosen titles keeps them. */
+  readonly titlesUnset?: boolean;
   /** Bind address for the HTTP API. */
   readonly host: string;
   /** Bind port for the HTTP API. */
@@ -222,6 +224,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     refreshHours: parseBoundedInt(e.CFR_REFRESH_HOURS, 0, 0, 168, 'CFR_REFRESH_HOURS'),
     titles,
     ...(titles === ACTIVE_TITLES ? { syncAllTitles: true } : {}),
+    ...(titles === ACTIVE_TITLES && e.CFR_TITLES?.trim() !== 'all' ? { titlesUnset: true } : {}),
     host,
     port: parseBoundedInt(e.CFR_PORT, DEFAULT_PORT, 1, 65_535, 'CFR_PORT'),
     allowedHosts: hostNames(e.CFR_ALLOWED_HOSTS ?? '').map((name) => name.toLowerCase()),

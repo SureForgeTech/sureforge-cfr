@@ -8,7 +8,7 @@ import { EcfrApi } from '../core/ecfr.js';
 import { CommandError, EXIT } from '../exit-codes.js';
 import type { Logger } from '../logger.js';
 import { DEFAULT_TITLE, type Store } from '../core/store.js';
-import { syncIndex, type SyncDeps, type SyncReport } from '../core/sync.js';
+import { renewIfUnchanged, syncIndex, type SyncDeps, type SyncReport } from '../core/sync.js';
 import { upstreamFailure } from './upstream-guidance.js';
 import { VERSION } from '../version.js';
 
@@ -154,6 +154,34 @@ export interface EnsureIndexDeps {
   readonly createEcfr?: () => EcfrApi;
 }
 
+/**
+ * Keep an index built for chosen titles at those titles while `CFR_TITLES`
+ * is not set. Without this, one plain search would download all the others.
+ */
+export function withChosenTitles(store: Store, config: AppConfig): AppConfig {
+  const chosen = config.titlesUnset === true ? store.chosenTitles() : undefined;
+  return chosen === undefined ? config : { ...config, titles: chosen, syncAllTitles: false };
+}
+
+/** Renew the titles eCFR has not changed; returns the ones to download. */
+async function changedTitles(
+  store: Store,
+  logger: Logger,
+  ecfr: EcfrApi,
+  titles: readonly number[],
+): Promise<readonly number[]> {
+  if (titles.every((title) => store.countSections(title) === 0)) return titles;
+  try {
+    const latest = await ecfr.getLatestIssueDates();
+    const changed = titles.filter((title) => !renewIfUnchanged(store, title, latest.get(title)));
+    logger.info('checked titles for changes', { checked: titles.length, changed: changed.length });
+    return changed;
+  } catch {
+    // The sync that follows makes the same request and reports its failure.
+    return titles;
+  }
+}
+
 /** The titles one startup sync covers, in sync order; see {@link syncAllTitles}. */
 async function titlesToSync(
   store: Store,
@@ -173,6 +201,8 @@ async function titlesToSync(
         .filter((entry) => entry.needsSync)
         .map((entry) => entry.title);
     }
+  } else {
+    store.addChosenTitles(selected);
   }
   const ordered = titleSyncOrder(selected, config.syncAllTitles === true);
   return only === undefined ? ordered : ordered.filter((title) => only.includes(title));
@@ -206,8 +236,10 @@ async function syncAllTitles(
   options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
   const ecfr = (deps.createEcfr ?? createEcfrApi)();
-  const titles = await titlesToSync(store, config, logger, ecfr, options.only);
-  const single = config.syncAllTitles !== true && titles.length === 1;
+  const covered = await titlesToSync(store, config, logger, ecfr, options.only);
+  const single = config.syncAllTitles !== true && covered.length === 1;
+  const titles = await changedTitles(store, logger, ecfr, covered);
+  if (titles.length === 0) return;
   const failures: TitleSyncFailure[] = [];
   logger.syncProgress?.start(titles.length, store.storeSummary().provisions === 0);
   try {
@@ -400,10 +432,11 @@ export function indexCoverage(store: Store, config: AppConfig): IndexCoverage {
  */
 export async function ensureIndex(
   store: Store,
-  config: AppConfig,
+  configured: AppConfig,
   logger: Logger,
   deps: EnsureIndexDeps = {},
 ): Promise<Freshness> {
+  const config = withChosenTitles(store, configured);
   // Whole-store emptiness, one statement: a title-scoped count would call a
   // store indexed for a CFR_TITLES list without 38 empty and either
   // re-sync every boot or refuse to start (review finding F3).

@@ -8,7 +8,7 @@ import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { createHttpServer, type DiskSnapshot } from '../titan/http-server.js';
 import { openDemoStore } from '../core/demo-data.js';
-import { ensureIndex, createEcfrApi, syncInWorker } from './ensure-index.js';
+import { ensureIndex, createEcfrApi, syncInWorker, withChosenTitles } from './ensure-index.js';
 import { startRefreshScheduler } from './refresh-scheduler.js';
 
 function listenErrorMessage(error: unknown, config: AppConfig): string {
@@ -41,7 +41,7 @@ export interface ServeOptions {
 }
 
 export async function runServeCommand(
-  config: AppConfig,
+  configured: AppConfig,
   logger: Logger,
   options: ServeOptions = {},
 ): Promise<number> {
@@ -50,7 +50,8 @@ export async function runServeCommand(
   const store =
     options.demo === true
       ? openDemoStore()
-      : Store.open(config.indexPath, { allowSchemaUpgrade: true });
+      : Store.open(configured.indexPath, { allowSchemaUpgrade: true });
+  const config = withChosenTitles(store, configured);
   try {
     // ONE eCFR client serves the whole process — the startup sync, the
     // diff facade, /api/v1/diff and the background refresh scheduler all

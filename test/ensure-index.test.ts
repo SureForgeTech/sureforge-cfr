@@ -5,6 +5,7 @@ import { EcfrApi } from '../src/core/ecfr.js';
 import { CommandError } from '../src/exit-codes.js';
 import { CFRService } from '../src/core/service.js';
 import { createEcfrApi, ensureIndex } from '../src/commands/ensure-index.js';
+import { runSyncCommand } from '../src/commands/sync.js';
 import { createTestLogger, FIXTURE_SECTIONS, makeSection, openTempStore } from './helpers.js';
 
 const MINIMAL_XML = `<ECFR><DIV1 N="38" TYPE="TITLE"><HEAD>T</HEAD><DIV3 N="I" TYPE="CHAPTER"><HEAD>C</HEAD>
@@ -560,6 +561,71 @@ describe('ensureIndex', () => {
       expect(freshness).toBe('synced');
       expect(temp.store.countSections()).toBe(1);
       expect(temp.store.getMeta('issue_date')).toBe('2026-10-09');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('keeps an index built for chosen titles at those titles, until all are asked for', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const fetched: string[] = [];
+      const deps = { createEcfr: () => multiTitleEcfr({ fetched }) };
+      const env = { CFR_INDEX_PATH: temp.indexPath };
+      await runSyncCommand(loadConfig(env), createTestLogger(), deps, 38);
+      fetched.length = 0;
+      // A plain search: CFR_TITLES is not set.
+      expect(await ensureIndex(temp.store, loadConfig(env), createTestLogger(), deps)).toBe(
+        'fresh',
+      );
+      expect(fetched).toEqual([]);
+      const updated = await runSyncCommand(loadConfig(env), createTestLogger(), deps);
+      expect(updated.map(({ title }) => title)).toEqual([38]);
+      const all = loadConfig({ ...env, CFR_TITLES: 'all' });
+      expect(await ensureIndex(temp.store, all, createTestLogger(), deps)).toBe('synced');
+      expect(temp.store.storeSummary().titles).toEqual([32, 38]);
+      expect(temp.store.chosenTitles()).toBeUndefined();
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('adds a chosen title to the ones an older index already holds', () => {
+    const temp = openTempStore();
+    try {
+      expect(temp.store.chosenTitles()).toBeUndefined();
+      temp.store.addChosenTitles([32]);
+      expect(temp.store.chosenTitles()).toEqual([32, 38]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('renews an aged title eCFR has not changed, without downloading it again', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
+      const fetched: string[] = [];
+      const deps = { createEcfr: () => multiTitleEcfr({ fetched }) };
+      const age = (): void => temp.store.renewSyncedAt(38, '2020-01-01T00:00:00.000Z');
+      await ensureIndex(temp.store, config, createTestLogger(), deps);
+      age();
+      fetched.length = 0;
+      expect(await ensureIndex(temp.store, config, createTestLogger(), deps)).toBe('synced');
+      expect(fetched).toEqual(['/api/versioner/v1/titles.json']);
+      expect(new CFRService(temp.store, 7).status().stale).toBe(false);
+
+      // A later issue at eCFR, or rows another version built, need the download.
+      for (const [key, value] of [
+        ['title.38.issue_date', '2020-01-01'],
+        ['title.38.built_with', '0.0.1'],
+      ] as const) {
+        temp.store.setMeta(key, value);
+        age();
+        fetched.length = 0;
+        await ensureIndex(temp.store, config, createTestLogger(), deps);
+        expect(fetched.some((path) => path.includes('/full/'))).toBe(true);
+      }
     } finally {
       temp.cleanup();
     }

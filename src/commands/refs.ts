@@ -4,7 +4,7 @@ import { CFRService, type CrossTitleReference, type SectionDetail } from '../cor
 import type { StatutoryAuthority } from '../core/statutory.js';
 import { Store } from '../core/store.js';
 import type { Logger } from '../logger.js';
-import { createEcfrApi, ensureIndex } from './ensure-index.js';
+import { createEcfrApi, ensureIndex, withChosenTitles } from './ensure-index.js';
 
 export interface CitationGraphSummary {
   readonly title: number;
@@ -70,7 +70,7 @@ export async function runRefsCommand(
       await ensureIndex(store, config, logger);
     }
     const service = new CFRService(store, config.maxAgeDays, createEcfrApi(), logger, {
-      statusTitle: servingTitle(config.titles),
+      statusTitle: servingTitle(withChosenTitles(store, config).titles),
       demo: options.demo === true,
     });
     return buildCitationGraph(service.getSection(citation, options.title));

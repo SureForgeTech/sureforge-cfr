@@ -11,6 +11,7 @@ import { TITLE_38 } from './ecfr.js';
 import { DEFAULT_TITLE, type Store } from './store.js';
 import { countNodes, parseStructure, type StructureNode } from './structure.js';
 import { IMAGE_MARKER_PREFIX, parseTitleXml, type RawSection } from './xml.js';
+import { VERSION } from '../version.js';
 
 /**
  * Full index build: resolve the issue date, pull structure + full-title XML,
@@ -323,6 +324,26 @@ function collectAuthorityMeta(
   return meta;
 }
 
+/**
+ * Renew a title's freshness without downloading it, when eCFR has published
+ * nothing for it since the revision held here.
+ *
+ * Only rows this same version built qualify: another version may store more
+ * for the same text. Returns false when the title needs a full sync.
+ */
+export function renewIfUnchanged(
+  store: Store,
+  title: number,
+  latestIssueDate: string | undefined,
+): boolean {
+  const heldIssueDate = store.getMeta(`title.${title}.issue_date`);
+  if (latestIssueDate === undefined || heldIssueDate === null) return false;
+  if (latestIssueDate > heldIssueDate || store.countSections(title) === 0) return false;
+  if (store.getMeta(`title.${title}.built_with`) !== VERSION) return false;
+  store.renewSyncedAt(title, new Date().toISOString());
+  return true;
+}
+
 /** Build (or rebuild) one title's slice of the local index from live eCFR data. */
 export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
   const startedAt = Date.now();
@@ -380,6 +401,7 @@ export async function syncIndex(deps: SyncDeps): Promise<SyncReport> {
     [`title.${title}.structure_expected_appendices`]: String(expected.expectedAppendices),
     [`title.${title}.structure_json`]: JSON.stringify(structureRaw),
     [`title.${title}.parser_version`]: PARSER_VERSION,
+    [`title.${title}.built_with`]: VERSION,
     // The report commits atomically with the index it describes (batch-4
     // R4): filled from the in-transaction snapshot below, BEFORE the meta
     // upserts run — so it still rides the SAME rebuild COMMIT.

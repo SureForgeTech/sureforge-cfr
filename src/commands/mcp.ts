@@ -5,7 +5,13 @@ import { CFRService } from '../core/service.js';
 import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { buildMcpServer } from '../mcp/server.js';
-import { ensureIndex, createEcfrApi, indexCoverage, syncInWorker } from './ensure-index.js';
+import {
+  ensureIndex,
+  createEcfrApi,
+  indexCoverage,
+  syncInWorker,
+  withChosenTitles,
+} from './ensure-index.js';
 import { prepareIndex, tryBuildLock } from './index-preparation.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
 
@@ -19,14 +25,15 @@ import { startRefreshScheduler, type RefreshScheduler } from './refresh-schedule
  * prepared in a worker, and tools say so until it can answer.
  */
 export async function runMcpCommand(
-  config: AppConfig,
+  configured: AppConfig,
   logger: Logger,
   options: { /** Called once the server accepts requests. */ readonly onReady?: () => void } = {},
 ): Promise<void> {
   // Startup open (issue #383): adopt a supported older schema in place so
   // an upgraded install launches its documented MCP server directly — no
   // manual repair sync first. Adoption is transactional and preserves rows.
-  const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
+  const store = Store.open(configured.indexPath, { allowSchemaUpgrade: true });
+  const config = withChosenTitles(store, configured);
   let closed = false;
   const closeStore = (): void => {
     if (!closed) {
