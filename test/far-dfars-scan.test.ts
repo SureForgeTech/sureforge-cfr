@@ -44,6 +44,7 @@ describe('the name a contractor writes, and the prose that is not one', () => {
     ['(as required by the FAR) 3.101 Scope', []],
     ['as required by the FAR (§ 52.204-21), 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 1.2.3', []],
+    ['FAR 52.204-21.5', []],
     ['under the FAR and 4.5.', []],
     ['so far 4.5 percent', []],
     ['FAR 4.5 percent more', []],
@@ -70,6 +71,8 @@ describe('a list that a title does not end', () => {
     ['FAR 52.204-21 Terms\n- 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21, 1.2.3, 52.219-8', ['52.204-21', '52.219-8']],
     ['FAR 52.204-21 Terms for the car\n52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 Title,\u00a052.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 Title 52.212-5', ['52.204-21']],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
   });

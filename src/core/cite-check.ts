@@ -25,7 +25,9 @@ const AGENCY_CLAUSE_RE = /(?:clauses?|provisions?)\s+/iy;
 const AGENCY_SIGN_RE = /§§?\s*/y;
 const AGENCY_PAREN_RE = /\s*\((?!(?:FAR|DFARS)\))[^()]*\)/y;
 const AGENCY_NUMBER_RE = /\d{1,4}\.\d+[a-z]{0,3}/iy;
-const AGENCY_NUMBER_TAIL_RE = /[-\u2010\u2011\u2013](?!\d+\.\d)\d+[a-z]{0,3}/iy;
+const AGENCY_NUMBER_TAIL_RE = /[-\u2010\u2011\u2013]\d+[a-z]{0,3}/iy;
+/** A dash followed by a section number: a range's second half. */
+const AGENCY_RANGE_RE = /[-\u2010\u2011\u2013](\d{1,4})\.\d/y;
 const AGENCY_SEPARATOR_RE = /(?:,|;|&|\/|\band\b|\bor\b)/iy;
 const AGENCY_BULLET_RE = /[-*•]\s*/y;
 const AGENCY_GAP_RE = /\s*/y;
@@ -37,10 +39,10 @@ const AGENCY_DASH_RE = /[-\u2010\u2011\u2013]/;
 /** How far a list reaches past the title of its last item. */
 const CONTINUATION_WINDOW = 200;
 /** The enumerator a list item may carry: `(a)`, or `1.` with a space after it. */
-const AGENCY_ENUMERATOR = String.raw`(?:\([a-z0-9]{1,2}\)[ \t]*|(?:\d{1,2}|[a-z])\.[ \t]+)`;
+const AGENCY_ENUMERATOR = String.raw`(?:\([a-z0-9]{1,2}\)\s*|(?:\d{1,2}|[a-z])\.\s+)`;
 /** Where a list may pick up its next number: a line start, or a list separator. */
 const AGENCY_ANCHOR_RE = new RegExp(
-  String.raw`\n[ \t]*(?:[-*•][ \t]*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\band\b|\bor\b)[ \t]*(?:${AGENCY_ENUMERATOR})?`,
+  String.raw`\n\s*(?:[-*•]\s*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\band\b|\bor\b)\s*(?:${AGENCY_ENUMERATOR})?`,
   'gi',
 );
 /** The names that end a list before its next number; a name is read in capitals. */
@@ -182,20 +184,35 @@ function agencyItemStart(text: string, at: number, allowSeparator: boolean): num
   }
 }
 
-function readAgencyItem(text: string, at: number, first: boolean, soft: boolean): AgencyNum | null {
-  const start = agencyItemStart(text, at, !first);
-  AGENCY_NUMBER_RE.lastIndex = start;
-  const numberMatch = AGENCY_NUMBER_RE.exec(text);
-  if (numberMatch === null) return null;
-  let number = numberMatch[0];
-  let pos = numberMatch.index + number.length;
+/** The number with its `-N` suffixes; a same-part range stops it before the dash. */
+function readAgencyNumber(text: string, base: string, at: number): { number: string; end: number } {
+  const part = base.split('.')[0] ?? base;
+  let number = base;
+  let pos = at;
   for (;;) {
+    AGENCY_RANGE_RE.lastIndex = pos;
+    const range = AGENCY_RANGE_RE.exec(text);
+    // A range's second half is not a suffix: the number stops before the dash.
+    if (range !== null && range[1] === part) break;
     AGENCY_NUMBER_TAIL_RE.lastIndex = pos;
     const tail = AGENCY_NUMBER_TAIL_RE.exec(text);
     if (tail === null) break;
     number += tail[0].replace(/[-\u2010\u2011\u2013]/g, '-');
     pos = tail.index + tail[0].length;
   }
+  return { number, end: pos };
+}
+
+function readAgencyItem(text: string, at: number, first: boolean, soft: boolean): AgencyNum | null {
+  const start = agencyItemStart(text, at, !first);
+  AGENCY_NUMBER_RE.lastIndex = start;
+  const numberMatch = AGENCY_NUMBER_RE.exec(text);
+  if (numberMatch === null) return null;
+  const { number, end: pos } = readAgencyNumber(
+    text,
+    numberMatch[0],
+    numberMatch.index + numberMatch[0].length,
+  );
   if (AGENCY_GLUE_RE.test(text.slice(pos, pos + 2))) return null;
   const strong = /-|\.\d{3}/.test(number);
   // The number ends BEFORE its parentheticals: a bare `§ X.Y` inside one is its own citation.

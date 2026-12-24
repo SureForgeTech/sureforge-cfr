@@ -341,8 +341,8 @@ cfr-free refs "32 CFR 70.1" --json
 citations in a file or `--text` (provide exactly one) against the local index (the name is read in capitals; a
 plain word after a number is prose unless that number follows a list separator, has a hyphen, or has at least
 three digits after the dot). A clause list after a FAR or DFARS name reaches past each item's title to the next
-hyphenated number within 200 characters, and ends at the next FAR or DFARS name, CFR citation or another
-supplement's name. Each citation is reported as verified, missing, in an unindexed title, ambiguous,
+hyphenated number that starts a line or follows a list separator, within 200 characters, and ends at the next
+FAR or DFARS name, CFR citation or another supplement's name. Each citation is reported as verified, missing, in an unindexed title, ambiguous,
 or mismatched; text over 200 000 characters is refused, and extraction stops at 100 unique citations with
 `truncated: true` in the report. The CLI exits 1 when any citation is missing, ambiguous or mismatched:
 
