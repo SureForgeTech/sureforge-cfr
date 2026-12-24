@@ -249,42 +249,64 @@ function agencyItem(name: string, number: string): ExtractedItem | null {
   return { raw, title: parsed.title, citation: parsed.body };
 }
 
-/** The window with its parentheticals blanked, up to the `)` it does not open. */
-function scanWindow(window: string): string {
+/** The depth of unclosed `(` before each character: the parens a name sits in. */
+function parenDepths(text: string): Int32Array {
+  const depths = new Int32Array(text.length + 1);
+  let depth = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    depths[index] = depth;
+    if (text.charAt(index) === '(') depth += 1;
+    else if (text.charAt(index) === ')') depth = Math.max(0, depth - 1);
+  }
+  depths[text.length] = depth;
+  return depths;
+}
+
+/** Where the list ends inside the window: the next name or CFR citation. */
+function windowStopper(scan: string): number {
+  const stops = [AGENCY_STOPPER_RE.exec(scan)?.index, AGENCY_CFR_STOP_RE.exec(scan)?.index];
+  return Math.min(...stops.map((index) => index ?? Infinity));
+}
+
+/**
+ * The window with its parentheticals blanked, up to the `)` that closes a
+ * parenthesis opened before it.
+ */
+function scanWindow(window: string, depthBefore: number): string {
   const blanked = window.replace(AGENCY_PAREN_BLANK_RE, (parens) => ' '.repeat(parens.length));
   // The `)` of an enumerator closes nothing: it must not end the window.
-  const closers = blanked.replace(AGENCY_ENUM_CLOSE_RE, (enumerator) =>
-    ' '.repeat(enumerator.length),
-  );
-  let depth = 0;
+  const closers =
+    depthBefore === 0
+      ? blanked.replace(AGENCY_ENUM_CLOSE_RE, (enumerator) => ' '.repeat(enumerator.length))
+      : blanked;
+  let depth = depthBefore;
   for (const match of closers.matchAll(/\(|\)/g)) {
     if (match[0] === '(') depth += 1;
-    else if (depth === 0) return blanked.slice(0, match.index);
-    else depth -= 1;
+    else if (depth > depthBefore) depth -= 1;
+    else return blanked.slice(0, match.index);
   }
   return blanked;
 }
 
-/**
- * The number a suffix-less candidate leads to: the candidate itself is prose,
- * but the list may still reach the one that follows it.
- */
-function readBridgedItem(text: string, name: string, item: AgencyNum): AgencyNum | null {
+/** The number a suffix-less candidate leads to: the list may still reach it. */
+function readBridgedItem(text: string, item: AgencyNum): AgencyNum | null {
   const bridged = readAgencyItem(text, item.numberEnd, false, false);
   if (bridged === null || !bridged.number.includes('-')) return null;
-  const parsed = parseAgencyCitation(`${name} ${bridged.number}`);
-  if (parsed === null || parsed.kind === 'mismatch') return null;
   return bridged;
 }
 
 /** The next item of a list whose title ended it: the first hyphenated number it reaches. */
-function readContinuedItem(text: string, name: string, lastEnd: number): AgencyNum | null {
+function readContinuedItem(
+  text: string,
+  name: string,
+  lastEnd: number,
+  depths: Int32Array,
+): AgencyNum | null {
   if (lastEnd < 0) return null;
   const window = text.slice(lastEnd, lastEnd + CONTINUATION_WINDOW);
   if (window.length === 0) return null;
-  const scan = scanWindow(window);
-  const stops = [AGENCY_STOPPER_RE.exec(scan)?.index, AGENCY_CFR_STOP_RE.exec(scan)?.index];
-  const stopper = Math.min(...stops.map((index) => index ?? Infinity));
+  const scan = scanWindow(window, depths[lastEnd] ?? 0);
+  const stopper = windowStopper(scan);
   AGENCY_ANCHOR_RE.lastIndex = 0;
   let anchor: RegExpExecArray | null;
   while ((anchor = AGENCY_ANCHOR_RE.exec(scan)) !== null) {
@@ -292,20 +314,18 @@ function readContinuedItem(text: string, name: string, lastEnd: number): AgencyN
     AGENCY_NUMBER_RE.lastIndex = lastEnd + at;
     const base = AGENCY_NUMBER_RE.exec(text);
     if (base === null) continue;
+    // A number with a suffix carries a dash after its base; one without has none.
+    if (!/[-\u2010\u2011\u2013]/.test(text.charAt(base.index + base[0].length))) continue;
     const item = readAgencyItem(text, lastEnd + at, false, false);
     if (item === null) continue;
-    // Only a number that carries a hyphen suffix is picked up across words.
-    if (!item.number.includes('-')) {
-      const bridged = readBridgedItem(text, name, item);
-      if (bridged === null) continue;
-      if (stopper < at) return null;
-      return bridged;
-    }
     // A number outside the name's parts ends the list; it is never reported.
     const parsed = parseAgencyCitation(`${name} ${item.number}`);
     if (parsed === null || parsed.kind === 'mismatch') return null;
+    // Only a number that carries a hyphen suffix is picked up across words.
+    const candidate = item.number.includes('-') ? item : readBridgedItem(text, item);
+    if (candidate === null) continue;
     if (stopper < at) return null;
-    return item;
+    return candidate;
   }
   return null;
 }
@@ -381,13 +401,14 @@ function nextAgencyItem(
   first: boolean,
   directOk: boolean,
   heading: boolean,
+  depths: Int32Array,
 ): AgencyNum | null {
   // A heading names its own list: only the layout may give it a number.
   if (directOk && !(heading && first)) {
     const direct = readAgencyItem(text, pos, first, soft);
     if (direct !== null) return direct;
   }
-  const continued = readContinuedItem(text, name, lastEnd);
+  const continued = readContinuedItem(text, name, lastEnd, depths);
   if (continued !== null) return continued;
   if (!first) return null;
   return readLayoutFirstItem(text, name, pos);
@@ -399,6 +420,7 @@ function collectAgencyList(
   name: string,
   pos: number,
   heading: boolean,
+  depths: Int32Array,
 ): [PositionedItem[], number] {
   const matches: PositionedItem[] = [];
   let end = -1;
@@ -414,7 +436,7 @@ function collectAgencyList(
   };
   for (;;) {
     const first = end < 0;
-    const item = nextAgencyItem(text, name, pos, lastEnd, soft, first, directOk, heading);
+    const item = nextAgencyItem(text, name, pos, lastEnd, soft, first, directOk, heading, depths);
     if (item === null) break;
     record(item);
     pos = skipParens(text, item.numberEnd);
@@ -430,6 +452,7 @@ function collectAgencyCitations(text: string): {
 } {
   const spans: Array<{ start: number; end: number }> = [];
   const matches: PositionedItem[] = [];
+  const depths = parenDepths(text);
   AGENCY_NAME_RE.lastIndex = 0;
   let nameMatch: RegExpExecArray | null;
   while ((nameMatch = AGENCY_NAME_RE.exec(text)) !== null) {
@@ -443,7 +466,7 @@ function collectAgencyCitations(text: string): {
     AGENCY_SIGN_RE.lastIndex = pos;
     const sign = AGENCY_SIGN_RE.exec(text);
     if (sign !== null) pos = sign.index + sign[0].length;
-    const [list, end] = collectAgencyList(text, name, pos, heading);
+    const [list, end] = collectAgencyList(text, name, pos, heading, depths);
     if (end < 0) continue;
     for (const item of list) matches.push(item);
     // A name with a sign covers the sign alone: what follows it is its own.

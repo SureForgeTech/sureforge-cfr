@@ -55,6 +55,7 @@ describe('the name a contractor writes, and the prose that is not one', () => {
     ['FAR 52.204-21 Basic Safeguarding applies, and 3.5-inch disks', ['52.204-21']],
     ['FAR 52.204-21 Title, 1.5-1.8 percent', ['52.204-21']],
     ['FAR 52.204-21 Title\n4.5- 52.212-5 Terms', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 Title\n4.5 52.212-5 Terms', ['52.204-21']],
     ['FAR 52.204-21 Title\n3.5-inch 52.212-5 Terms', ['52.204-21']],
     ['FAR 52.204-21, 1.2-3.4.5', ['52.204-21']],
     ['FAR applies to this\n52.212-5', []],
@@ -90,6 +91,8 @@ describe('a list that a title does not end', () => {
     ['FAR 52.204-21 Title (FAR)\n52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 (a) 4) and 52.212-5', ['52.204-21']],
     ['(FAR 52.204-21 (a) 4) and 52.212-5', ['52.204-21']],
+    ['(FAR 52.204-21\n4) and 52.212-5', ['52.204-21']],
+    ['(FAR 52.204-21\na) and 52.212-5', ['52.204-21']],
     ['FAR\n1. 52.204-21 Title\n2. 52.212-5 Title', ['52.204-21', '52.212-5']],
     ['FAR\n1) 52.204-21 Title\n2) 52.212-5 Title', ['52.204-21', '52.212-5']],
     ['FAR:\n52.204-21 Title', ['52.204-21']],
@@ -204,6 +207,12 @@ describe('a text with many citations', () => {
       .padEnd(200_000, ' ');
     expect(hostileLayout).toHaveLength(200_000);
     expect(verifyCitationsInStore(temp.store, hostileLayout).citations).toHaveLength(1);
+    const enclosingUnit = '(FAR 52.204-21\n4) and 52.212-5\n';
+    const hostileEnclosing = enclosingUnit
+      .repeat(Math.floor(200_000 / enclosingUnit.length))
+      .padEnd(200_000, ' ');
+    expect(hostileEnclosing).toHaveLength(200_000);
+    expect(verifyCitationsInStore(temp.store, hostileEnclosing).citations).toHaveLength(1);
     const titledUnit =
       'FAR 52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021) ' +
       'prose '.repeat(25) +
