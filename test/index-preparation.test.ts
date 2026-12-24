@@ -153,7 +153,7 @@ describe('MCP server while the index is being prepared', () => {
       tryLock: () => (otherIsBuilding ? null : () => undefined),
       waitForOther: () => new Promise((resolve) => setImmediate(resolve)),
     });
-    expect((await search()).text).toContain('still preparing');
+    expect((await search()).text).toMatch(/still preparing.*Another cfr-free process/);
     const other = download.build();
     await download.next('commit');
     await download.next('commit');
