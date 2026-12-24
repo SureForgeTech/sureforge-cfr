@@ -44,7 +44,7 @@ async function startServer(
   command: string,
   config: AppConfig,
 ): Promise<{ status: () => Promise<string>; stop: () => Promise<unknown> }> {
-  vi.spyOn(process, 'once').mockReturnValue(process);
+  const handlers = vi.spyOn(process, 'once').mockReturnValue(process);
   if (command === 'mcp') {
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     stdio.transport = serverSide;
@@ -53,7 +53,13 @@ async function startServer(
     await client.connect(clientSide);
     const status = async (): Promise<string> =>
       JSON.stringify(await client.callTool({ name: 'index_status', arguments: {} }));
-    return { status, stop: () => client.close() };
+    const onExit = handlers.mock.calls.find(([event]) => String(event) === 'exit')?.[1];
+    const stop = async (): Promise<void> => {
+      await client.close();
+      // Closes the command's own store.
+      (onExit as unknown as (() => void) | undefined)?.();
+    };
+    return { status, stop };
   }
   const probe = net.createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
