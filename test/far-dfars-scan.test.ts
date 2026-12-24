@@ -61,6 +61,8 @@ describe('the name a contractor writes, and the prose that is not one', () => {
     ['FAR applies to this\n52.212-5', []],
     ['FAR\n1. 4.5 percent', []],
     ['FAR:\n15.101', []],
+    ['FAR: 9.5-10 hours', []],
+    ['comply with the FAR and perform the following tasks:\n3.2-1 Submit', []],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
   });
@@ -101,6 +103,20 @@ describe('a list that a title does not end', () => {
       'FAR Required Clauses:\n| 52.204-21 | Basic Safeguarding |\n| 52.212-5 | Terms |',
       ['52.204-21', '52.212-5'],
     ],
+    [
+      'FAR:\n| Clause | Title |\n| --- | --- |\n| 52.204-21 | Basic |\n| 52.212-5 | Terms |',
+      ['52.204-21', '52.212-5'],
+    ],
+    [
+      'FAR Clauses\n| Clause | Title |\n| --- | --- |\n| 52.204-21 | Basic |\n| 52.212-5 | Terms |',
+      ['52.204-21', '52.212-5'],
+    ],
+    [
+      'FAR\n| Clause | Title |\n| --- | --- |\n| 52.204-21 | Basic |\n| 52.212-5 | Terms |',
+      ['52.204-21', '52.212-5'],
+    ],
+    ['FAR:\n| 1 | 52.204-21 |', ['52.204-21']],
+    ['FAR:\n| [X] | 52.212-5 |', ['52.212-5']],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
   });
@@ -128,6 +144,8 @@ describe('the list that follows one name', () => {
     ['FAR 52.204-21 T, 52.212-5 252.204-7012', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 Title, 252.204-7012, 52.212-5', ['52.204-21']],
     ['FAR\n1. 150.101-1', []],
+    ['FAR and DFARS Clauses:\n52.204-21\n252.204-7012', ['52.204-21']],
+    ['FAR Clauses:\n52.204-21\n552.212-4', ['52.204-21']],
   ])('follows the list in %s', (input, citations) => {
     const report = verifyCitationsInStore(temp.store, input);
     expect(report.citations.map((entry) => entry.citation)).toEqual(citations);
@@ -159,6 +177,14 @@ describe('a name that starts a new list', () => {
       ['FAR 52.204-21', 'FAR 4.1903', 'FAR 52.212-5', 'FAR 12.301', 'FAR 52.219-8'],
     ],
     ['FAR 52.204-21 Title, § 4.130, 52.212-5', ['FAR 52.204-21', '§ 4.130', '§ 52.212-5']],
+    [
+      'FAR\n52.204-21 Title (FAR 4.1903(a))\n52.212-5 Title (FAR 12.301(b)(4))\n52.219-8 Title',
+      ['FAR 52.204-21', 'FAR 4.1903', 'FAR 52.212-5', 'FAR 12.301', 'FAR 52.219-8'],
+    ],
+    [
+      'FAR\n52.204-21 Title (see DFARS 204.7304(c))\n52.212-5 Title',
+      ['FAR 52.204-21', 'DFARS 204.7304', 'FAR 52.212-5'],
+    ],
   ])('reads %s', (input, raws) => {
     expect(extractAllCitations(input).items.map((item) => item.raw)).toEqual(raws);
   });
@@ -220,6 +246,11 @@ describe('a text with many citations', () => {
     const titled = titledUnit.repeat(Math.floor(200_000 / titledUnit.length)).padEnd(200_000, ' ');
     expect(titled).toHaveLength(200_000);
     expect(verifyCitationsInStore(temp.store, titled).citations).toHaveLength(1);
+    for (const unit of ['FAR:\n', 'FAR:\r\n', 'DFARS Clauses:\n']) {
+      const repeatedName = unit.repeat(Math.floor(200_000 / unit.length)).padEnd(200_000, ' ');
+      expect(repeatedName).toHaveLength(200_000);
+      expect(verifyCitationsInStore(temp.store, repeatedName).citations).toHaveLength(0);
+    }
   });
 });
 
