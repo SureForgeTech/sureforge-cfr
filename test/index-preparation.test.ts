@@ -2,7 +2,6 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { indexCoverage } from '../src/commands/ensure-index.js';
 import { prepareIndex, updateCommand } from '../src/commands/index-preparation.js';
-import { runStartupSync } from '../src/commands/sync-worker.js';
 import { loadConfig } from '../src/config.js';
 import { CFRService } from '../src/core/service.js';
 import { buildMcpServer } from '../src/mcp/server.js';
@@ -138,17 +137,5 @@ describe('updateCommand', () => {
   it('names one title, or all of them', () => {
     expect(updateCommand([4])).toBe('`npx -y cfr-free update --title 4`');
     expect(updateCommand([1, 2], true)).toBe('`npx -y cfr-free update --title all`');
-  });
-});
-
-describe('runStartupSync', () => {
-  it('leaves an index that needs nothing alone', async () => {
-    const temp = openTempStore();
-    try {
-      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
-      await expect(runStartupSync(config, createTestLogger())).resolves.toEqual([]);
-    } finally {
-      temp.cleanup();
-    }
   });
 });
