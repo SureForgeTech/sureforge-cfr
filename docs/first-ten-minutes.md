@@ -34,13 +34,13 @@ your machine:
 | A compiler, and you want the git tree without a checkout | [GitHub](../README.md#4-from-github-no-publish-step)                 | the first run compiles the project                     |
 | You intend to change the code                            | [Source checkout](../README.md#5-from-a-source-checkout)             | `npm ci` and a build                                   |
 
-Three things the README records, kept here so they are not lost along the way:
+Three things to know before you choose:
 
 - **Node ≥ 22.16 is required** by every route but Docker — the index runs on
   the built-in `node:sqlite` module.
 - **`npm install -g github:SureForgeTech/sureforge-cfr` does not work.** npm itself
-  leaves a command on PATH that does not run (measured; the README has the
-  details). Use `npx`, a project-local install, the npm route or Docker.
+  leaves a command on PATH that does not run. Use `npx`, a project-local
+  install, the npm route or Docker.
 - **The routes are not all the same version of the tool**: npm gives the
   latest **published** release (`0.2.6`, checked 2026-12-23, which syncs every
   active title by default), the GitHub route compiles the default branch

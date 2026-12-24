@@ -49,7 +49,10 @@ Next: [connect an AI app](#use-with-claude-mcp), or follow
 - **It is not legal advice**, and eCFR is not the official legal edition of the
   CFR. Check a citation against the official source before you rely on it.
 - **Your copy ages.** Each answer shows the date of its text. Titles older than
-  7 days (`CFR_MAX_AGE_DAYS`) are refreshed when a command or server starts.
+  7 days (`CFR_MAX_AGE_DAYS`) are refreshed when a command or server starts,
+  unless `CFR_AUTO_SYNC=0`, which the Docker Compose setup uses: there you run
+  the update yourself. If a refresh fails, the old copy stays in use and its
+  answers are marked as stale.
 - **Some tables are pictures.** Where eCFR publishes an image, the text says so
   and the content is missing.
 - **It covers the CFR only**: no statutes, court decisions or Federal Register
@@ -470,15 +473,14 @@ path to the built CLI, because MCP clients do not inherit your shell's
 }
 ```
 
-Run `cfr-free update` once before you connect the app, so the first download is
-already done. If you chose titles, give the app the same choice: add
+Run `npx -y cfr-free update` once before you connect the app, so the first
+download is already done. If you chose titles, give the app the same choice: add
 `"env": { "CFR_TITLES": "4" }` next to `args`, or for Claude Code run
 `claude mcp add cfr-free -e CFR_TITLES=4 -- npx -y cfr-free mcp`.
 
-Then ask things like _"What does 38 CFR 4.125 say about diagnosing mental
-disorders?"_, _"Search Title 38 for traumatic brain injury compensation."_, or
-(when additional titles are synced via `CFR_TITLES`) _"Search Title 32 for
-records access."_
+Then ask about a title you downloaded. With Title 4: _"What does 4 CFR 21.2 say
+about the time for filing a protest?"_ With Title 38: _"What does 38 CFR 4.125
+say about diagnosing mental disorders?"_
 
 ### Install into an editor (`mcp install`)
 

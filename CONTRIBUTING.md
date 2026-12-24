@@ -118,7 +118,8 @@ This uses a throwaway index with Title 38 only (about 24 MB). The outputs change
 with each eCFR issue, so compare their shape, not the numbers.
 
 ```bash
-export CFR_INDEX_PATH=/tmp/smoke.sqlite CFR_TITLES=38
+SMOKE_DIR=$(mktemp -d)
+export CFR_INDEX_PATH="$SMOKE_DIR/index.sqlite" CFR_TITLES=38
 
 node dist/cli.js version          # the version in package.json
 node dist/cli.js update           # synced ... sections + ... appendices (issue date ...)
@@ -138,8 +139,9 @@ printf '%s\n%s\n%s\n' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_section","arguments":{"citation":"38 C.F.R. § 4.130"}}}' \
   | node dist/cli.js mcp | tail -1 | head -c 120
 
-node dist/cli.js export /tmp/smoke.jsonl jsonl
-rm -f /tmp/smoke.sqlite* /tmp/smoke.jsonl
+node dist/cli.js export "$SMOKE_DIR/export.jsonl" jsonl
+rm -r "${SMOKE_DIR:?}"
+unset CFR_INDEX_PATH CFR_TITLES SMOKE_DIR
 ```
 
 ## Style
