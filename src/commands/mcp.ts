@@ -49,9 +49,10 @@ export async function runMcpCommand(
     // keep the process alive after it.
     const clientGone = new AbortController();
     process.stdin.once('end', () => clientGone.abort());
+    const startedAt = Date.now();
     const availability = config.autoSync
       ? prepareIndex({
-          coverage: () => indexCoverage(store, config),
+          coverage: () => indexCoverage(store, config, startedAt),
           build: () => syncInWorker(config, logger, { startup: true, stop: clientGone.signal }),
           tryLock: () => tryBuildLock(config.indexPath),
           logger,

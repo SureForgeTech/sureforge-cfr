@@ -8,9 +8,11 @@
  * live per statement, so the serving connection sees committed results
  * immediately) and syncs every configured title.
  *
- * Contract with the parent (see syncInWorker in ensure-index.ts): exit
- * code 0 means every title synced; non-zero (with a best-effort message on
- * the port) means failure.
+ * Contract with the parent (see syncInWorker in ensure-index.ts): non-zero
+ * (with a best-effort message on the port) means failure. For a refresh, exit
+ * code 0 means every title synced. For a startup build it means only that the
+ * index holds rows to serve: a title may have failed to sync, which is logged
+ * as a warning, and the parent reads the index to see what is still owed.
  */
 import { parentPort, workerData } from 'node:worker_threads';
 import { loadConfig, type AppConfig } from '../config.js';

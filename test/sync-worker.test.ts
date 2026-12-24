@@ -66,6 +66,13 @@ describe('syncInWorker', () => {
     await expect(build).rejects.toThrow(/exited with code 1$/);
   });
 
+  it('starts no worker when it was already told to stop', async () => {
+    const started = dataUrl(`process.exit(0);`);
+    await expect(
+      syncInWorker(config, createTestLogger(), { workerUrl: started, stop: AbortSignal.abort() }),
+    ).rejects.toThrow('refresh stopped before it started');
+  });
+
   it('forwards worker stderr into the structured log', async () => {
     const logger = createTestLogger();
     const noisy = dataUrl(

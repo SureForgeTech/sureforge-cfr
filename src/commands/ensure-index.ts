@@ -297,7 +297,7 @@ function forwardWorkerLog(stderr: Readable, logger: Logger): void {
  *
  * `startup` prepares only the titles that are missing or stale, as startup
  * does. `stop` ends the worker early: titles already committed stay, and the
- * one in progress rolls back.
+ * one in progress rolls back. If it was given before the call, no worker starts.
  *
  * `workerUrl` exists so tests can substitute a data-URL worker; production
  * uses the compiled sibling of this module.
@@ -307,6 +307,9 @@ export function syncInWorker(
   logger: Logger,
   options: { workerUrl?: URL; startup?: boolean; stop?: AbortSignal } = {},
 ): Promise<void> {
+  const { stop } = options;
+  // An abort that has already happened fires no event.
+  if (stop?.aborted === true) return Promise.reject(new Error('refresh stopped before it started'));
   return new Promise((resolve, reject) => {
     const worker = new Worker(options.workerUrl ?? new URL('./sync-worker.js', import.meta.url), {
       workerData: {
@@ -320,7 +323,8 @@ export function syncInWorker(
       stderr: true,
     });
     if (worker.stderr !== null) forwardWorkerLog(worker.stderr, logger);
-    options.stop?.addEventListener('abort', () => void worker.terminate(), { once: true });
+    const end = (): void => void worker.terminate();
+    stop?.addEventListener('abort', end, { once: true });
     worker.on('message', (message: { ok: boolean; message?: string }) => {
       if (!message.ok) {
         logger.error('refresh worker reported failure', { message: message.message ?? null });
@@ -328,6 +332,7 @@ export function syncInWorker(
     });
     worker.on('error', reject);
     worker.on('exit', (code) => {
+      stop?.removeEventListener('abort', end);
       if (code === 0) resolve();
       else reject(new Error(`refresh worker exited with code ${code}`));
     });
@@ -369,9 +374,15 @@ function titleReadiness(store: Store, config: AppConfig, now = Date.now()): Titl
   });
 }
 
-/** The same readiness facts, as coverage of the configured titles. */
-export function indexCoverage(store: Store, config: AppConfig): IndexCoverage {
-  const readiness = titleReadiness(store, config);
+/**
+ * The same readiness facts, as coverage of the configured titles.
+ *
+ * `asOf` is the moment ages are judged at. A startup build passes its own
+ * start, so a title it has just synced counts as current even with
+ * `CFR_MAX_AGE_DAYS=0`; otherwise that build would never be finished.
+ */
+export function indexCoverage(store: Store, config: AppConfig, asOf?: number): IndexCoverage {
+  const readiness = titleReadiness(store, config, asOf);
   return {
     expected: readiness.map((entry) => entry.title),
     missing: readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title),
