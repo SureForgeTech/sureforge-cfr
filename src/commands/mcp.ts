@@ -87,7 +87,8 @@ export async function runMcpCommand(
           // a refresh that covered only Title 38 would leave the other
           // titles stale. Runs in a worker thread: the sync is synchronous
           // and would stall the stdio loop for seconds (review finding F4).
-          await syncInWorker(config, logger);
+          // The titles are read again: one may have been added since.
+          await syncInWorker(withChosenTitles(store, configured), logger);
         },
       });
       scheduler.schedule();

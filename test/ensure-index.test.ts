@@ -98,10 +98,15 @@ const TITLE_32_STRUCTURE = {
  * test here can reach the network. `failTitle` makes that title's document
  * routes throw (an upstream failure for one title alone), and `fetched`
  * records every pathname the client asked for, so a test can prove which
- * fetches the startup decision actually caused.
+ * fetches the startup decision actually caused. `replies` maps part of a path
+ * to the body to answer it with.
  */
 function multiTitleFetch(
-  options: { readonly failTitle?: number | undefined; readonly fetched?: string[] } = {},
+  options: {
+    readonly failTitle?: number | undefined;
+    readonly fetched?: string[];
+    readonly replies?: Readonly<Record<string, string>>;
+  } = {},
 ): FetchLike {
   return async (input) => {
     const url = new URL(String(input));
@@ -125,6 +130,9 @@ function multiTitleFetch(
           },
         ],
       });
+    }
+    for (const [route, body] of Object.entries(options.replies ?? {})) {
+      if (url.pathname.includes(route)) return new Response(body);
     }
     const title32 = url.pathname.includes('title-32');
     if (options.failTitle !== undefined && url.pathname.includes(`title-${options.failTitle}`)) {
@@ -653,9 +661,11 @@ describe('ensureIndex', () => {
       expect(fetched).toEqual(['/api/versioner/v1/titles.json']);
       expect(new CFRService(temp.store, 7).status().stale).toBe(false);
 
-      // A later issue at eCFR, or rows another version built, need the download.
+      // An issue at eCFR later than the one held, or of the same date, and rows
+      // another version built, need the download.
       for (const [key, value] of [
         ['title.38.issue_date', '2020-01-01'],
+        ['title.38.issue_date', '2026-08-27'],
         ['title.38.built_with', '0.0.1'],
       ] as const) {
         temp.store.setMeta(key, value);
@@ -664,6 +674,27 @@ describe('ensureIndex', () => {
         await ensureIndex(temp.store, config, createTestLogger(), deps);
         expect(fetched.some((path) => path.includes('/full/'))).toBe(true);
       }
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('downloads a title again when its last document lacked a section', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
+      const sync = async (xml: string): Promise<number> => {
+        const added = '[{"type":"section","identifier":"4.2","label":"§ 4.2","children":[]},';
+        const tree = JSON.stringify(MINIMAL_STRUCTURE).replace('[{"type":"s', `${added}{"type":"s`);
+        const replies = { '/structure/': tree, '/full/': xml };
+        const deps = { createEcfr: () => multiTitleEcfr({ replies }) };
+        await ensureIndex(temp.store, config, createTestLogger(), deps);
+        return temp.store.countSections(38);
+      };
+      expect(await sync(MINIMAL_XML)).toBe(1);
+      temp.store.renewSyncedAt(38, '2020-01-01T00:00:00.000Z');
+      const section = '<DIV8 N="4.2" TYPE="SECTION"><HEAD>§ 4.2 Two.</HEAD><P>Body.</P></DIV8>';
+      expect(await sync(MINIMAL_XML.replace('</DIV5>', `${section}</DIV5>`))).toBe(2);
     } finally {
       temp.cleanup();
     }

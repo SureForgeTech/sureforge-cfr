@@ -146,8 +146,9 @@ export async function runServeCommand(
                 // would otherwise stall every request for seconds (review
                 // finding F4). The serving store is untouched: the worker
                 // commits through its own connection and this store reads
-                // live per statement.
-                await syncInWorker(config, logger);
+                // live per statement. The titles are read again: one may
+                // have been added since the start.
+                await syncInWorker(withChosenTitles(store, configured), logger);
               } finally {
                 // Re-stat the volume regardless of the sync outcome: capacity
                 // visibility must not hinge on sync success. probeDisk never

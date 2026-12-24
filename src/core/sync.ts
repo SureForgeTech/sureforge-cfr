@@ -324,12 +324,24 @@ function collectAuthorityMeta(
   return meta;
 }
 
+/** Whether a title's rows are as many as the structure they were checked against. */
+function holdsEverySection(store: Store, title: number): boolean {
+  const recorded = (key: string): string | null => store.getMeta(`title.${title}.${key}`);
+  const appendices = recorded('appendices_count');
+  if (appendices === null || appendices !== recorded('structure_expected_appendices')) return false;
+  const sections = store.countSections(title) - Number(appendices);
+  return sections > 0 && String(sections) === recorded('structure_expected_sections');
+}
+
 /**
  * Renew a title's freshness without downloading it, when eCFR has published
  * nothing for it since the revision held here.
  *
  * Only rows this same version built qualify: another version may store more
- * for the same text. Returns false when the title needs a full sync.
+ * for the same text. The rows must also be as many as eCFR's structure lists,
+ * because a document that came incomplete may be whole by now. A change
+ * published on the very date held may have come after the download, so an
+ * equal date needs one too. Returns false when the title needs a full sync.
  */
 export function renewIfUnchanged(
   store: Store,
@@ -338,7 +350,7 @@ export function renewIfUnchanged(
 ): boolean {
   const heldIssueDate = store.getMeta(`title.${title}.issue_date`);
   if (latestIssueDate === undefined || heldIssueDate === null) return false;
-  if (latestIssueDate > heldIssueDate || store.countSections(title) === 0) return false;
+  if (latestIssueDate >= heldIssueDate || !holdsEverySection(store, title)) return false;
   if (store.getMeta(`title.${title}.built_with`) !== VERSION) return false;
   store.renewSyncedAt(title, new Date().toISOString());
   return true;
