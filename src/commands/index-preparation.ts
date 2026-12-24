@@ -1,3 +1,6 @@
+import { chmodSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Logger } from '../logger.js';
 import type { IndexAvailability } from '../mcp/tool-result.js';
 
@@ -23,8 +26,44 @@ export interface IndexPreparationDeps {
   readonly coverage: () => IndexCoverage;
   /** Downloads whatever is missing or stale, one committed title at a time. */
   readonly build: () => Promise<void>;
+  /** Claims the build for this process; null while another process holds it. */
+  readonly tryLock: () => (() => void) | null;
   readonly logger: Logger;
   readonly now?: () => number;
+  /** Pause between two looks at a build another process is running. */
+  readonly waitForOther?: () => Promise<unknown>;
+}
+
+const FIRST_RETRY_MS = 60_000;
+const MAX_RETRY_MS = 60 * 60_000;
+const OTHER_BUILD_POLL_MS = 2_000;
+const SQLITE_BUSY = 5;
+
+/**
+ * Claim the build of the index at `indexPath`, or return null when another
+ * process has it.
+ *
+ * The claim is SQLite's own file lock on a small file beside the index, so
+ * the operating system drops it when its process dies, however it dies. The
+ * index itself stays unlocked and readable.
+ */
+export function tryBuildLock(indexPath: string): (() => void) | null {
+  const lockPath = `${indexPath}.build-lock`;
+  const lock = new DatabaseSync(lockPath);
+  try {
+    lock.exec('PRAGMA busy_timeout = 0');
+    lock.exec('BEGIN EXCLUSIVE');
+  } catch (error) {
+    lock.close();
+    if ((Number((error as { errcode?: unknown }).errcode) & 0xff) === SQLITE_BUSY) return null;
+    throw error;
+  }
+  try {
+    chmodSync(lockPath, 0o600);
+  } catch {
+    // Some filesystems lack POSIX modes; the file holds no data.
+  }
+  return () => lock.close();
 }
 
 function elapsed(ms: number): string {
@@ -35,27 +74,48 @@ function elapsed(ms: number): string {
 /** Start preparing the index if it needs it; the result says whether it can answer. */
 export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailability {
   const now = deps.now ?? Date.now;
-  const first = deps.coverage();
-  if (!first.needsSync) return () => ({ kind: 'ready' });
-
+  const waitForOther =
+    deps.waitForOther ?? (() => sleep(OTHER_BUILD_POLL_MS, undefined, { ref: false }));
+  let running = false;
+  let complete = false;
   // Rows held before this build are still served, with a notice.
-  const heldRows = first.missing.length < first.expected.length;
-  const startedAt = now();
-  let running = true;
-  void deps
-    .build()
-    .catch((error: unknown) => {
-      deps.logger.warn('index preparation failed', {
-        message: error instanceof Error ? error.message : String(error),
-      });
-    })
-    .finally(() => {
-      running = false;
-    });
+  let heldRows = false;
+  let startedAt = 0;
+  let endedAt = 0;
+  let retryMs = FIRST_RETRY_MS;
 
-  return () => {
-    const { expected, missing } = deps.coverage();
-    if (missing.length === 0) return { kind: 'ready' };
+  const run = async (): Promise<void> => {
+    let release = deps.tryLock();
+    while (release === null) {
+      await waitForOther();
+      release = deps.tryLock();
+    }
+    try {
+      // The process that held the lock may have finished the work.
+      if (deps.coverage().needsSync) await deps.build();
+    } finally {
+      release();
+    }
+  };
+
+  const start = ({ expected, missing }: IndexCoverage): void => {
+    running = true;
+    heldRows = missing.length < expected.length;
+    startedAt = now();
+    void run()
+      .then(() => deps.logger.info('index preparation ended', { elapsedMs: now() - startedAt }))
+      .catch((error: unknown) => {
+        deps.logger.warn('index preparation failed', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        running = false;
+        endedAt = now();
+      });
+  };
+
+  const describe = ({ expected, missing }: IndexCoverage): IndexAvailability => {
     const ready = expected.length - missing.length;
     const progress = `${ready} of ${expected.length} CFR titles ready`;
     if (running && !heldRows) {
@@ -71,8 +131,10 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
       return {
         kind: 'preparing',
         message:
-          'The regulation index could not be downloaded, so there is no answer. Check the ' +
-          'connection to www.ecfr.gov, then run `cfr-free update` in a terminal.',
+          'The regulation index could not be downloaded, so there is no answer yet. Check the ' +
+          'connection to www.ecfr.gov, then call this tool again later: cfr-free retries by ' +
+          'itself, waiting longer after each failure. Running `cfr-free update` in a terminal ' +
+          'shows the reason.',
       };
     }
     return {
@@ -85,5 +147,23 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
         'A provision not found here may still exist. ' +
         `Titles not covered: ${missing.join(', ')}.`,
     };
+  };
+
+  const first = deps.coverage();
+  if (first.needsSync) start(first);
+  else complete = true;
+
+  return () => {
+    if (complete) return { kind: 'ready' };
+    const coverage = deps.coverage();
+    if (coverage.missing.length === 0) {
+      if (!running) complete = true;
+      return { kind: 'ready' };
+    }
+    if (!running && now() - endedAt >= retryMs) {
+      retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+      start(coverage);
+    }
+    return describe(coverage);
   };
 }

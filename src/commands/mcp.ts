@@ -6,7 +6,7 @@ import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { buildMcpServer } from '../mcp/server.js';
 import { ensureIndex, createEcfrApi, indexCoverage, syncInWorker } from './ensure-index.js';
-import { prepareIndex } from './index-preparation.js';
+import { prepareIndex, tryBuildLock } from './index-preparation.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
 
 /**
@@ -52,6 +52,7 @@ export async function runMcpCommand(
       ? prepareIndex({
           coverage: () => indexCoverage(store, config),
           build: () => syncInWorker(config, logger, { startup: true, stop: clientGone.signal }),
+          tryLock: () => tryBuildLock(config.indexPath),
           logger,
         })
       : undefined;

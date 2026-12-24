@@ -1,7 +1,13 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { indexCoverage } from '../src/commands/ensure-index.js';
-import { prepareIndex } from '../src/commands/index-preparation.js';
+import {
+  prepareIndex,
+  tryBuildLock,
+  type IndexPreparationDeps,
+} from '../src/commands/index-preparation.js';
 import { runStartupSync } from '../src/commands/sync-worker.js';
 import { loadConfig } from '../src/config.js';
 import { CFRService } from '../src/core/service.js';
@@ -42,13 +48,15 @@ describe('MCP server while the index is being prepared', () => {
   let clock: number;
   let download: ReturnType<typeof slowDownload>;
 
-  const connect = async (): Promise<void> => {
+  const connect = async (overrides: Partial<IndexPreparationDeps> = {}): Promise<void> => {
     const logger = createTestLogger();
     const availability = prepareIndex({
       coverage: () => indexCoverage(temp.store, config),
       build: download.build,
       logger,
+      tryLock: () => () => undefined,
       now: () => clock,
+      ...overrides,
     });
     const service = new CFRService(temp.store, 7, undefined, logger, { configuredTitles: TITLES });
     const server = buildMcpServer(service, logger, { availability });
@@ -119,6 +127,42 @@ describe('MCP server while the index is being prepared', () => {
     });
   });
 
+  it('tries a failed download again after a pause that grows', async () => {
+    await connect();
+    await download.next('fail');
+    await vi.waitFor(async () => {
+      expect((await search()).text).toContain('could not be downloaded');
+    });
+    clock += 60_000;
+    expect((await search()).text).toContain('still preparing');
+    await download.next('fail');
+    await vi.waitFor(async () => {
+      expect((await search()).text).toContain('could not be downloaded');
+    });
+    clock += 60_000;
+    expect((await search()).text).toContain('could not be downloaded');
+    clock += 60_000;
+    expect((await search()).text).toContain('still preparing');
+  });
+
+  it('waits for a build another process is running instead of repeating it', async () => {
+    let otherIsBuilding = true;
+    const build = vi.fn(download.build);
+    await connect({
+      build,
+      tryLock: () => (otherIsBuilding ? null : () => undefined),
+      waitForOther: () => new Promise((resolve) => setImmediate(resolve)),
+    });
+    expect((await search()).text).toContain('still preparing');
+    const other = download.build();
+    await download.next('commit');
+    await download.next('commit');
+    await other;
+    otherIsBuilding = false;
+    await vi.waitFor(async () => expect((await search()).isError).toBe(false));
+    expect(build).not.toHaveBeenCalled();
+  });
+
   it('keeps serving an index that already held some titles', async () => {
     temp.cleanup();
     temp = openTempStore();
@@ -127,6 +171,33 @@ describe('MCP server while the index is being prepared', () => {
     const answer = await search();
     expect(answer.isError).toBe(false);
     expect(answer.text).toMatch(/^INCOMPLETE INDEX: 1 of 2 .*still downloading.*not covered: 4\./);
+  });
+});
+
+describe('tryBuildLock', () => {
+  it('keeps a second process out, and is free again when its holder is killed', async () => {
+    const temp = openTempStore({ seed: false });
+    const holder = spawn(process.execPath, [
+      '-e',
+      `const { DatabaseSync } = require('node:sqlite');
+       const lock = new DatabaseSync(process.argv[1]);
+       lock.exec('BEGIN EXCLUSIVE');
+       console.log('held');
+       setInterval(() => lock, 1000);`,
+      `${temp.indexPath}.build-lock`,
+    ]);
+    try {
+      await once(holder.stdout, 'data');
+      expect(tryBuildLock(temp.indexPath)).toBeNull();
+      holder.kill('SIGKILL');
+      await once(holder, 'exit');
+      const release = tryBuildLock(temp.indexPath);
+      expect(release).not.toBeNull();
+      release?.();
+    } finally {
+      holder.kill('SIGKILL');
+      temp.cleanup();
+    }
   });
 });
 
