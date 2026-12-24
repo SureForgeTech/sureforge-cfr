@@ -712,23 +712,27 @@
 
   /**
    * Whether a citation field already carries its own title authority, in
-   * any form the core parser accepts (`38 CFR 4.130`, `38 C.F.R. § 4.130`;
+   * any form the core parser accepts (`38 CFR 4.130`, `FAR 52.204-21`;
    * manual scan mirroring src/core/citations.ts, since the browser file's
-   * linter rejects the nested-quantifier regex). Used to decide whether a
-   * preserved route title may ride along on submit.
+   * linter rejects the nested-quantifier regex).
    */
   function hasTitledCitationPrefix(citation) {
     const head = /^(\d{1,2})\s+/.exec(citation);
-    if (head === null) return false;
-    let rest = citation.slice(head[0].length);
-    for (const letter of ['C', 'F', 'R']) {
-      if (rest.toUpperCase().charAt(0) !== letter) return false;
-      rest = rest.slice(1);
-      if (rest.startsWith('.')) rest = rest.slice(1);
+    if (head !== null) {
+      let rest = citation.slice(head[0].length);
+      for (const letter of ['C', 'F', 'R']) {
+        if (rest.toUpperCase().charAt(0) !== letter) return false;
+        rest = rest.slice(1);
+        if (rest.startsWith('.')) rest = rest.slice(1);
+      }
+      rest = rest.trimStart();
+      if (rest.startsWith('§')) rest = rest.slice(1).trimStart();
+      return rest.length > 0;
     }
-    rest = rest.trimStart();
-    if (rest.startsWith('§')) rest = rest.slice(1).trimStart();
-    return rest.length > 0;
+    // The agency supplements name their OWN authority (FAR and DFARS are
+    // Title 48): a preserved route title must not ride along on one, or the
+    // request asks for a title the citation contradicts.
+    return /^(?:FAR|DFARS)\b/i.test(String(citation).trim());
   }
 
   function stripPartScope(citation) {

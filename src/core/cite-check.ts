@@ -1,13 +1,27 @@
 import { ServiceError } from './errors.js';
 import type { SectionRow, Store } from './store.js';
-import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
+import {
+  agencyChapter,
+  AGENCY_SUPPLEMENT_NAMES,
+  PART_ITEM_PATTERN,
+  supplementForName,
+  unsupportedRefusal,
+} from './citations.js';
+import { normalizePartNumber } from './part-number.js';
+import { DEFAULT_TITLE } from './titles.js';
+import {
+  datedPartSourceUrlFor,
+  datedSourceUrlFor,
+  partSourceUrlFor,
+  sourceUrlFor,
+} from './urls.js';
 
 /** Maximum input size accepted for offline citation verification. */
 export const MAX_CITE_CHECK_CHARS = 200_000;
 /** Maximum unique citations checked per call. */
 export const MAX_CITE_CHECK_ITEMS = 100;
 
-const SECTION_ITEM = String.raw`\d{1,4}\.\d{1,4}[a-z]{0,3}(?:-\d{1,4}(?!\.\d))?`;
+const SECTION_ITEM = String.raw`\d{1,4}\.\d{1,4}[a-zA-Z]{0,3}(?:-\d{1,4}(?!\.\d))?`;
 const ITEM_RE = new RegExp(`^${SECTION_ITEM}$`, 'i');
 const INLINE_CFR_RE = new RegExp(
   String.raw`\b(\d{1,2})\s+C\.?F\.?R\.?\s*(?:§§?\s*)?(${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*)`,
@@ -17,6 +31,57 @@ const SECTION_SIGN_RE = new RegExp(
   String.raw`§§?\s*(${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*)`,
   'gi',
 );
+
+/**
+ * The agency-supplement forms: `FAR 52.204-21`, `DFARS clause 252.204-7012`,
+ * `FAR Part 15`.
+ *
+ * ONE PATTERN, ONE PASS. The name and the body are CAPTURE GROUPS: a
+ * separator that is not a literal space (a line break, a tab, a
+ * non-breaking space) must not lose the citation, so nothing is sliced back
+ * out of the matched text.
+ *
+ * THE NAMES ARE IN CAPITALS. In running text an agency's name is written in
+ * capitals (`FAR`, `GSAR`), and a lower-case word in front of a number is
+ * prose (`so far 4.5 percent`). The READ path stays case-insensitive.
+ *
+ * THE LIST GRAMMAR: items are separated by `,`, `and` or `, and`, and an
+ * item may carry the date it was read at (`(MAY 2024)`) without ending the
+ * list. A PLURAL `Parts` carries the whole list; a SINGULAR `Part` carries
+ * one item, because a part is one number.
+ *
+ * THE PATTERN IS FLAT AND BOUNDED, and the NAME BOUNDARY is the read path's:
+ * `X-FAR 52.204-21` is not a FAR form.
+ */
+/**
+ * A word written in any case: `part` matches `Part`, `PART` and `part` — the
+ * caps rule is about the agency's NAME, not about the words around it.
+ */
+function anyCase(word: string): string {
+  return [...word].map((letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`).join('');
+}
+
+const AGENCY_NAMES = [...AGENCY_SUPPLEMENT_NAMES].sort((a, b) => b.length - a.length).join('|');
+/** A date a clause carries (`(MAY 2024)`). */
+const DATE_PAREN = String.raw`\s*\(\s*[A-Za-z]{3,9}\.?\s+\d{4}\s*\)`;
+/** The separator between two items of a list: `,`, `and` or `, and`. */
+const LIST_SEP = String.raw`(?:\s*,\s*(?:and\s+)?|\s+and\s+)`;
+const PART_KEYWORD = anyCase('part');
+const PARTS_KEYWORD = `${PART_KEYWORD}[Ss]`;
+const CLAUSE_KEYWORD = `${anyCase('clause')}[Ss]?`;
+const SCANNED_SECTION_ITEM = String.raw`${SECTION_ITEM}(?:${DATE_PAREN})?`;
+const SCANNED_SECTION_LIST = String.raw`${SCANNED_SECTION_ITEM}(?:${LIST_SEP}${SCANNED_SECTION_ITEM})*`;
+const SCANNED_PART_LIST = String.raw`${PART_ITEM_PATTERN}(?:${LIST_SEP}${PART_ITEM_PATTERN})*`;
+const AGENCY_RE = new RegExp(
+  String.raw`(?<![\w-])(${AGENCY_NAMES})\s+(?:${CLAUSE_KEYWORD}\s+)?(?:§\s*)?` +
+    String.raw`(?:(${PARTS_KEYWORD})\s+(${SCANNED_PART_LIST})|(${PART_KEYWORD})\s+(${PART_ITEM_PATTERN})|(${SCANNED_SECTION_LIST}))`,
+  'g',
+);
+
+/** The section items of a matched body, in the order the text wrote them. */
+const SCANNED_SECTION_ITEM_RE = new RegExp(String.raw`(${SECTION_ITEM})`, 'gi');
+/** The part items of a matched body, in the order the text wrote them. */
+const SCANNED_PART_ITEM_RE = new RegExp(String.raw`(${PART_ITEM_PATTERN})`, 'g');
 
 export type CitationStatus = 'verified' | 'missing' | 'unindexed_title' | 'ambiguous';
 
@@ -32,6 +97,35 @@ export interface VerifiedCitation {
   readonly candidates?: ReadonlyArray<string>;
 }
 
+/**
+ * A form the scan REFUSED — a prefix that disagrees with the part it
+ * cites, or a real supplement this reader does not resolve.
+ *
+ * A refusal is not a citation and not a status: `FAR 252.204-7012` is WRONG,
+ * and it is reported as such.
+ */
+export interface CitationWarning {
+  /** The form as the text wrote it. */
+  readonly raw: string;
+  /** Why the form does not resolve. */
+  readonly message: string;
+  /**
+   * WHY the form was refused: `'mismatch'` when the prefix and the part it
+   * cites disagree, `'unsupported'` when the name is a real supplement this
+   * reader does not resolve.
+   */
+  readonly kind?: 'mismatch' | 'unsupported';
+}
+
+/**
+ * A warning and WHERE the text wrote it: the position puts the refusals in
+ * the order the document wrote them.
+ */
+interface PositionedWarning {
+  readonly pos: number;
+  readonly warning: CitationWarning;
+}
+
 export interface CitationVerificationReport {
   readonly summary: {
     readonly total: number;
@@ -42,12 +136,25 @@ export interface CitationVerificationReport {
     readonly truncated: boolean;
   };
   readonly citations: ReadonlyArray<VerifiedCitation>;
+  /**
+   * The forms the scan refused.
+   *
+   * Present ONLY when there is one, so a caller can tell "nothing was
+   * refused" from "nothing was checked" without reading an empty list.
+   */
+  readonly warnings?: ReadonlyArray<CitationWarning>;
 }
 
 interface ExtractedItem {
   readonly raw: string;
   readonly title: number | null;
   readonly citation: string;
+  /**
+   * `'part'` when the item names a PART rather than a provision; absent
+   * for every section item, so the item shape a caller already reads is
+   * unchanged.
+   */
+  readonly kind?: 'part';
 }
 
 interface PositionedItem {
@@ -102,17 +209,117 @@ function collectBareCitations(
   return matches;
 }
 
+/** The items a matched body holds, in the order the text wrote them. */
+function scannedItems(match: RegExpExecArray): {
+  readonly kind: 'section' | 'part';
+  readonly items: string[];
+} {
+  const plural = match[3];
+  if (plural !== undefined) return { kind: 'part', items: itemsOf(plural, SCANNED_PART_ITEM_RE) };
+  const singular = match[5];
+  if (singular !== undefined) return { kind: 'part', items: [singular] };
+  return { kind: 'section', items: itemsOf(match[6] ?? '', SCANNED_SECTION_ITEM_RE) };
+}
+
+/** The items of a body, in the order the text wrote them. */
+function itemsOf(body: string, pattern: RegExp): string[] {
+  const items: string[] = [];
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(body)) !== null) items.push(match[1] ?? '');
+  return items;
+}
+
 /**
- * Extract explicit (`N CFR X.Y`) and bare (`§ X.Y`) CFR citations from text,
- * deduplicated in first-seen order without double-counting `N CFR § X.Y`.
+ * The agency-supplement forms in a text: `FAR 52.204-21`,
+ * `DFARS clause 252.204-7012`, `FAR Part 15`.
+ *
+ * ONE PASS, THREE ANSWERS: a citation, a refusal by name, or ordinary
+ * text.
  */
-export function extractAllCitations(text: string): {
+function collectAgencyCitations(text: string): {
+  readonly spans: Array<{ start: number; end: number }>;
+  readonly matches: PositionedItem[];
+  readonly warnings: PositionedWarning[];
+} {
+  const spans: Array<{ start: number; end: number }> = [];
+  const matches: PositionedItem[] = [];
+  const warnings: PositionedWarning[] = [];
+  AGENCY_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = AGENCY_RE.exec(text)) !== null) {
+    const name = match[1] ?? '';
+    const entry = supplementForName(name);
+    // The pattern is built from this table, so the name is one of its
+    // entries; a name the reader does not know is ordinary text.
+    if (entry === undefined) continue;
+    spans.push({ start: match.index, end: match.index + match[0].length });
+    const { kind, items } = scannedItems(match);
+    if (!entry.resolved) {
+      // A real acquisition regulation this reader does not resolve: a
+      // REFUSAL by name, reported as the form the text wrote.
+      const raw = match[0].trim();
+      const refusal = unsupportedRefusal(entry, raw);
+      warnings.push({
+        pos: match.index,
+        warning: { raw, message: refusal.message, kind: 'unsupported' },
+      });
+      continue;
+    }
+    for (const item of items) {
+      // The CANONICAL spelling of the part (`part-number.ts`).
+      const cite = kind === 'part' ? normalizePartNumber(item) : item.toLowerCase();
+      const raw = kind === 'part' ? `${name} Part ${item}` : `${name} ${cite}`;
+      // The rule is asked about the PART the item names.
+      const answer = agencyChapter(entry, Number.parseInt(cite, 10), raw);
+      if (!answer.ok) {
+        warnings.push({
+          pos: match.index,
+          warning: { raw, message: answer.message, kind: 'mismatch' },
+        });
+        continue;
+      }
+      matches.push({
+        pos: match.index,
+        item: {
+          raw,
+          title: answer.supplement.title,
+          citation: cite,
+          ...(kind === 'part' ? { kind: 'part' as const } : {}),
+        },
+      });
+    }
+  }
+  return { spans, matches, warnings };
+}
+
+/**
+ * The report's refusals: one warning per form, in the order the document
+ * wrote them. A repeated citation warns ONCE.
+ */
+function mergeWarnings(warnings: readonly PositionedWarning[]): CitationWarning[] {
+  const seen = new Set<string>();
+  const merged: CitationWarning[] = [];
+  for (const entry of [...warnings].sort((a, b) => a.pos - b.pos)) {
+    if (seen.has(entry.warning.raw)) continue;
+    seen.add(entry.warning.raw);
+    merged.push(entry.warning);
+  }
+  return merged;
+}
+
+/** The extraction itself, with the refusals it found and WHERE. */
+function extractCitations(text: string): {
   readonly items: ExtractedItem[];
   readonly truncated: boolean;
+  readonly warnings: readonly PositionedWarning[];
 } {
   const { spans, matches: titled } = collectTitledCitations(text);
-  const bare = collectBareCitations(text, spans);
-  const combined = [...titled, ...bare].sort((a, b) => a.pos - b.pos);
+  const agency = collectAgencyCitations(text);
+  // The agency forms cover their own span: a `§` inside one is not a bare
+  // citation of its own, exactly as a `§` inside a FAR form is not.
+  const bare = collectBareCitations(text, [...spans, ...agency.spans]);
+  const combined = [...titled, ...agency.matches, ...bare].sort((a, b) => a.pos - b.pos);
   const seen = new Set<string>();
   const items: ExtractedItem[] = [];
   let truncated = false;
@@ -126,7 +333,21 @@ export function extractAllCitations(text: string): {
     }
     items.push(entry.item);
   }
-  return { items, truncated };
+  return { items, truncated, warnings: agency.warnings };
+}
+
+/**
+ * Extract explicit (`N CFR X.Y`), bare (`§ X.Y`) and agency-supplement
+ * (`FAR 52.204-21`) citations from text, deduplicated in first-seen order
+ * without double-counting `N CFR § X.Y`.
+ */
+export function extractAllCitations(text: string): {
+  readonly items: ExtractedItem[];
+  readonly truncated: boolean;
+  readonly warnings: ReadonlyArray<CitationWarning>;
+} {
+  const { items, truncated, warnings } = extractCitations(text);
+  return { items, truncated, warnings: warnings.map((entry) => entry.warning) };
 }
 
 function verifiedEntry(raw: string, row: SectionRow): VerifiedCitation {
@@ -222,6 +443,56 @@ function verifyBareItem(store: Store, item: ExtractedItem): VerifiedCitation {
   };
 }
 
+/**
+ * The issue date the index holds for the title a part belongs to: the
+ * per-title key `title.<N>.issue_date`.
+ */
+function titleIssueDate(store: Store, title: number): string | null {
+  return store.getMeta(`title.${title}.issue_date`);
+}
+
+/**
+ * Verify a citation that names a PART.
+ *
+ * A part is verified against the index's PARTS — the store's part list —
+ * because a part has no row of its own. The permalink is the part's own
+ * page (`/current/title-48/part-15`), never a section-shaped URL. The
+ * heading is null because the part list carries COUNTS, not titles: null
+ * says "not known here" rather than inventing one.
+ */
+function verifyPartItem(
+  store: Store,
+  indexedTitles: ReadonlySet<number>,
+  item: ExtractedItem,
+): VerifiedCitation {
+  const title = item.title ?? DEFAULT_TITLE;
+  const held = store.listParts(title).find((entry) => entry.part === item.citation);
+  const issueDate = titleIssueDate(store, title);
+  if (held !== undefined) {
+    return {
+      raw: item.raw,
+      title,
+      citation: item.citation,
+      status: 'verified',
+      heading: null,
+      issueDate,
+      sourceUrl: partSourceUrlFor(item.citation, title),
+      sourceUrlAtIndexDate:
+        issueDate === null ? null : datedPartSourceUrlFor(item.citation, issueDate, title),
+    };
+  }
+  return {
+    raw: item.raw,
+    title,
+    citation: item.citation,
+    status: indexedTitles.has(title) ? 'missing' : 'unindexed_title',
+    heading: null,
+    issueDate: null,
+    sourceUrl: null,
+    sourceUrlAtIndexDate: null,
+  };
+}
+
 /** Verify every CFR citation found in `text` against the local offline store. */
 export function verifyCitationsInStore(
   store: Store,
@@ -242,8 +513,12 @@ export function verifyCitationsInStore(
   }
 
   const indexedTitles = new Set(store.indexedTitles());
-  const { items, truncated } = extractAllCitations(text);
+  const { items, truncated, warnings } = extractCitations(text);
+  // A refusal is reported beside the citations the scan did check, and
+  // deduplicated by the form the text wrote: a repeated citation warns once.
+  const refused = mergeWarnings(warnings);
   const citations = items.map((item) => {
+    if (item.kind === 'part') return verifyPartItem(store, indexedTitles, item);
     const targetTitle = item.title ?? defaultTitle ?? null;
     return targetTitle !== null
       ? verifyTitledItem(store, indexedTitles, item, targetTitle)
@@ -263,5 +538,7 @@ export function verifyCitationsInStore(
       truncated,
     },
     citations,
+    // The refusals are not citations, so they are not counted as ones.
+    ...(refused.length > 0 ? { warnings: refused } : {}),
   };
 }

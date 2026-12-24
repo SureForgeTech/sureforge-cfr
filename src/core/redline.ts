@@ -2,9 +2,11 @@ import type { Logger } from '../logger.js';
 import { fetchFullTitleXml } from './archive.js';
 import { hashText } from './changes.js';
 import {
+  agencyRefusal,
   findProvision,
   normalizeCitation,
   normalizeTitledCitation,
+  provisionCitation,
   type ParsedCitation,
 } from './citations.js';
 import { assertIssueDate } from './diff.js';
@@ -345,6 +347,12 @@ export async function redlineSection(
   citation: string,
   title?: number,
 ): Promise<SectionRedline> {
+  // A REFUSAL is the citation's own answer: the prefix and the cited part
+  // disagree, or the supplement is not one this reader supports. It is
+  // reported HERE — the path the CLI and the MCP tools share — so every
+  // surface says the same thing.
+  const refusal = agencyRefusal(citation);
+  if (refusal !== null) throw new ServiceError(refusal.message, 'invalid_input');
   assertIssueDate(fromDate, 'from date');
   assertIssueDate(toDate, 'to date');
   if (fromDate === toDate) {
@@ -356,7 +364,9 @@ export async function redlineSection(
       'invalid_input',
     );
   }
-  const titled = normalizeTitledCitation(citation);
+  // A PART is a scope, not a provision: the redline compares two revisions of
+  // ONE provision, so a part has nothing to compare.
+  const titled = provisionCitation(normalizeTitledCitation(citation));
   if (titled !== null && title !== undefined && titled.title !== title) {
     throw new ServiceError(
       `citation names Title ${titled.title} but title=${title} was requested — pass one title`,

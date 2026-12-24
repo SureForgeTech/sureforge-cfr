@@ -80,3 +80,32 @@ export function datedSourceUrlFor(
   const encoded = encodeURIComponent(upstreamCitation(citation));
   return `https://www.ecfr.gov/on/${issueDate}/title-${title}/${kindSegment(kind)}-${encoded}`;
 }
+
+/**
+ * Permalink to a PART of a title — the page eCFR serves for `Title 48
+ * Part 15`.
+ *
+ * WHY A SEPARATE BUILDER. A part is not a provision: the `section-` shape
+ * names one section, so a part permalink built with it would answer 404 —
+ * or worse, a reader would be handed a link to a different provision than
+ * the one being discussed. The part's own shape is `part-<number>`, the
+ * shape the live site serves (checked on ecfr.gov on 2026-12-23).
+ *
+ * The part number is bound as a value, never as text the caller controls:
+ * it is a number the index holds.
+ */
+export function partSourceUrlFor(part: string, title: number = DEFAULT_TITLE): string {
+  return `https://www.ecfr.gov/current/title-${title}/part-${encodeURIComponent(part)}`;
+}
+
+/**
+ * The same part as it stood at a given issue date: eCFR serves every issue
+ * date under `/on/<date>/title-N/…`, so the part keeps its shape.
+ */
+export function datedPartSourceUrlFor(
+  part: string,
+  issueDate: string,
+  title: number = DEFAULT_TITLE,
+): string {
+  return `https://www.ecfr.gov/on/${issueDate}/title-${title}/part-${encodeURIComponent(part)}`;
+}

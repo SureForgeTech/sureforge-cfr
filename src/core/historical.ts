@@ -1,6 +1,12 @@
 import { fetchFullTitleXml } from './archive.js';
 import { assertIssueDate } from './diff.js';
-import { normalizeCitation, normalizeTitledCitation, findProvision } from './citations.js';
+import {
+  agencyRefusal,
+  normalizeCitation,
+  normalizeTitledCitation,
+  findProvision,
+  provisionCitation,
+} from './citations.js';
 import { ServiceError } from './errors.js';
 import { resolveDuplicateCitations } from './sync.js';
 import { DEFAULT_TITLE } from './titles.js';
@@ -123,6 +129,12 @@ export async function historicalSection(
   rawCitation: string,
   title?: number,
 ): Promise<HistoricalSection> {
+  // A REFUSAL is the citation's own answer: the prefix and the cited part
+  // disagree, or the supplement is not one this reader supports. It is
+  // reported HERE — the path the CLI and the MCP tools share — so every
+  // surface says the same thing.
+  const refusal = agencyRefusal(rawCitation);
+  if (refusal !== null) throw new ServiceError(refusal.message, 'invalid_input');
   // Validation first: a bad date or citation must not cost a 2-3 MB fetch.
   const date = assertIssueDate(requestedDate, 'requested date');
   if (title !== undefined && (!Number.isInteger(title) || title < 1 || title > 50)) {
@@ -131,7 +143,9 @@ export async function historicalSection(
       'invalid_input',
     );
   }
-  const titled = normalizeTitledCitation(rawCitation);
+  // A PART is a scope, not a provision: the point-in-time read answers with
+  // ONE provision, so a part has nothing to read.
+  const titled = provisionCitation(normalizeTitledCitation(rawCitation));
   if (titled !== null && title !== undefined && titled.title !== title) {
     throw new ServiceError(
       `citation names Title ${titled.title} but title=${title} was requested — pass one title`,

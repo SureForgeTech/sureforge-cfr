@@ -1428,6 +1428,25 @@ export class Store {
   }
 
   /**
+   * The provisions of ONE part of ONE title, in citation order.
+   *
+   * A part is a SCOPE, not a row: the index stores sections and appendices,
+   * so a search that names a part answers with the part's provisions. The
+   * part number is a BOUND value, never SQL text, and the rows are scoped
+   * to ONE title.
+   */
+  sectionsInPart(title: number, part: string): SectionRow[] {
+    const rows = this.stmt(
+      `
+      SELECT * FROM sections
+      WHERE title = ? AND part = ?
+      ORDER BY citation
+    `,
+    ).all(title, part) as Record<string, unknown>[];
+    return rows.map(toSectionRow);
+  }
+
+  /**
    * Write a consistent snapshot of the index (including WAL content) to
    * `target` via `VACUUM INTO`. The target must not already exist.
    */

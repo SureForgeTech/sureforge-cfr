@@ -1600,7 +1600,13 @@ async function runCiteCheckDispatch(
     demo: parsed.demo,
   });
   io.out(parsed.json ? `${JSON.stringify(report, null, 2)}\n` : formatCiteCheckReport(report));
-  return report.summary.missing === 0 && report.summary.ambiguous === 0 ? EXIT.OK : EXIT.ERROR;
+  // A REFUSAL is a failure of the document, not of the index: a form whose
+  // prefix and part disagree cannot be settled by any index, so the command
+  // fails on it exactly as it fails on a missing or ambiguous citation.
+  const refused = (report.warnings ?? []).length > 0;
+  return report.summary.missing === 0 && report.summary.ambiguous === 0 && !refused
+    ? EXIT.OK
+    : EXIT.ERROR;
 }
 
 function runDoctorDispatch(
