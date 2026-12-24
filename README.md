@@ -319,10 +319,11 @@ Contractors cite acquisitions the way the solicitation does — `FAR
 part lives in another chapter (`FAR 252.204-7012`) is reported, not silently
 corrected — by the read, by the search (in its notice) and by the scan (in
 its report) alike — and a part (`FAR Part 15`, like `FAR Part 015`) scopes a
-search to that part. Every other acquisition regulation published in Title
-48 (`GSAR`, `AGAR`, `AIDAR`, …) is refused by name, with the supported pair
-named; a name the reader does not know is not claimed about and falls back
-to the ordinary behaviour. A synced index must hold Title 48 for these to
+search to that part. Every chapter of Title 48 that publishes an
+acquisition regulation with a short title is in the reader's table — 29 of
+them (`GSAR`, `AGAR`, `AIDAR`, `DLAD`, …) — and every name in it is refused
+by name, with the supported pair named; a name the reader does not know is
+not claimed about and falls back to the ordinary behaviour. A synced index must hold Title 48 for these to
 resolve:
 
 ```bash

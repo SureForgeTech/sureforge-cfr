@@ -2,8 +2,9 @@ import { ServiceError } from './errors.js';
 import type { SectionRow, Store } from './store.js';
 import {
   agencyChapter,
+  AGENCY_SUPPLEMENT_NAMES,
   PART_ITEM_PATTERN,
-  TITLE_48_SUPPLEMENTS,
+  supplementForName,
   unsupportedRefusal,
 } from './citations.js';
 import { normalizePartNumber } from './part-number.js';
@@ -60,9 +61,7 @@ function anyCase(word: string): string {
   return [...word].map((letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`).join('');
 }
 
-const AGENCY_NAMES = [...TITLE_48_SUPPLEMENTS.map((entry) => entry.name)]
-  .sort((a, b) => b.length - a.length)
-  .join('|');
+const AGENCY_NAMES = [...AGENCY_SUPPLEMENT_NAMES].sort((a, b) => b.length - a.length).join('|');
 /** A date a clause carries (`(MAY 2024)`). */
 const DATE_PAREN = String.raw`\s*\(\s*[A-Za-z]{3,9}\.?\s+\d{4}\s*\)`;
 /** The separator between two items of a list: `,`, `and` or `, and`. */
@@ -250,7 +249,7 @@ function collectAgencyCitations(text: string): {
   let match: RegExpExecArray | null;
   while ((match = AGENCY_RE.exec(text)) !== null) {
     const name = match[1] ?? '';
-    const entry = TITLE_48_SUPPLEMENTS.find((candidate) => candidate.name === name);
+    const entry = supplementForName(name);
     // The pattern is built from this table, so the name is one of its
     // entries; a name the reader does not know is ordinary text.
     if (entry === undefined) continue;
@@ -457,8 +456,9 @@ function titleIssueDate(store: Store, title: number): string | null {
  *
  * A part is verified against the index's PARTS — the store's part list —
  * because a part has no row of its own. The permalink is the part's own
- * page (`/current/title-48/part-15`), never a section-shaped URL, and the
- * heading is null because the part list carries COUNTS, not titles.
+ * page (`/current/title-48/part-15`), never a section-shaped URL. The
+ * heading is null because the part list carries COUNTS, not titles: null
+ * says "not known here" rather than inventing one.
  */
 function verifyPartItem(
   store: Store,

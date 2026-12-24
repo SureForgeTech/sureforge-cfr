@@ -172,7 +172,7 @@ describe('the scan refuses what it cannot resolve', () => {
   });
 
   it('refuses a real acquisition regulation by name', () => {
-    for (const name of ['GSAR', 'AGAR', 'AIDAR']) {
+    for (const name of ['GSAR', 'AGAR', 'AIDAR', 'NAR', 'DLAD', 'DLA', 'ADF']) {
       const report = verifyCitationsInStore(temp.store, `Comply with ${name} 52.212-5.`);
       expect(report.citations, name).toEqual([]);
       expect(report.warnings, name).toHaveLength(1);

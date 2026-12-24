@@ -90,6 +90,9 @@ export function datedSourceUrlFor(
  * or worse, a reader would be handed a link to a different provision than
  * the one being discussed. The part's own shape is `part-<number>`, the
  * shape the live site serves (checked on ecfr.gov on 2026-12-23).
+ *
+ * The part number is bound as a value, never as text the caller controls:
+ * it is a number the index holds.
  */
 export function partSourceUrlFor(part: string, title: number = DEFAULT_TITLE): string {
   return `https://www.ecfr.gov/current/title-${title}/part-${encodeURIComponent(part)}`;

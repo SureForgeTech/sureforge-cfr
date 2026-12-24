@@ -154,6 +154,15 @@ export function normalizeProvisionCitation(input: string): ProvisionCitation | n
 export interface AgencySupplement {
   /** The name contractors write (`FAR`, `DFARS`, `GSAR`). */
   readonly name: string;
+  /**
+   * Another name the same regulation is written under (`DLA` for `DLAD`).
+   *
+   * A regulation can carry more than one name in the sources that publish
+   * it: the Federal Register titles the Defense Logistics part "DLA
+   * Acquisition Directive" while the clause itself carries the suffix
+   * "—DLAD".
+   */
+  readonly alias?: string;
   /** The CFR title the regulation is published in (48). */
   readonly title: number;
   /** The chapter of that title the regulation occupies. */
@@ -171,19 +180,37 @@ export interface AgencySupplement {
  * chapter each one occupies and the part range that chapter holds.
  *
  * EVERY ENTRY CARRIES ITS OWN VERIFIED RANGE (live eCFR Title 48 hierarchy
- * and text, read 2026-12-23; the hierarchy was current as of 2026-12-22):
- * chapter 1 holds parts 1-99, chapter 2 holds parts 200-299, chapter 28
- * holds parts 2801-2899, chapter 34 holds parts 3401-3452 — the range is a
- * fact about that chapter, not a rule about its number. The name is the one
- * the regulation calls ITSELF in that text (`The AGAR is codified … as
- * chapter 4 of title 48`, 48 CFR 401.105-1; `The AIDAR … is published as
- * chapter 7 of title 48`, 48 CFR 701.303; `The NSFAR is issued as chapter
- * 25 of title 48`, 48 CFR 2501.104-1).
+ * and text, read 2026-12-24; Title 48's issue date is 2026-11-19 and the
+ * hierarchy was current as of 2026-12-22): chapter 1 holds parts 1-99,
+ * chapter 2 holds parts 200-299, chapter 28 holds parts 2801-2899, chapter
+ * 34 holds parts 3401-3452 — the range is a fact about that chapter, not a
+ * rule about its number. The name is the one the regulation calls ITSELF in
+ * that text (`The AGAR is codified … as chapter 4 of title 48`, 48 CFR
+ * 401.105-1; `The AIDAR … is published as chapter 7 of title 48`, 48 CFR
+ * 701.303; `The NSFAR is issued as chapter 25 of title 48`, 48 CFR
+ * 2501.104-1).
  *
- * A chapter that publishes no acquisition regulation is not here: 17 (the
- * Office of Personnel Management's own rules), 51 and 53 (reserved), 52, 54
- * and 57 (every part reserved), 61 (the Civilian Board of Contract Appeals'
- * rules of procedure) and 99 (the Cost Accounting Standards Board).
+ * THE THREE CHAPTERS WHOSE TEXT NAMES NO SHORT TITLE of its own. `DLAD` is
+ * the suffix the Defense Logistics clauses carry (`Disputes: Agreement To Use
+ * Alternative Dispute Resolution (ADR) (APR 2001)—DLAD`, 48 CFR
+ * 5452.233-9001) and the name the Federal Register published the part under
+ * (`DLA Acquisition Directive`, 66 FR 27474, May 17, 2001), which is also
+ * the alias the table answers to. `NAR` and `ADF` are the contractions of
+ * the names those regulations publish themselves under: the chapter's own
+ * label, "Department of the Navy Acquisition Regulations" (48 CFR chapter
+ * 52; the Federal Register title that established part 5231, 62 FR 66826,
+ * Dec. 22, 1997), and the African Development Foundation (48 CFR chapter
+ * 57, whose part 5706's authority is the African Development Foundation Act,
+ * 40 U.S.C. 474).
+ *
+ * A chapter that publishes NO acquisition regulation is not here: chapters 51
+ * (the Army) and 53 (the Air Force) are [Reserved] in full — no parts at
+ * all; chapter 17 publishes the Office of Personnel Management's own protest
+ * and appeal procedure (part 1733, which designates the Interior Board of
+ * Contract Appeals); chapter 61 publishes the Civilian Board of Contract
+ * Appeals' own appellate rules (parts 6100-6107); chapter 99 publishes the
+ * Cost Accounting Standards Board's own standards (parts 9900-9905). None of
+ * them names itself a short title, so no name is claimed for any of them.
  */
 export const TITLE_48_SUPPLEMENTS: readonly AgencySupplement[] = [
   { name: 'FAR', title: 48, chapter: 1, firstPart: 1, lastPart: 99, resolved: true },
@@ -212,6 +239,17 @@ export const TITLE_48_SUPPLEMENTS: readonly AgencySupplement[] = [
   { name: 'DOLAR', title: 48, chapter: 29, firstPart: 2901, lastPart: 2999, resolved: false },
   { name: 'HSAR', title: 48, chapter: 30, firstPart: 3000, lastPart: 3099, resolved: false },
   { name: 'EDAR', title: 48, chapter: 34, firstPart: 3401, lastPart: 3452, resolved: false },
+  { name: 'NAR', title: 48, chapter: 52, firstPart: 5200, lastPart: 5299, resolved: false },
+  {
+    name: 'DLAD',
+    alias: 'DLA',
+    title: 48,
+    chapter: 54,
+    firstPart: 5400,
+    lastPart: 5499,
+    resolved: false,
+  },
+  { name: 'ADF', title: 48, chapter: 57, firstPart: 5700, lastPart: 5799, resolved: false },
 ];
 
 /** The chapters this reader RESOLVES: FAR and DFARS. */
@@ -227,13 +265,28 @@ export const AGENCY_SUPPLEMENTS: readonly AgencySupplement[] = TITLE_48_SUPPLEME
  */
 export const UNSUPPORTED_AGENCY_SUPPLEMENTS: readonly string[] = TITLE_48_SUPPLEMENTS.filter(
   (entry) => !entry.resolved,
-).map((entry) => entry.name);
+).flatMap((entry) => (entry.alias === undefined ? [entry.name] : [entry.name, entry.alias]));
+
+/**
+ * Every name the table answers to: a chapter's own name and any alias.
+ */
+export const AGENCY_SUPPLEMENT_NAMES: readonly string[] = TITLE_48_SUPPLEMENTS.flatMap((entry) =>
+  entry.alias === undefined ? [entry.name] : [entry.name, entry.alias],
+);
+
+/**
+ * The table entry a name answers to, or undefined when the name is not one.
+ */
+export function supplementForName(name: string): AgencySupplement | undefined {
+  return TITLE_48_SUPPLEMENTS.find((entry) => entry.name === name || entry.alias === name);
+}
 
 /**
  * A part item: a WHOLE number and nothing else (`15`, `015`).
  *
  * A part item may not run into a longer number: `52.204-21` and `15.4`
- * name sections, not parts.
+ * name sections, not parts. The period that ends a sentence is not part of
+ * the number, so `Part 15.` is part 15.
  */
 export const PART_ITEM_PATTERN = String.raw`\d{1,4}(?!\d)(?![.-]\d)`;
 
@@ -453,7 +506,7 @@ export function parseAgencyCitation(input: string): AgencyCitation | null {
   if (match === null) return null;
   const supplement = (match[1] ?? '').toUpperCase();
   // The TABLE decides what a name is; anything else is prose.
-  const entry = TITLE_48_SUPPLEMENTS.find((candidate) => candidate.name === supplement);
+  const entry = supplementForName(supplement);
   if (entry === undefined) return null;
   const body = parseAgencyBody(match[2] ?? '');
   if (body === null) return null;

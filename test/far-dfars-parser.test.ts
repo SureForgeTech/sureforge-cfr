@@ -137,7 +137,7 @@ describe('the agency-supplement parser', () => {
   });
 
   it('refuses a supplement it does not support, naming the ones it does', () => {
-    for (const name of ['GSAR', 'AGAR', 'AIDAR']) {
+    for (const name of ['GSAR', 'AGAR', 'AIDAR', 'NAR', 'DLAD', 'DLA', 'ADF']) {
       const refused = refusal(`${name} 52.212-5`);
       expect(refused.reason, name).toBe('unsupported_supplement');
       expect(refused.message, name).toContain('not a supported agency supplement');
@@ -196,6 +196,31 @@ describe('the table of acquisition regulations', () => {
     expect(entry('NFS')).toMatchObject({ chapter: 18, firstPart: 1800, lastPart: 1899 });
     expect(entry('NSFAR')).toMatchObject({ chapter: 25, firstPart: 2500, lastPart: 2599 });
     expect(entry('HSAR')).toMatchObject({ chapter: 30, firstPart: 3000, lastPart: 3099 });
+    // The three chapters whose text names no short title of its own.
+    expect(entry('NAR')).toMatchObject({ title: 48, chapter: 52, firstPart: 5200, lastPart: 5299 });
+    expect(entry('DLAD')).toMatchObject({
+      title: 48,
+      chapter: 54,
+      firstPart: 5400,
+      lastPart: 5499,
+    });
+    expect(entry('ADF')).toMatchObject({ title: 48, chapter: 57, firstPart: 5700, lastPart: 5799 });
+    // The Defense Logistics chapter answers to the name the Federal Register
+    // published it under as well.
+    expect(entry('DLAD').alias).toBe('DLA');
+  });
+
+  it('covers every chapter of Title 48 that publishes an acquisition regulation', () => {
+    // The table holds one entry per chapter that publishes one; the rest of
+    // Title 48 is [Reserved] or publishes an agency's own rules.
+    expect(TITLE_48_SUPPLEMENTS).toHaveLength(29);
+    const chapters = TITLE_48_SUPPLEMENTS.map((entry) => entry.chapter);
+    expect(new Set(chapters).size).toBe(chapters.length);
+    expect([...chapters].sort((a, b) => a - b)).toEqual(chapters);
+    for (const entry of TITLE_48_SUPPLEMENTS) {
+      expect(entry.title, entry.name).toBe(48);
+      expect(entry.firstPart, entry.name).toBeLessThan(entry.lastPart);
+    }
   });
 
   it('resolves FAR and DFARS, and refuses the rest BY NAME', () => {
@@ -212,6 +237,10 @@ describe('the table of acquisition regulations', () => {
       'AIDAR',
       'NFS',
       'NSFAR',
+      'NAR',
+      'DLAD',
+      'DLA',
+      'ADF',
     ]) {
       expect(UNSUPPORTED_AGENCY_SUPPLEMENTS, name).toContain(name);
     }
