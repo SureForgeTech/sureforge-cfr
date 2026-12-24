@@ -19,24 +19,17 @@ export type ToolResult = {
  */
 export type IndexAvailability =
   | { readonly kind: 'ready' }
-  | { readonly kind: 'preparing' | 'partial'; readonly message: string };
+  | { readonly kind: 'preparing'; readonly message: string }
+  | { readonly kind: 'partial'; readonly message: string };
 
 /** Put the coverage warning ahead of an answer, and in its `notice` field when it has one. */
 function withNotice(result: ToolResult, message: string): ToolResult {
+  const content: ToolResult['content'] = [{ type: 'text', text: message }, ...result.content];
   const structured = result.structuredContent;
-  const own = structured?.['notice'];
-  return {
-    ...result,
-    content: [{ type: 'text', text: message }, ...result.content],
-    ...(structured !== undefined && 'notice' in structured
-      ? {
-          structuredContent: {
-            ...structured,
-            notice: typeof own === 'string' ? `${message} ${own}` : message,
-          },
-        }
-      : {}),
-  };
+  if (structured === undefined || !('notice' in structured)) return { ...result, content };
+  const own = structured['notice'];
+  const notice = typeof own === 'string' ? `${message} ${own}` : message;
+  return { ...result, content, structuredContent: { ...structured, notice } };
 }
 
 /**
