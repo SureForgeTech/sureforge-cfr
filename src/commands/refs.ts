@@ -13,6 +13,8 @@ export interface CitationGraphSummary {
   readonly heading: string;
   readonly issueDate: string;
   readonly demo: boolean;
+  /** The read's own warning: a stale index, or titles that an untitled citation may also match. */
+  readonly notice: string | null;
   readonly outgoing: {
     readonly sameTitle: ReadonlyArray<{ readonly citation: string; readonly available: boolean }>;
     readonly crossTitle: ReadonlyArray<CrossTitleReference>;
@@ -42,6 +44,7 @@ export function buildCitationGraph(section: SectionDetail): CitationGraphSummary
     heading: section.heading,
     issueDate: section.issueDate,
     demo: section.demo,
+    notice: section.notice,
     outgoing: {
       sameTitle: section.references,
       crossTitle: section.crossReferences,
@@ -137,6 +140,7 @@ export function formatRefsGraph(graph: CitationGraphSummary): string {
       'Warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR',
     );
   }
+  if (graph.notice !== null) lines.push(`Notice: ${graph.notice}`);
   appendOutgoing(lines, graph);
   appendIncoming(lines, graph);
   appendAuthority(lines, graph);

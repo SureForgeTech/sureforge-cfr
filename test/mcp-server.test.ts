@@ -1202,6 +1202,8 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       expect(String(result.structuredContent?.['sourceUrlAtRequestedDate'])).toContain(
         '/on/2024-03-10/title-38/section-4.125',
       );
+      // Nor did the request name the title, so the answer says which was read.
+      expect(result.structuredContent?.['indexNotice']).toMatch(/read as CFR Title 38, the only/);
       // The response names the requested date and never a served date.
       expect(Object.keys(result.structuredContent ?? {})).not.toContain('servedDate');
     } finally {
@@ -1530,7 +1532,7 @@ describe('MCP redline tool (ecfr injected)', () => {
           { fromLine: null, toLine: 1, type: 'add', text: 'Amended body.' },
         ],
         coarse: false,
-        notice: POINT_IN_TIME_NOTICE,
+        notice: `${POINT_IN_TIME_NOTICE}. The citation names no title. It was read as CFR Title 38, the only one in this index`,
       });
       const parsed = result.content[0]?.text ?? '';
       expect(parsed).toContain('status: changed');

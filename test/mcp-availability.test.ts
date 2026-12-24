@@ -76,6 +76,9 @@ describe('MCP answers while the index is not complete', () => {
     expect(missed.isError).toBe(true);
     expect(missed.content[0]?.text).toMatch(/^INCOMPLETE INDEX: 1 of 49 ready\./);
 
+    const definitions = client.readResource({ uri: 'cfr://title38/definitions' });
+    await expect(definitions).rejects.toThrow(/INCOMPLETE INDEX: 1 of 49 ready\. .*3\.1/);
+
     const status = await client.readResource({ uri: 'cfr://index/status' });
     expect(JSON.stringify(status.contents)).toContain('INCOMPLETE INDEX');
   });
