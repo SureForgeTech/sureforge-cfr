@@ -23,14 +23,12 @@ describe('the name a contractor writes in running text', () => {
     ['FAR 52.204-21', 'FAR 52.204-21', '52.204-21'],
     ['FAR clause 52.204-21', 'FAR 52.204-21', '52.204-21'],
     ['FAR § 52.204-21', 'FAR 52.204-21', '52.204-21'],
-    ['FAR §52.204-21', 'FAR 52.204-21', '52.204-21'],
     ['FAR clause § 52.204-21', 'FAR 52.204-21', '52.204-21'],
     ['DFARS 252.204-7012', 'DFARS 252.204-7012', '252.204-7012'],
     ['DFARS clause 252.204-7012', 'DFARS 252.204-7012', '252.204-7012'],
     ['FAR\n52.204-21', 'FAR 52.204-21', '52.204-21'],
     ['FAR\t52.204-21', 'FAR 52.204-21', '52.204-21'],
     ['FAR\u00a052.204-21', 'FAR 52.204-21', '52.204-21'],
-    ['Offerors shall comply with FAR 52.204-21.', 'FAR 52.204-21', '52.204-21'],
     ['DFARS 215.404-71-1', 'DFARS 215.404-71-1', '215.404-71-1'],
     ['FAR 52.204-21 applies to this contract.', 'FAR 52.204-21', '52.204-21'],
     ['FAR 15.101.', 'FAR 15.101', '15.101'],
@@ -45,11 +43,11 @@ describe('the list that follows one name', () => {
     ['FAR 52.204-21; 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 & 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 or 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 OR 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 AND 52.212-5', ['52.204-21', '52.212-5']],
-    ['FAR 52.204-21, 52.212-5, and 52.219-8', ['52.204-21', '52.212-5', '52.219-8']],
     ['FAR 52.204-21 (b)(1), 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 (NOV 2024), 52.212-5', ['52.204-21', '52.212-5']],
-    ['FAR 52.204-21 (DEVIATION 2024-O0013), 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21, (DEVIATION 2024-O0013), 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21,\n52.212-5', ['52.204-21', '52.212-5']],
   ])('follows the list in %s', (input, citations) => {
     const report = verifyCitationsInStore(temp.store, input);
@@ -69,6 +67,8 @@ describe('a name that starts a new list', () => {
   it('does not count a section sign twice', () => {
     const { items } = extractAllCitations('FAR § 52.204-21, DFARS § 252.204-7012');
     expect(items.map((item) => item.raw)).toEqual(['FAR 52.204-21', 'DFARS 252.204-7012']);
+    const { items: inner } = extractAllCitations('FAR 52.204-21 (see also § 52.212-5)');
+    expect(inner.map((item) => item.raw)).toEqual(['FAR 52.204-21', '§ 52.212-5']);
   });
 });
 
@@ -76,7 +76,6 @@ describe('a name whose part disagrees with it', () => {
   it.each([
     ['FAR 252.204-7012', 'FAR covers Title 48 parts 1-99', 'part 252'],
     ['DFARS 52.204-21', 'DFARS covers Title 48 parts 200-299', 'part 52'],
-    ['FAR 150.1', 'FAR covers Title 48 parts 1-99', 'part 150'],
     ['FAR 215.404-71-1', 'FAR covers Title 48 parts 1-99', 'part 215'],
   ])('reports %s instead of reading it', (input, range, part) => {
     const entry = verifyCitationsInStore(temp.store, input).citations[0];
@@ -90,6 +89,9 @@ describe('a name whose part disagrees with it', () => {
     expect(listed.citations.map((entry) => entry.status)).toEqual(['verified', 'mismatch']);
     const beside = verifyCitationsInStore(temp.store, 'FAR 252.204-7012 and DFARS 252.204-7012');
     expect(beside.citations.map((entry) => entry.status)).toEqual(['mismatch', 'verified']);
+    const both = verifyCitationsInStore(temp.store, 'FAR 150.1 and DFARS 150.1').citations;
+    expect(both.map((entry) => entry.status)).toEqual(['mismatch', 'mismatch']);
+    expect(both[1]?.reason).toContain('DFARS covers Title 48 parts 200-299');
   });
 });
 

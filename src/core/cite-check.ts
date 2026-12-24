@@ -23,10 +23,10 @@ const SECTION_SIGN_RE = new RegExp(
 const AGENCY_NAME_RE = /\b(FAR|DFARS)\b\s+/g;
 const AGENCY_CLAUSE_RE = /clause\s+/iy;
 const AGENCY_SIGN_RE = /§\s*/y;
-const AGENCY_PAREN_RE = /\s*\([^()]*\)/y;
+const AGENCY_PAREN_RE = /\s*\([^()]*\)\s*/y;
 const AGENCY_NUMBER_RE = /\d{1,4}\.\d{1,4}[a-z]{0,3}/iy;
 const AGENCY_NUMBER_TAIL_RE = /-\d{1,4}[a-z]{0,3}/y;
-const AGENCY_SEPARATOR_RE = /(?:,|;|&|\band\b|\bor\b|\bAND\b)/y;
+const AGENCY_SEPARATOR_RE = /(?:,|;|&|\band\b|\bor\b)/iy;
 const AGENCY_GAP_RE = /\s*/y;
 const SENTENCE_END_CHARS = '.,;:!?)]}"\'';
 
@@ -125,7 +125,7 @@ function collectBareCitations(
 
 interface AgencyItem {
   readonly number: string;
-  readonly end: number;
+  readonly numberEnd: number;
   readonly followed: boolean;
 }
 
@@ -143,10 +143,10 @@ function agencyItemStart(text: string, at: number): number {
   let pos = at;
   for (;;) {
     AGENCY_GAP_RE.lastIndex = pos;
-    pos += (AGENCY_GAP_RE.exec(text)?.[0] ?? '').length;
+    pos = skipParens(text, pos + (AGENCY_GAP_RE.exec(text)?.[0] ?? '').length);
     AGENCY_SEPARATOR_RE.lastIndex = pos;
     const separator = AGENCY_SEPARATOR_RE.exec(text);
-    if (separator === null) return skipParens(text, pos);
+    if (separator === null) return pos;
     pos = separator.index + separator[0].length;
   }
 }
@@ -169,21 +169,21 @@ function readAgencyItem(text: string, at: number): AgencyItem | null {
     number += tail[0];
     pos = tail.index + tail[0].length;
   }
-  pos = skipParens(text, pos);
-  AGENCY_GAP_RE.lastIndex = pos;
+  // The number ends BEFORE its parentheticals: a bare `§ X.Y` inside one is its own citation.
+  const parensEnd = skipParens(text, pos);
+  AGENCY_GAP_RE.lastIndex = parensEnd;
   const gap = AGENCY_GAP_RE.exec(text)?.[0] ?? '';
-  const after = pos + gap.length;
+  const after = parensEnd + gap.length;
   AGENCY_SEPARATOR_RE.lastIndex = after;
   const separator = AGENCY_SEPARATOR_RE.exec(text);
-  const next = text[after] ?? '';
   const accepted =
     separator !== null ||
     number.includes('-') ||
     gap.includes('\n') ||
     after >= text.length ||
-    SENTENCE_END_CHARS.includes(next);
+    SENTENCE_END_CHARS.includes(text[after] ?? '');
   if (!accepted) return null;
-  return { number, end: pos, followed: separator !== null };
+  return { number, numberEnd: pos, followed: separator !== null };
 }
 
 function agencyItem(name: string, number: string): ExtractedItem | null {
@@ -192,7 +192,7 @@ function agencyItem(name: string, number: string): ExtractedItem | null {
   const raw = `${name} ${number}`;
   if (parsed.kind === 'section') return { raw, title: parsed.title, citation: parsed.citation };
   if (parsed.kind === 'mismatch') {
-    return { raw, title: null, citation: number, mismatch: parsed.message };
+    return { raw, title: null, citation: number.toLowerCase(), mismatch: parsed.message };
   }
   return { raw, title: parsed.title, citation: parsed.body };
 }
@@ -220,9 +220,9 @@ function collectAgencyCitations(text: string): {
       if (item === null) break;
       const parsed = agencyItem(name, item.number);
       if (parsed !== null) matches.push({ pos: nameMatch.index, item: parsed });
-      end = item.end;
+      end = item.numberEnd;
       if (!item.followed) break;
-      pos = item.end;
+      pos = skipParens(text, item.numberEnd);
     }
     if (end >= 0) spans.push({ start: nameMatch.index, end });
   }
@@ -245,16 +245,16 @@ export function extractAllCitations(text: string): {
   const seen = new Set<string>();
   const items: ExtractedItem[] = [];
   let truncated = false;
-  for (const entry of combined) {
-    const scope = entry.item.mismatch !== undefined ? 'mismatch' : (entry.item.title ?? 'any');
-    const key = `${scope}:${entry.item.citation}`;
+  for (const { item } of combined) {
+    const scope = item.mismatch === undefined ? (item.title ?? 'any') : item.raw.toLowerCase();
+    const key = `${scope}:${item.citation}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (items.length >= MAX_CITE_CHECK_ITEMS) {
       truncated = true;
       break;
     }
-    items.push(entry.item);
+    items.push(item);
   }
   return { items, truncated };
 }
