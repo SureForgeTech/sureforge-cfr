@@ -54,7 +54,8 @@ describe('runMcpCommand', () => {
         content: [{ text: expect.stringContaining('still preparing: 0 of 1') }],
       });
 
-      const stop = vi.mocked(syncInWorker).mock.calls[0]?.[2]?.stop;
+      const { startupAt, stop } = vi.mocked(syncInWorker).mock.calls[0]?.[2] ?? {};
+      expect(startupAt).toBeGreaterThan(0);
       expect(stop?.aborted).toBe(false);
       // The build is claimed, so a second server would wait for it.
       expect(tryBuildLock(temp.indexPath)).toBeNull();

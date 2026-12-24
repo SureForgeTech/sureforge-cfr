@@ -60,7 +60,8 @@ export async function runMcpCommand(
     const availability = config.autoSync
       ? prepareIndex({
           coverage: () => indexCoverage(store, config, startedAt),
-          build: () => syncInWorker(config, logger, { startup: true, stop: clientGone.signal }),
+          build: () =>
+            syncInWorker(config, logger, { startupAt: startedAt, stop: clientGone.signal }),
           tryLock: () => tryBuildLock(config.indexPath),
           logger,
         })

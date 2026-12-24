@@ -1,4 +1,4 @@
-import { chmodSync } from 'node:fs';
+import { chmodSync, realpathSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Logger } from '../logger.js';
@@ -47,10 +47,11 @@ const SQLITE_BUSY = 5;
  *
  * The claim is SQLite's own file lock on a small file beside the index, so
  * the operating system drops it when its process dies, however it dies. The
- * index itself stays unlocked and readable.
+ * index itself stays unlocked and readable. The index must exist: its real
+ * path is used, so a symbolic link to it gives the same lock.
  */
 export function tryBuildLock(indexPath: string): (() => void) | null {
-  const lockPath = `${indexPath}.build-lock`;
+  const lockPath = `${realpathSync(indexPath)}.build-lock`;
   const lock = new DatabaseSync(lockPath);
   try {
     lock.exec('PRAGMA busy_timeout = 0');
@@ -137,8 +138,7 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
     const ready = expected.length - missing.length;
     const progress = `${ready} of ${expected.length} CFR titles ready`;
     const other = waiting
-      ? 'Another cfr-free process is downloading them. If the number does not change for ' +
-        'several minutes, close the app that runs it. '
+      ? 'Another cfr-free process is preparing this index; this one goes on when it is done. '
       : '';
     if (running && !heldRows) {
       return {
@@ -166,7 +166,7 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
       message:
         `INCOMPLETE INDEX: ${progress}. ` +
         (running
-          ? `The rest are still downloading. ${other}`
+          ? `The rest are still being prepared. ${other}`
           : `The rest could not be downloaded; run ${updateCommand(missing, allTitles)} in a ` +
             'terminal, with CFR_INDEX_PATH set if the app sets it. ') +
         'A provision not found here may still exist. ' +

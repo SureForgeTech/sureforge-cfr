@@ -7,6 +7,7 @@ import { CFRService } from '../src/core/service.js';
 import { formatCiteCheckReport } from '../src/commands/cite-check.js';
 import { createEcfrApi, ensureIndex } from '../src/commands/ensure-index.js';
 import { runSyncCommand } from '../src/commands/sync.js';
+import { runSyncWorker, syncFor } from '../src/commands/sync-worker.js';
 import { createTestLogger, FIXTURE_SECTIONS, makeSection, openTempStore } from './helpers.js';
 
 const MINIMAL_XML = `<ECFR><DIV1 N="38" TYPE="TITLE"><HEAD>T</HEAD><DIV3 N="I" TYPE="CHAPTER"><HEAD>C</HEAD>
@@ -676,6 +677,30 @@ describe('ensureIndex', () => {
       const freshness = await ensureIndex(temp.store, config, createTestLogger());
       expect(freshness).toBe('fresh');
       expect(temp.store.countSections()).toBe(FIXTURE_SECTIONS.length);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it.each(['32,38', 'all'])('keeps finished titles when a build of %s retries', async (titles) => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const fetched: string[] = [];
+      const startup = { maxAgeDays: 0, at: Date.now() };
+      const data = { indexPath: temp.indexPath, titles, logLevel: 'error', startup };
+      const build = (failTitle?: number): Promise<void> =>
+        runSyncWorker(data, {
+          runSync: syncFor(data, { createEcfr: () => multiTitleEcfr({ failTitle, fetched }) }),
+          post: () => undefined,
+          onFailure: () => undefined,
+        });
+      await build(32);
+      expect(temp.store.countSections(38)).toBe(1);
+      fetched.length = 0;
+      await build();
+      expect(temp.store.countSections(32)).toBe(1);
+      expect(fetched.join()).toContain('title-32');
+      expect(fetched.join()).not.toContain('title-38');
     } finally {
       temp.cleanup();
     }
