@@ -4,6 +4,7 @@ import { HttpClient, type FetchLike } from '../src/core/http-client.js';
 import { EcfrApi } from '../src/core/ecfr.js';
 import { CommandError } from '../src/exit-codes.js';
 import { CFRService } from '../src/core/service.js';
+import { formatCiteCheckReport } from '../src/commands/cite-check.js';
 import { createEcfrApi, ensureIndex } from '../src/commands/ensure-index.js';
 import { runSyncCommand } from '../src/commands/sync.js';
 import { createTestLogger, FIXTURE_SECTIONS, makeSection, openTempStore } from './helpers.js';
@@ -590,12 +591,37 @@ describe('ensureIndex', () => {
     }
   });
 
-  it('adds a chosen title to the ones an older index already holds', () => {
+  it('adds a chosen title to the ones an older index holds, but not one that fails', async () => {
     const temp = openTempStore();
     try {
+      const deps = { createEcfr: () => multiTitleEcfr() };
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
+      // Title 35 is reserved: eCFR does not list it, so it can never sync.
+      await expect(runSyncCommand(config, createTestLogger(), deps, 35)).rejects.toThrow();
       expect(temp.store.chosenTitles()).toBeUndefined();
-      temp.store.addChosenTitles([32]);
+      await runSyncCommand(config, createTestLogger(), deps, 32);
+      await expect(runSyncCommand(config, createTestLogger(), deps, 35)).rejects.toThrow();
       expect(temp.store.chosenTitles()).toEqual([32, 38]);
+      const updated = await runSyncCommand(config, createTestLogger(), deps);
+      expect(updated.map(({ title }) => title)).toEqual([38, 32]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('names the chosen titles when a search or an untitled citation finds no more', () => {
+    const temp = openTempStore();
+    try {
+      const service = new CFRService(temp.store, 7);
+      const held = /holds only CFR Title 38\b.*No other title was checked/;
+      expect(service.search({ query: 'zebrafish' }).notice).toBeNull();
+      temp.store.markTitlesChosen();
+      expect(service.search({ query: 'zebrafish' }).notice).toMatch(held);
+      expect(service.search({ query: 'zebrafish', title: 38 }).notice).toBeNull();
+      expect(service.search({ query: 'mental disorder' }).notice).toBeNull();
+      expect(service.verifyCitations('See § 4.125.').indexNotice).toMatch(held);
+      expect(formatCiteCheckReport(service.verifyCitations('See § 99.999.'))).toMatch(held);
+      expect(service.verifyCitations('See 38 CFR 4.125.')).not.toHaveProperty('indexNotice');
     } finally {
       temp.cleanup();
     }

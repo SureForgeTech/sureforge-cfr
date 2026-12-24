@@ -76,7 +76,6 @@ export async function runSyncCommand(
       store.saveActiveTitleCatalog(titles);
     } else {
       titles = selected === undefined ? configured : [selected];
-      store.addChosenTitles(titles);
     }
     const ordered = titleSyncOrder(titles, selected === 'all');
     logger.syncProgress?.start(ordered.length, store.storeSummary().provisions === 0);

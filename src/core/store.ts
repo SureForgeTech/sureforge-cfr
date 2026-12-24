@@ -1440,16 +1440,7 @@ export class Store {
 
   /** The latest active title list learned from eCFR, if one was saved. */
   activeTitleCatalog(): readonly number[] | undefined {
-    return this.savedTitles('active_title_catalog');
-  }
-
-  /** The titles chosen for this index; a full sync replaces the choice for good. */
-  chosenTitles(): readonly number[] | undefined {
-    return this.activeTitleCatalog() === undefined ? this.savedTitles('chosen_titles') : undefined;
-  }
-
-  private savedTitles(key: string): readonly number[] | undefined {
-    const saved = this.getMeta(key);
+    const saved = this.getMeta('active_title_catalog');
     if (saved === null) return undefined;
     const entries = saved.split(',');
     if (entries.some((entry) => !/^[1-9][0-9]?$/.test(entry))) return undefined;
@@ -1459,19 +1450,22 @@ export class Store {
 
   /** Record catalog scope before a full sync so failed titles remain visible. */
   saveActiveTitleCatalog(titles: readonly number[]): void {
-    this.saveTitles('active_title_catalog', titles);
-  }
-
-  /** Record a choice of titles before syncing them; titles already held stay in it. */
-  addChosenTitles(titles: readonly number[]): void {
-    if (this.activeTitleCatalog() !== undefined) return;
-    const before = this.chosenTitles() ?? [];
-    this.saveTitles('chosen_titles', [...before, ...this.indexedTitles(), ...titles]);
-  }
-
-  private saveTitles(key: string, titles: readonly number[]): void {
     const sorted = [...new Set(titles)].sort((left, right) => left - right);
-    this.stmt(UPSERT_META_SQL).run(key, sorted.join(','));
+    this.stmt(UPSERT_META_SQL).run('active_title_catalog', sorted.join(','));
+  }
+
+  /**
+   * The titles this index is kept to: the ones it holds, once any was synced
+   * by choice. A full sync ends that for good.
+   */
+  chosenTitles(): readonly number[] | undefined {
+    const chosen = this.getMeta('titles_chosen') !== null && !this.activeTitleCatalog();
+    return chosen ? this.indexedTitles() : undefined;
+  }
+
+  /** Record that a title was synced by choice. Call it only once its rows are in. */
+  markTitlesChosen(): void {
+    if (!this.activeTitleCatalog()) this.stmt(UPSERT_META_SQL).run('titles_chosen', '1');
   }
 
   /** Record that a title's rows were found current at `at`, without rebuilding them. */

@@ -679,6 +679,27 @@ function excerpt(text: string): string {
   return `${window.slice(0, word > 0 ? word : 200)}…`;
 }
 
+/** What a miss, or a lone match, leaves open on an index kept to chosen titles. */
+function chosenTitlesNote(store: Store): string | undefined {
+  const titles = store.chosenTitles();
+  if (titles === undefined) return undefined;
+  return (
+    `this index holds only CFR Title ${titles.join(', ')}. No other title was checked, and a ` +
+    'citation without its title may also match one of them'
+  );
+}
+
+/** A citation report, with a note when the titles held limit what it proves. */
+export type CitationCheck = CitationVerificationReport & { readonly indexNotice?: string };
+
+/** Verify every citation in `text`; see {@link chosenTitlesNote} for the bare ones. */
+export function checkCitations(store: Store, text: string, defaultTitle?: number): CitationCheck {
+  const report = verifyCitationsInStore(store, text, defaultTitle);
+  const bare = report.citations.some(({ raw }) => raw.trimStart().startsWith('§'));
+  const note = bare && defaultTitle === undefined ? chosenTitlesNote(store) : undefined;
+  return note === undefined ? report : { ...report, indexNotice: note };
+}
+
 /** Stale-index warning shared by search and section reads. */
 function noticeFor(
   status: Pick<IndexStatus, 'issueDate' | 'syncedAt' | 'stale' | 'maxAgeDays'>,
@@ -797,6 +818,7 @@ export class CFRService {
     }
 
     const freshness = this.searchFreshness(scope, hits, now);
+    const missNotice = total === 0 && scope === 'all' ? chosenTitlesNote(this.store) : undefined;
     const groundingTerms = grounding(queryTerms(query, scope), hits);
     return {
       query,
@@ -806,7 +828,7 @@ export class CFRService {
       matchMode: outcome.matchMode,
       hits,
       ...freshness,
-      notice: [freshness.notice, scopeNotice].filter(Boolean).join('. ') || null,
+      notice: [freshness.notice, scopeNotice, missNotice].filter(Boolean).join('. ') || null,
       demo: this.demo,
       matchedTerms: groundingTerms.matchedTerms,
       unmatchedTerms: groundingTerms.unmatchedTerms,
@@ -1622,8 +1644,8 @@ export class CFRService {
    *   `503 upstream_busy`).
    */
   /** Verify every CFR citation found in `text` against the local offline index. */
-  verifyCitations(text: string, defaultTitle?: number): CitationVerificationReport {
-    return verifyCitationsInStore(this.store, text, defaultTitle);
+  verifyCitations(text: string, defaultTitle?: number): CitationCheck {
+    return checkCitations(this.store, text, defaultTitle);
   }
 
   async redlineBetween(

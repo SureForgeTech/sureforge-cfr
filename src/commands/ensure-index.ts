@@ -45,7 +45,11 @@ export async function syncWithGuidance(
   logger: Logger,
   nextStep: string,
 ): Promise<SyncReport> {
-  return await withUpstreamGuidance(() => syncIndex(deps), logger, nextStep);
+  const report = await withUpstreamGuidance(() => syncIndex(deps), logger, nextStep);
+  // Not before: a title that cannot be synced must not become part of the
+  // choice. A full sync has saved its catalog by now, so this changes nothing.
+  deps.store.markTitlesChosen();
+  return report;
 }
 
 /** Run one eCFR-backed step of a sync with the {@link syncWithGuidance} error contract. */
@@ -201,8 +205,6 @@ async function titlesToSync(
         .filter((entry) => entry.needsSync)
         .map((entry) => entry.title);
     }
-  } else {
-    store.addChosenTitles(selected);
   }
   const ordered = titleSyncOrder(selected, config.syncAllTitles === true);
   return only === undefined ? ordered : ordered.filter((title) => only.includes(title));
