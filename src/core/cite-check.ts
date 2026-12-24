@@ -152,10 +152,10 @@ function agencyItemStart(text: string, at: number): number {
 }
 
 /**
- * Read one clause number out of running text. A number without a hyphen needs
- * a boundary after it: a plain word after `FAR 4.5` is prose, so it is refused.
+ * Read one clause number out of running text. The FIRST number after the name needs a
+ * boundary — a plain word there is prose — but a number after a list separator is a list item.
  */
-function readAgencyItem(text: string, at: number): AgencyItem | null {
+function readAgencyItem(text: string, at: number, first: boolean): AgencyItem | null {
   const start = agencyItemStart(text, at);
   AGENCY_NUMBER_RE.lastIndex = start;
   const numberMatch = AGENCY_NUMBER_RE.exec(text);
@@ -182,7 +182,7 @@ function readAgencyItem(text: string, at: number): AgencyItem | null {
     gap.includes('\n') ||
     after >= text.length ||
     SENTENCE_END_CHARS.includes(text[after] ?? '');
-  if (!accepted) return null;
+  if (first && !accepted) return null;
   return { number, numberEnd: pos, followed: separator !== null };
 }
 
@@ -216,7 +216,7 @@ function collectAgencyCitations(text: string): {
     if (sign !== null) pos = sign.index + sign[0].length;
     let end = -1;
     for (;;) {
-      const item = readAgencyItem(text, pos);
+      const item = readAgencyItem(text, pos, end < 0);
       if (item === null) break;
       const parsed = agencyItem(name, item.number);
       if (parsed !== null) matches.push({ pos: nameMatch.index, item: parsed });

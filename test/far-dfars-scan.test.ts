@@ -86,7 +86,7 @@ describe('a name whose part disagrees with it', () => {
   });
 
   it('reports a listed number outside the range, and reads the other name', () => {
-    const listed = verifyCitationsInStore(temp.store, 'FAR 52.204-21, 252.204-7012');
+    const listed = verifyCitationsInStore(temp.store, 'FAR 52.204-21, 150.1 applies');
     expect(listed.citations.map((entry) => entry.status)).toEqual(['verified', 'mismatch']);
     const beside = verifyCitationsInStore(temp.store, 'FAR 252.204-7012 and DFARS 252.204-7012');
     expect(beside.citations.map((entry) => entry.status)).toEqual(['mismatch', 'verified']);
