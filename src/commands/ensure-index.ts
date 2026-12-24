@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { titleSyncOrder, type AppConfig } from '../config.js';
+import type { IndexCoverage } from './index-preparation.js';
 import { HttpClient } from '../core/http-client.js';
 import { EcfrApi } from '../core/ecfr.js';
 import { CommandError, EXIT } from '../exit-codes.js';
@@ -294,13 +295,17 @@ function forwardWorkerLog(stderr: Readable, logger: Logger): void {
  * busy timeout make the two connections coexist, meta reads are live per
  * statement, and the serving side sees committed results immediately.
  *
+ * `startup` prepares only the titles that are missing or stale, as startup
+ * does. `stop` ends the worker early: titles already committed stay, and the
+ * one in progress rolls back.
+ *
  * `workerUrl` exists so tests can substitute a data-URL worker; production
  * uses the compiled sibling of this module.
  */
 export function syncInWorker(
   config: AppConfig,
   logger: Logger,
-  options: { workerUrl?: URL } = {},
+  options: { workerUrl?: URL; startup?: boolean; stop?: AbortSignal } = {},
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(options.workerUrl ?? new URL('./sync-worker.js', import.meta.url), {
@@ -308,12 +313,14 @@ export function syncInWorker(
         indexPath: config.indexPath,
         titles: config.syncAllTitles === true ? 'all' : config.titles.join(','),
         logLevel: config.logLevel,
+        ...(options.startup === true ? { startupMaxAgeDays: config.maxAgeDays } : {}),
       },
       // Pipe the worker's stderr into the parent's structured log: the
       // worker logs its sync progress there.
       stderr: true,
     });
     if (worker.stderr !== null) forwardWorkerLog(worker.stderr, logger);
+    options.stop?.addEventListener('abort', () => void worker.terminate(), { once: true });
     worker.on('message', (message: { ok: boolean; message?: string }) => {
       if (!message.ok) {
         logger.error('refresh worker reported failure', { message: message.message ?? null });
@@ -360,6 +367,17 @@ function titleReadiness(store: Store, config: AppConfig, now = Date.now()): Titl
     const stale = syncedAt === null || !Number.isFinite(ageMs) || ageMs > maxAgeMs;
     return { title, rows, needsSync: rows === 0 || stale };
   });
+}
+
+/** The same readiness facts, as coverage of the configured titles. */
+export function indexCoverage(store: Store, config: AppConfig): IndexCoverage {
+  const readiness = titleReadiness(store, config);
+  return {
+    expected: readiness.map((entry) => entry.title),
+    missing: readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title),
+    needsSync: readiness.some((entry) => entry.needsSync),
+    allTitles: config.syncAllTitles === true,
+  };
 }
 
 /**

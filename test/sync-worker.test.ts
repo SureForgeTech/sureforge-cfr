@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig, type AppConfig } from '../src/config.js';
 import { createTerminalLogger } from '../src/terminal-logger.js';
-import { createTestLogger } from './helpers.js';
+import { createTestLogger, openTempStore } from './helpers.js';
 import { syncInWorker } from '../src/commands/ensure-index.js';
 import {
+  runStartupSync,
   runSyncWorker,
   startSyncWorker,
   type SyncWorkerIo,
@@ -47,6 +48,22 @@ describe('syncInWorker', () => {
     await expect(
       syncInWorker(cfg, createTestLogger(), { workerUrl: echo }),
     ).resolves.toBeUndefined();
+  });
+
+  it('marks a startup build, and ends it when told to stop', async () => {
+    const endless = dataUrl(
+      `import { workerData } from 'node:worker_threads';
+       if (workerData.startupMaxAgeDays !== 7) process.exit(14);
+       setInterval(() => undefined, 1000);`,
+    );
+    const stop = new AbortController();
+    const build = syncInWorker(config, createTestLogger(), {
+      workerUrl: endless,
+      startup: true,
+      stop: stop.signal,
+    });
+    setTimeout(() => stop.abort(), 100);
+    await expect(build).rejects.toThrow(/exited with code 1$/);
   });
 
   it('forwards worker stderr into the structured log', async () => {
@@ -230,6 +247,18 @@ describe('startSyncWorker (the real-worker wiring)', () => {
       expect(process.exitCode).toBe(1);
     } finally {
       process.exitCode = before;
+    }
+  });
+});
+
+describe('runStartupSync', () => {
+  it('leaves an index that needs nothing alone', async () => {
+    const temp = openTempStore();
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
+      await expect(runStartupSync(config, createTestLogger())).resolves.toEqual([]);
+    } finally {
+      temp.cleanup();
     }
   });
 });

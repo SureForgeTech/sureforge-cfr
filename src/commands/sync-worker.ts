@@ -15,12 +15,16 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { loadConfig, type AppConfig } from '../config.js';
 import { createLogger, type Logger } from '../logger.js';
+import { Store } from '../core/store.js';
+import { ensureIndex } from './ensure-index.js';
 import { runSyncCommand } from './sync.js';
 
 interface SyncWorkerData {
   readonly indexPath: string;
   readonly titles: string;
   readonly logLevel?: string;
+  /** Set for a startup build: sync only titles missing or older than this. */
+  readonly startupMaxAgeDays?: number;
 }
 
 /** What the worker posts to its parent; see the contract above. */
@@ -48,6 +52,9 @@ export async function runSyncWorker(data: SyncWorkerData, io: SyncWorkerIo): Pro
     CFR_INDEX_PATH: data.indexPath,
     CFR_TITLES: data.titles,
     ...(data.logLevel === undefined ? {} : { CFR_LOG_LEVEL: data.logLevel }),
+    ...(data.startupMaxAgeDays === undefined
+      ? {}
+      : { CFR_MAX_AGE_DAYS: String(data.startupMaxAgeDays) }),
   });
   // stderr is piped to the parent and forwarded into its structured log.
   const logger = createLogger(config.logLevel, process.stderr);
@@ -60,6 +67,17 @@ export async function runSyncWorker(data: SyncWorkerData, io: SyncWorkerIo): Pro
   } catch (error) {
     io.post({ ok: false, message: error instanceof Error ? error.message : String(error) });
     io.onFailure();
+  }
+}
+
+/** The startup build: the same readiness sync `search` and `serve` run in place. */
+export async function runStartupSync(config: AppConfig, logger: Logger): Promise<[]> {
+  const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
+  try {
+    await ensureIndex(store, config, logger);
+    return [];
+  } finally {
+    store.close();
   }
 }
 
@@ -92,5 +110,10 @@ export function startSyncWorker(
 // Real worker entry: `parentPort` is null on the main thread, so importing
 // this module (as the tests do) never reaches a sync — only a worker does.
 if (parentPort !== null) {
-  startSyncWorker(parentPort, workerData as SyncWorkerData, runSyncCommand);
+  const data = workerData as SyncWorkerData;
+  startSyncWorker(
+    parentPort,
+    data,
+    data.startupMaxAgeDays === undefined ? runSyncCommand : runStartupSync,
+  );
 }
