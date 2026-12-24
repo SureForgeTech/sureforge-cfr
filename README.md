@@ -342,10 +342,11 @@ citations in a file or `--text` (provide exactly one) against the local index (t
 plain word after a number is prose unless that number follows a list separator, has a hyphen, or has at least
 three digits after the dot). A clause list after a FAR or DFARS name reaches past each item's title to the next
 hyphenated number that starts a line or follows a list separator, within 200 characters, and ends at the
-closing parenthesis that encloses its name, the next FAR or DFARS name, a CFR citation, or a number outside
-that regulation's parts. Each citation is reported as verified, missing, in an unindexed title, ambiguous, or
-mismatched; text over 200 000 characters is refused, and extraction stops at 100 unique citations with
-`truncated: true` in the report. The CLI exits 1 when any citation is missing, ambiguous or mismatched:
+closing parenthesis that encloses its name, the next FAR or DFARS name (short or spelled out), a CFR
+citation, or a number outside that regulation's parts. Each citation is reported as verified, missing, in an
+unindexed title, ambiguous, or mismatched; text over 200 000 characters is refused, and extraction stops at
+100 unique citations with `truncated: true` in the report. The CLI exits 1 when any citation is missing,
+ambiguous or mismatched:
 
 ```bash
 cfr-free cite-check notes.md
