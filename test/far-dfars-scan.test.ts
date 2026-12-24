@@ -40,6 +40,8 @@ describe('the name a contractor writes, and the prose that is not one', () => {
     ['FAR 15.404\u20101', ['15.404-1']],
     ['FAR 15.404\u20131', ['15.404-1']],
     ['FAR 15.404\u201315.405', ['15.404']],
+    ['FAR 15.404\u201316.405', ['15.404']],
+    ['FAR 15.404\u201016.405', ['15.404']],
     ['FAR 15.404-15.405', ['15.404']],
     ['(as required by the FAR) 3.101 Scope', []],
     ['as required by the FAR (§ 52.204-21), 52.212-5', ['52.204-21', '52.212-5']],
@@ -73,6 +75,8 @@ describe('a list that a title does not end', () => {
     ['FAR 52.204-21 Terms for the car\n52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 Title,\u00a052.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 Title 52.212-5', ['52.204-21']],
+    ['FAR 52.204-21 Title (FAR 12.301)\n52.212-5 Terms', ['52.204-21', '12.301']],
+    ['FAR 52.204-21 CAR TITLE\n52.212-5', ['52.204-21', '52.212-5']],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
   });
@@ -85,6 +89,18 @@ describe('the list that follows one name', () => {
     ['FAR 52.204-21 or 52.212-5 OR 52.219-8 / 52.204-21', ['52.204-21', '52.212-5', '52.219-8']],
     ['FAR 52.204-21 (b)(1), 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21, (DEVIATION 2024-O0013), 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 Title, 252.204-7012', ['52.204-21']],
+    ['FAR 52.204-21 Title\n252.204-7012', ['52.204-21']],
+    ['FAR 52.204-21 Title\nDFARS:\n52.212-5', ['52.204-21']],
+    ['FAR 52.204-21 Title\n**DFARS**\n52.212-5', ['52.204-21']],
+    ['FAR 52.204-21 Title\nDFARS/PGI\n52.212-5', ['52.204-21']],
+    ['FAR 52.204-21 Title\n(DFARS Clauses)\n52.212-5', ['52.204-21']],
+    ['FAR 52.204-21 Title\nFederal Acquisition Regulation\n52.212-5', ['52.204-21']],
+    [
+      'FAR 52.204-21 Title\nDefense Federal Acquisition Regulation Supplement\n252.204-7012',
+      ['52.204-21'],
+    ],
+    ['FAR 52.204-21 Title\nAFARS\n5152.209-4000', ['52.204-21']],
   ])('follows the list in %s', (input, citations) => {
     const report = verifyCitationsInStore(temp.store, input);
     expect(report.citations.map((entry) => entry.citation)).toEqual(citations);
@@ -106,6 +122,10 @@ describe('a name that starts a new list', () => {
     ['FAR 52.204-21 Title, GSAR 52.212-5', ['FAR 52.204-21']],
     ['FAR 52.204-21 Title, AFFARS 52.212-5', ['FAR 52.204-21']],
     ['FAR 52.204-21 (see 52.212-5, 52.219-8)', ['FAR 52.204-21']],
+    [
+      'FAR 52.204-21 (see DFARS 252.204-7012), 52.212-5',
+      ['FAR 52.204-21', 'DFARS 252.204-7012', 'FAR 52.212-5'],
+    ],
     ['FAR § (see § 4.130) 52.204-21', ['§ 4.130', 'FAR 52.204-21']],
   ])('reads %s', (input, raws) => {
     expect(extractAllCitations(input).items.map((item) => item.raw)).toEqual(raws);
@@ -143,6 +163,12 @@ describe('a text with many citations', () => {
     expect(verifyCitationsInStore(temp.store, hostile).citations).toHaveLength(1);
     const repeated = '(FAR) 1.1, '.repeat(16_666).padEnd(200_000, ' ');
     expect(verifyCitationsInStore(temp.store, repeated).citations).toHaveLength(1);
+    const parenUnit = '(FAR 1.1-1), 1.1-1, ';
+    const hostileParen = parenUnit
+      .repeat(Math.floor(200_000 / parenUnit.length))
+      .padEnd(200_000, ' ');
+    expect(hostileParen).toHaveLength(200_000);
+    expect(verifyCitationsInStore(temp.store, hostileParen).citations).toHaveLength(1);
     const titledUnit =
       'FAR 52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021) ' +
       'prose '.repeat(25) +
