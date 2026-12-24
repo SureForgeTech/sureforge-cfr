@@ -6,6 +6,7 @@ import { indexCoverage } from '../src/commands/ensure-index.js';
 import {
   prepareIndex,
   tryBuildLock,
+  updateCommand,
   type IndexPreparationDeps,
 } from '../src/commands/index-preparation.js';
 import { runStartupSync } from '../src/commands/sync-worker.js';
@@ -115,7 +116,9 @@ describe('MCP server while the index is being prepared', () => {
     await connect();
     await download.next('fail');
     await vi.waitFor(async () => {
-      expect((await search()).text).toContain('could not be downloaded');
+      expect((await search()).text).toMatch(
+        /could not be downloaded.*`npx -y cfr-free update --title 4` \(then the same for 38\)/,
+      );
     });
     // Another process, `cfr-free update` say, then gets one of the titles.
     void download.build();
@@ -123,7 +126,9 @@ describe('MCP server while the index is being prepared', () => {
     await vi.waitFor(async () => {
       const partial = await search();
       expect(partial.isError).toBe(false);
-      expect(partial.text).toMatch(/1 of 2 .*could not be downloaded.*not covered: 38\./);
+      expect(partial.text).toMatch(
+        /1 of 2 .*not be downloaded; run `[^`]* --title 38`.*not covered: 38\./,
+      );
     });
   });
 
@@ -198,6 +203,13 @@ describe('tryBuildLock', () => {
       holder.kill('SIGKILL');
       temp.cleanup();
     }
+  });
+});
+
+describe('updateCommand', () => {
+  it('names one title, or all of them', () => {
+    expect(updateCommand([4])).toBe('`npx -y cfr-free update --title 4`');
+    expect(updateCommand([1, 2], true)).toBe('`npx -y cfr-free update --title all`');
   });
 });
 

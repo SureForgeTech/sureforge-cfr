@@ -376,6 +376,7 @@ export function indexCoverage(store: Store, config: AppConfig): IndexCoverage {
     expected: readiness.map((entry) => entry.title),
     missing: readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title),
     needsSync: readiness.some((entry) => entry.needsSync),
+    allTitles: config.syncAllTitles === true,
   };
 }
 
