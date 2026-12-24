@@ -55,8 +55,9 @@ export async function runCiteCheckCommand(
 /** Format a citation verification report as human-readable terminal text. */
 export function formatCiteCheckReport(report: CitationCheck): string {
   const { summary, citations } = report;
+  const mismatches = citations.filter((entry) => entry.status === 'mismatch').length;
   const lines: string[] = [
-    `Checked ${summary.total} citation(s): ${summary.verified} verified, ${summary.missing} missing, ${summary.unindexedTitle} unindexed title, ${summary.ambiguous} ambiguous${summary.truncated ? ' (truncated at limit)' : ''}`,
+    `Checked ${summary.total} citation(s): ${summary.verified} verified, ${summary.missing} missing, ${summary.unindexedTitle} unindexed title, ${summary.ambiguous} ambiguous${mismatches > 0 ? `, ${mismatches} mismatch` : ''}${summary.truncated ? ' (truncated at limit)' : ''}`,
   ];
   for (const item of citations) {
     if (item.status === 'verified') {
@@ -67,6 +68,8 @@ export function formatCiteCheckReport(report: CitationCheck): string {
       lines.push(`  [AMBIGUOUS] ${item.raw} — candidates: ${(item.candidates ?? []).join(', ')}`);
     } else if (item.status === 'unindexed_title') {
       lines.push(`  [UNINDEXED] ${item.raw} — Title ${item.title} is not in the local index`);
+    } else if (item.status === 'mismatch') {
+      lines.push(`  [MISMATCH] ${item.raw} — ${item.reason ?? 'the name and the part disagree'}`);
     } else {
       lines.push(`  [MISSING] ${item.raw} — not found in the local index`);
     }
