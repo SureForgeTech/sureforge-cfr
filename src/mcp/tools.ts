@@ -19,7 +19,7 @@ import {
   type CFRService,
 } from '../core/service.js';
 import { UNTRUSTED_DATA_NOTE } from './posture.js';
-import { renderToolText, runTool } from './tool-result.js';
+import { renderToolText, runTool, type IndexAvailability, type ToolResult } from './tool-result.js';
 
 /**
  * MCP tool registrations. Every tool is read-only (never destructive,
@@ -527,8 +527,10 @@ export function registerTools(
   server: McpServer,
   service: CFRService,
   logger: Logger,
-  deps?: { readonly ecfr?: EcfrApi },
+  deps?: { readonly ecfr?: EcfrApi; readonly availability?: () => IndexAvailability },
 ): void {
+  const run = (name: string, work: () => Promise<ToolResult>): Promise<ToolResult> =>
+    runTool(logger, name, work, deps?.availability);
   server.registerTool(
     'search_regulations',
     {
@@ -610,7 +612,7 @@ export function registerTools(
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'search_regulations', async () => {
+      run('search_regulations', async () => {
         const response = service.search({
           query: args.query,
           page: args.page,
@@ -668,7 +670,7 @@ export function registerTools(
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'get_section', async () => {
+      run('get_section', async () => {
         const section = service.getSection(args.citation, args.title);
         const text = capProvision(section.text);
         const markdown = capProvision(section.markdown);
@@ -749,7 +751,7 @@ export function registerTools(
       subject_group?: string | undefined;
     },
   ) =>
-    runTool(logger, name, async () => {
+    run(name, async () => {
       const response = service.browse({
         title: args.title ?? (name === 'browse_title38' ? 38 : undefined),
         ...(args.subtitle === undefined ? {} : { subtitle: args.subtitle }),
@@ -794,7 +796,7 @@ export function registerTools(
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async () =>
-      runTool(logger, 'index_status', async () => {
+      run('index_status', async () => {
         const status = service.status();
         const result: StatusOutput = {
           ...status,
@@ -837,7 +839,7 @@ export function registerTools(
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'list_parts', async () => {
+      run('list_parts', async () => {
         const parts = service.listParts(args.title);
         const structuredContent: ListPartsOutput = {
           parts: parts.map((row) => ({ ...row })),
@@ -862,7 +864,7 @@ export function registerTools(
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async () =>
-      runTool(logger, 'health', async () => {
+      run('health', async () => {
         const health = service.health();
         const structuredContent: HealthOutput = {
           ...health,
@@ -989,7 +991,7 @@ export function registerTools(
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'get_sections', async () => {
+      run('get_sections', async () => {
         const batch = service.getSectionsBatch(args.citations, args.title);
         const structuredContent: BatchSectionsOutput = {
           requested: batch.requested,
@@ -1059,7 +1061,7 @@ export function registerTools(
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'verify_citations', async () => {
+      run('verify_citations', async () => {
         const report = service.verifyCitations(args.text, args.default_title);
         const structuredContent: VerifyCitationsOutput = {
           summary: { ...report.summary },
@@ -1134,7 +1136,7 @@ export function registerTools(
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
-        runTool(logger, 'get_section_at', async () => {
+        run('get_section_at', async () => {
           const section = await historicalSection(
             { ecfr, logger },
             args.at_date,
@@ -1201,7 +1203,7 @@ export function registerTools(
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
-        runTool(logger, 'diff_issues', async () => {
+        run('diff_issues', async () => {
           const diff = await diffIssues(
             { ecfr, logger },
             args.from_date,
@@ -1269,7 +1271,7 @@ export function registerTools(
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
-        runTool(logger, 'redline', async () => {
+        run('redline', async () => {
           const redline = await redlineSection(
             { ecfr, logger },
             args.from_date,

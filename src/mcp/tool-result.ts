@@ -14,6 +14,32 @@ export type ToolResult = {
 };
 
 /**
+ * Whether the local index can answer now. `preparing` means it cannot;
+ * `partial` means it can, but not for every configured title.
+ */
+export type IndexAvailability =
+  | { readonly kind: 'ready' }
+  | { readonly kind: 'preparing' | 'partial'; readonly message: string };
+
+/** Put the coverage warning ahead of an answer, and in its `notice` field when it has one. */
+function withNotice(result: ToolResult, message: string): ToolResult {
+  const structured = result.structuredContent;
+  const own = structured?.['notice'];
+  return {
+    ...result,
+    content: [{ type: 'text', text: message }, ...result.content],
+    ...(structured !== undefined && 'notice' in structured
+      ? {
+          structuredContent: {
+            ...structured,
+            notice: typeof own === 'string' ? `${message} ${own}` : message,
+          },
+        }
+      : {}),
+  };
+}
+
+/**
  * Run a tool's work under ONE error contract (CR-18).
  *
  * The full detail goes to the server-side log; the client receives the
@@ -21,23 +47,35 @@ export type ToolResult = {
  * fixed generic — src/mcp/client-safe.ts). Every tool handler goes through
  * this wrapper, so the contract exists once: a change to the error shape
  * cannot be made ten times, and no copy can be missed.
+ *
+ * `availability` holds a tool back while the index is being built, and marks
+ * its answer, a miss included, while titles are absent.
  */
 export async function runTool(
   logger: Logger,
   toolName: string,
   work: () => Promise<ToolResult>,
+  availability?: () => IndexAvailability,
 ): Promise<ToolResult> {
+  let notice: string | undefined;
+  let result: ToolResult;
   try {
-    return await work();
+    const index: IndexAvailability = availability?.() ?? { kind: 'ready' };
+    if (index.kind === 'preparing') {
+      return { content: [{ type: 'text', text: index.message }], isError: true };
+    }
+    if (index.kind === 'partial') notice = index.message;
+    result = await work();
   } catch (error) {
     logger.error(`tool ${toolName} failed`, {
       message: error instanceof Error ? error.message : String(error),
     });
-    return {
+    result = {
       content: [{ type: 'text', text: `Error: ${clientSafeMessage(error)}` }],
       isError: true,
     };
   }
+  return notice === undefined ? result : withNotice(result, notice);
 }
 
 /**
