@@ -1120,6 +1120,10 @@ export class CFRService {
     if (agency !== null && agency.kind === 'mismatch') {
       throw new ServiceError(agency.message, 'invalid_input');
     }
+    // A body the strict grammar does not model is read the way the `48 CFR` form is.
+    if (agency !== null && agency.kind === 'loose') {
+      return this.readLooseSection(`${agency.title} CFR ${agency.body}`, titleInput);
+    }
     const normalized = agency ?? parseCitation(parsed.data);
     if (normalized === null) {
       // The strict grammar exists to keep search-pin heuristics honest. A

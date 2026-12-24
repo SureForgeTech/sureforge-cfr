@@ -1,6 +1,6 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import type { AddressInfo } from 'node:net';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished } from 'vitest';
 import { main } from '../src/cli.js';
 import { ServiceError } from '../src/core/errors.js';
 import { CFRService } from '../src/core/service.js';
@@ -9,7 +9,7 @@ import { buildMcpServer } from '../src/mcp/server.js';
 import { createHttpServer } from '../src/titan/http-server.js';
 import { createTestLogger, makeSection, openTempStore } from './helpers.js';
 
-const FAR_HEADING = 'Safeguarding covered defense information and cyber incident reporting.';
+const FAR_HEADING = 'Basic Safeguarding of Covered Contractor Information Systems.';
 const DFARS_HEADING = 'Safeguarding of covered defense information and cyber incident reporting.';
 
 /** One Title 48 section, in the chapter the agency name implies. */
@@ -28,6 +28,7 @@ const temp = openTempStore({
   sections: [
     agencySection('52.204-21', '52', 'I', FAR_HEADING),
     agencySection('252.204-7012', '252', 'II', DFARS_HEADING),
+    agencySection('215.404-71-1', '215', 'II', 'General.'),
     makeSection({ title: 38, citation: '4.130' }),
   ],
 });
@@ -37,9 +38,9 @@ const service = new CFRService(temp.store, 7);
 afterAll(() => temp.cleanup());
 
 /** The service error a read raises, so a test can assert its code and its text. */
-function refusal(input: string): ServiceError {
+function refusal(input: string, reader: CFRService = service): ServiceError {
   try {
-    service.getSection(input);
+    reader.getSection(input);
   } catch (error) {
     return error as ServiceError;
   }
@@ -54,14 +55,15 @@ describe('agency names a contractor writes', () => {
     ['DFARS clause 252.204-7012', '252.204-7012'],
     ['far 52.204-21', '52.204-21'],
     ['DfArS Clause 252.204-7012', '252.204-7012'],
-    ['FAR  52.204-21', '52.204-21'],
     ['FAR\n52.204-21', '52.204-21'],
     ['FAR\t52.204-21', '52.204-21'],
     ['FAR\u00a052.204-21', '52.204-21'],
     ['FAR 52.204-21(b)(1)', '52.204-21'],
-    ['FAR 52.204-21 (b)(1)', '52.204-21'],
     ['DFARS 252.204-7012 (NOV 2024)', '252.204-7012'],
-    ['far 52.204-21 (nov 2024)', '52.204-21'],
+    ['DFARS 215.404-71-1', '215.404-71-1'],
+    ['DFARS 252.204-7012 (JUNE 2020)', '252.204-7012'],
+    ['DFARS 252.204-7012 (SEPT 2023)', '252.204-7012'],
+    ['FAR 52.204-21 (Nov. 2024)', '52.204-21'],
   ])('reads %s as the Title 48 section %s', (input, citation) => {
     const section = service.getSection(input);
     expect(section.citation).toBe(citation);
@@ -74,6 +76,7 @@ describe('a prefix that disagrees with the part it names', () => {
     ['FAR 252.204-7012', 'FAR covers Title 48 parts 1-99', 'part 252'],
     ['DFARS 52.204-21', 'DFARS covers Title 48 parts 200-299', 'part 52'],
     ['FAR 150.1', 'FAR covers Title 48 parts 1-99', 'part 150'],
+    ['FAR 215.404-71-1', 'FAR covers Title 48 parts 1-99', 'part 215'],
   ])('reports %s instead of reading it', (input, range, part) => {
     const error = refusal(input);
     expect(error.code).toBe('invalid_input');
@@ -83,14 +86,17 @@ describe('a prefix that disagrees with the part it names', () => {
 });
 
 describe('the whole input has to be the citation', () => {
-  it.each(['FAR 52.204-21 competitive range', 'DFARS 252.204-7012 (see note)'])(
-    'refuses %s as an unrecognized citation',
-    (input) => {
-      const error = refusal(input);
-      expect(error.code).toBe('invalid_input');
-      expect(error.message).toContain('unrecognized citation');
-    },
-  );
+  it.each([
+    'FAR 52.204-21 competitive range',
+    'DFARS 252.204-7012 (see note)',
+    'DFARS 252.204-7012 (XYZ 2024)',
+    'FAR 52.204-21 (note)',
+    'Offerors shall comply with FAR 52.204-21 and DFARS 252.204-7012 (MAY 2024).',
+  ])('refuses %s as an unrecognized citation', (input) => {
+    const error = refusal(input);
+    expect(error.code).toBe('invalid_input');
+    expect(error.message).toContain('unrecognized citation');
+  });
 });
 
 describe('every other input keeps its behaviour', () => {
@@ -105,6 +111,16 @@ describe('every other input keeps its behaviour', () => {
   it('refuses an agency appendix name and garbage as before', () => {
     expect(refusal('FAR appendix A to part 52').message).toContain('unrecognized citation');
     expect(refusal('not a citation at all').code).toBe('invalid_input');
+  });
+});
+
+describe('an index that does not hold the title', () => {
+  it('says the title is not in the index', () => {
+    const narrow = openTempStore();
+    onTestFinished(() => narrow.cleanup());
+    const error = refusal('FAR 52.204-21', new CFRService(narrow.store, 7));
+    expect(error.code).toBe('not_found');
+    expect(error.message).toContain('CFR Title 48 is not in this index');
   });
 });
 

@@ -119,6 +119,7 @@ export function normalizeTitledCitation(input: string): TitledCitation | null {
  */
 export type AgencyCitation =
   | { readonly kind: 'section'; readonly citation: string; readonly title: number }
+  | { readonly kind: 'loose'; readonly body: string; readonly title: number }
   | { readonly kind: 'mismatch'; readonly message: string };
 
 /** FAR is Title 48 chapter 1 (parts 1-99); DFARS is chapter 2 (parts 200-299). */
@@ -133,30 +134,22 @@ const AGENCY_PREFIX_RE = /^(FAR|DFARS)\s+(.*)$/i;
 /** The `clause` word a contractor writes between the name and the number. */
 const CLAUSE_WORD_RE = /^clause\s+/i;
 
-/** A paragraph designator group: `(b)`, `(1)`, `(iv)`. */
-const PARAGRAPH_GROUP_RE = /\s*\([a-z0-9]{1,4}\)$/i;
-
-/** An effective-date parenthetical: `(NOV 2024)`. */
-const DATE_PARENTHETICAL_RE = /\s*\([a-z]{3}\s+\d{4}\)$/i;
-
 /**
- * The trailing qualifiers a contractor writes after a clause number: the
- * paragraph designators (`(b)(1)`) and the effective date (`(NOV 2024)`).
- * A parenthetical that is neither is left alone.
+ * The trailing qualifiers a contractor writes after a clause number: a
+ * paragraph designator (`(b)`, `(1)`, `(iv)`) or an effective date
+ * (`(NOV 2024)`, `(JUNE 2020)`, `(Nov. 2024)`). A date needs a month NAME,
+ * so `(note)` and `(XYZ 2024)` are NOT qualifiers and are left alone.
  */
+const TRAILING_QUALIFIER_RE =
+  /\s*\((?:[a-z]|\d+|[ivxlcdm]+|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4})\)$/i;
+
 function stripTrailingQualifiers(text: string): string {
   let stripped = text;
   for (;;) {
-    const next = stripped.replace(PARAGRAPH_GROUP_RE, '').replace(DATE_PARENTHETICAL_RE, '');
+    const next = stripped.replace(TRAILING_QUALIFIER_RE, '');
     if (next === stripped) return stripped;
     stripped = next;
   }
-}
-
-/** The part a section number names: the integer before its first period. */
-function partOfCitation(citation: string): number | null {
-  const period = citation.indexOf('.');
-  return period < 0 ? null : Number(citation.slice(0, period));
 }
 
 /**
@@ -164,9 +157,10 @@ function partOfCitation(citation: string): number | null {
  * provision it means. The name stands for a title, so it DECIDES the title;
  * the part it carries must fall in that title's range, or be reported.
  *
- * @returns The provision and its title, a mismatch to REPORT, or `null` when
- *   the input is not an agency citation at all — the caller then reads it
- *   the ordinary way.
+ * A body the strict grammar does not model (`215.404-71-1`) comes back
+ * LOOSE: the caller reads it through the same lookup the `48 CFR` form uses.
+ *
+ * @returns The provision and its title, a loose body, a mismatch to REPORT, or `null`.
  */
 export function parseAgencyCitation(input: string): AgencyCitation | null {
   const trimmed = collapseWhitespace(input);
@@ -176,19 +170,20 @@ export function parseAgencyCitation(input: string): AgencyCitation | null {
   const name = (match[1] ?? '').toUpperCase();
   const range = AGENCY_RANGES.get(name);
   if (range === undefined) return null;
-  const rest = (match[2] ?? '').replace(CLAUSE_WORD_RE, '');
-  const body = parseCitationBody(stripTrailingQualifiers(rest));
-  if (body === null || body.kind !== 'section') return null;
-  const part = partOfCitation(body.citation);
-  if (part === null) return null;
-  if (part < range.firstPart || part > range.lastPart) {
-    return {
-      kind: 'mismatch',
-      message:
-        `${name} covers Title ${range.title} parts ${range.firstPart}-${range.lastPart}, ` +
-        `but ${body.citation} is part ${part} — the prefix and the part disagree`,
-    };
+  const stripped = stripTrailingQualifiers((match[2] ?? '').replace(CLAUSE_WORD_RE, ''));
+  const body = parseCitationBody(stripped);
+  // An appendix name is not a section number: the loose lookup is for sections.
+  if (body !== null && body.kind !== 'section') return null;
+  // The part the name claims: the leading digits are the part; a bare fragment claims none.
+  const citation = body === null ? stripped : body.citation;
+  const part = Number.parseInt(citation, 10);
+  if (citation.includes('.') && (part < range.firstPart || part > range.lastPart)) {
+    const message =
+      `${name} covers Title ${range.title} parts ${range.firstPart}-${range.lastPart}, ` +
+      `but ${citation} is part ${part} — the prefix and the part disagree`;
+    return { kind: 'mismatch', message };
   }
+  if (body === null) return { kind: 'loose', body: stripped, title: range.title };
   return { kind: 'section', citation: body.citation, title: range.title };
 }
 
