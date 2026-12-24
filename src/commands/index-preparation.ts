@@ -72,7 +72,8 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
         kind: 'preparing',
         message:
           'The regulation index could not be downloaded, so there is no answer. Check the ' +
-          'connection to www.ecfr.gov, then run `cfr-free update` in a terminal.',
+          'connection to www.ecfr.gov and the free disk space (every title needs about 2 GB), ' +
+          'then run `cfr-free update` in a terminal: it shows the reason.',
       };
     }
     return {
