@@ -47,10 +47,6 @@ Nothing else is needed: the OpenAPI contract suite parses `docs/openapi.yaml`
 with the `yaml` package from this repository's own devDependencies, so no
 Python interpreter or PyYAML is involved.
 
-Nothing else is needed: the OpenAPI contract suite parses `docs/openapi.yaml`
-with the `yaml` package from this repository's own devDependencies, so no
-Python interpreter or PyYAML is involved.
-
 ## For maintainers: workflow
 
 1. Open an issue first for anything beyond small fixes.
@@ -102,6 +98,50 @@ release checklist is [`docs/SPEC.md`](docs/SPEC.md) §11.1; in short:
 `npm run ci`, then `npm run scan:strict`, then `npm run build`, and check the
 scan output says `pass: gitleaks` and `pass: osv-scanner` rather than `skip:`.
 
+After the release, check the exact version from the public registry:
+
+```bash
+npm run verify:published -- 0.2.7
+```
+
+It retries while the registry catches up, checks the tarball's integrity,
+installs it into an isolated prefix, and checks the CLI version and an MCP
+handshake. On failure it prints the GitHub release tarball as the fallback.
+
+Releases publish to npm from the `v*`-tag workflow with OIDC provenance (no
+publish token), behind the `NPM_TRUSTED_PUBLISHING` repository variable and a
+one-time trusted-publisher registration on npmjs.com.
+
+### Smoke test of a build
+
+This uses a throwaway index with Title 38 only (about 24 MB). The outputs change
+with each eCFR issue, so compare their shape, not the numbers.
+
+```bash
+export CFR_INDEX_PATH=/tmp/smoke.sqlite CFR_TITLES=38
+
+node dist/cli.js version          # the version in package.json
+node dist/cli.js update           # synced ... sections + ... appendices (issue date ...)
+
+# From here on nothing needs the network.
+CFR_PORT=8791 node dist/cli.js serve & SERVER_PID=$!
+sleep 2
+curl -s http://127.0.0.1:8791/health | head -c 80      # {"summaryTitle":... (status: ready)
+curl -s 'http://127.0.0.1:8791/api/v1/search?q=4.130&per_page=1' | head -c 80
+curl -s http://127.0.0.1:8791/api/v1/sections/4.130 | head -c 80
+kill "$SERVER_PID"
+
+# MCP over stdio: initialize, then call a tool
+printf '%s\n%s\n%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0"}}}' \
+  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_section","arguments":{"citation":"38 C.F.R. § 4.130"}}}' \
+  | node dist/cli.js mcp | tail -1 | head -c 120
+
+node dist/cli.js export /tmp/smoke.jsonl jsonl
+rm -f /tmp/smoke.sqlite* /tmp/smoke.jsonl
+```
+
 ## Style
 
 - TypeScript strict mode, ESM, `.js` import extensions (NodeNext).
@@ -139,4 +179,5 @@ fresh-context review of the exact head, with no unresolved P0 or P1
 findings, is required for every PR before merge — see `AGENTS.md` at the
 repo root for the merge rule. Gemma/LM-Studio passes were part of earlier
 rounds and are recorded in the SPEC review log when their findings changed
-the design.
+the design. `npm run review` still asks a local LM Studio model for extra input
+(set `LMSTUDIO_MODEL`), but its output is not a review for merging.

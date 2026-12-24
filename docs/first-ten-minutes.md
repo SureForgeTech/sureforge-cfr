@@ -71,13 +71,14 @@ npx -y cfr-free update
 
 This is the step that downloads the corpus: it pulls every active title by
 default (or the comma-separated CFR titles 1–50 named in `CFR_TITLES`, such
-as `CFR_TITLES=38,32`, to scope it down) from the
+as `CFR_TITLES=38,32`, to scope it down; keep it set for every later command,
+or the next one starts downloading the other titles) from the
 [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1) and writes one
 SQLite file — `~/.cfr-free/index.sqlite` by default (`CFR_INDEX_PATH` moves
 it; see [Configuration](../README.md#configuration)). How long that takes
-depends on the title set and your network; scoped to one title it is a
-single full-title fetch, and the full-catalog
-measurement is tracked on issue #307.
+depends on the title set and your network. All 49 titles took about 4 minutes
+and 1.8 GB of disk in one measured run (0.2.6, December 2026); a small title
+takes seconds.
 
 For a single title the command writes one line to stdout:
 
@@ -264,7 +265,7 @@ section reads and copy-a-citation over the same JSON API.
   `claude mcp add cfr-free -- npx -y cfr-free mcp`.
 - **Your own scripts**: the [HTTP API](../README.md#http-api) and its
   [OpenAPI contract](openapi.yaml).
-- **Other assistants**: the eleven [MCP tools](../README.md#mcp-tools) — eight
+- **Other assistants**: the thirteen [MCP tools](../README.md#mcp-tools) — ten
   offline index-backed ones, three that fetch from eCFR per call.
 - **Backups**: `cfr-free export ./backup.sqlite` writes a consistent snapshot
   of the index; it refuses to overwrite an existing file (exit 5).
@@ -292,21 +293,10 @@ The README’s [exit codes](../README.md#exit-codes) table is the full list.
 
 ## What this guide does not claim
 
-- **No timings.** Sync fetches every active title by default, so duration
-  and transfer size depend on the title scope and your network; scoped to
-  Title 38 it is one full-title fetch.
+- **No timing promise.** The one measured run in step 2 is an example;
+  duration and size depend on the titles you choose and your network.
 - **No usability testing.** Neither this guide nor the routes it lists were
-  tested with people. The README’s
-  [smoke checklist](../README.md#verify-the-install-smoke-checklist) ran its
-  command sequence against a provisioned checkout (`node dist/cli.js`) and
-  measured the install routes separately: a clean global install of the packed
-  tarball into a throwaway prefix, the GitHub Release asset route end to end
-  in a scratch repository, this repository’s own `v0.2.1` release, a
-  project-local `npm install github:deffenda/cfr-free`, and
-  `npx -y github:deffenda/cfr-free` with MCP over stdio. It also measured
-  the failing route, `npm install -g github:…`. It did not exercise Docker,
-  an install from the npm registry, or an install with no npm cache and no
-  network beyond the first fetch.
+  tested with people.
 - **The quoted outputs are examples.** The search output came from a real
   run of this repository’s build (2026-11-01, index issue date 2026-10-27)
   and will differ in counts, dates and ranking on your index. The command
