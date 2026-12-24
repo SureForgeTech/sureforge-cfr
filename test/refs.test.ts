@@ -86,6 +86,18 @@ describe('cfr-free refs CLI', () => {
     expect(mixed).toContain('[part] 38 U.S.C. 501 et seq.');
   });
 
+  it('keeps the notice of an untitled read, in the data and in the text', () => {
+    const own = openTempStore();
+    try {
+      own.store.markTitlesChosen();
+      const graph = buildCitationGraph(new CFRService(own.store, 7).getSection('4.125'));
+      expect(graph.notice).toMatch(/holds only CFR Title 38/);
+      expect(formatRefsGraph(graph)).toContain(`Notice: ${graph.notice}`);
+    } finally {
+      own.cleanup();
+    }
+  });
+
   it('runs end-to-end against local index and in --demo mode', async () => {
     let out = '';
     const code = await main(['refs', '3.303', '--title', '38'], {

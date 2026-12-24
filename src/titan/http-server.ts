@@ -869,6 +869,8 @@ async function dispatch(
   }
   if (pathname === HEALTH_PATH) {
     const diskSnapshot = disk?.() ?? null;
+    // Read once: the verdict must describe the fields beside it.
+    const index = service.status();
     sendJson(
       req,
       res,
@@ -878,8 +880,8 @@ async function dispatch(
         // hardcoding "ok" meant the container healthcheck could never see
         // drift or emptiness (review finding F7). MCP health() serves the
         // same states; the two surfaces now agree.
-        ...service.status(),
-        status: service.health().status,
+        ...index,
+        status: service.health(index).status,
         // Additive conditionals: absent entirely (never fabricated as 0)
         // when the platform has no statfs snapshot to offer.
         ...(diskSnapshot === null

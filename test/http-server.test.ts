@@ -1,6 +1,6 @@
 import type { AddressInfo } from 'node:net';
 import net from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type http from 'node:http';
 import type { EcfrApi } from '../src/core/ecfr.js';
 import { HttpError } from '../src/core/http-client.js';
@@ -66,6 +66,16 @@ describe('Titan HTTP API', () => {
     expect(body['structureDrift']).toBeNull();
     expect(headers.get('cache-control')).toBe('no-store');
     expect(headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('takes the health fields and the verdict from one reading', async () => {
+    const status = vi.spyOn(CFRService.prototype, 'status');
+    try {
+      expect((await get('/health')).body['status']).toBe('ready');
+      expect(status).toHaveBeenCalledTimes(1);
+    } finally {
+      status.mockRestore();
+    }
   });
 
   it('serves the empty verdict when the index has no rows', async () => {
@@ -1526,7 +1536,7 @@ describe('Titan HTTP /api/v1/redline', () => {
         { fromLine: null, toLine: 1, type: 'add', text: 'Amended body.' },
       ],
       coarse: false,
-      notice: POINT_IN_TIME_NOTICE,
+      notice: `${POINT_IN_TIME_NOTICE}. The citation names no title. It was read as CFR Title 38, the only one in this index`,
     });
     expect(headers.get('content-type')).toContain('application/json');
     expect(headers.get('cache-control')).toBe('public, max-age=300');

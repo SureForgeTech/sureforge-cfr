@@ -136,8 +136,9 @@ export function registerResources(
       mimeType: 'application/json',
     },
     async (uri) => {
+      let notice: { indexNotice?: string } = {};
       try {
-        const notice = coverageNotice();
+        notice = coverageNotice();
         // This resource requires Title 38 even when its § 3.1 is absent.
         const section = service.getSection('3.1', DEFAULT_TITLE);
         // Defense-in-depth: CFRService.getSection throws on a miss today, but
@@ -158,7 +159,9 @@ export function registerResources(
         logger.error('resource title38-definitions failed', {
           message: error instanceof Error ? error.message : String(error),
         });
-        throw new ProtocolError(ProtocolErrorCode.InternalError, clientSafeMessage(error));
+        // A miss, too, says which titles are absent.
+        const message = [notice.indexNotice, clientSafeMessage(error)].filter(Boolean).join(' ');
+        throw new ProtocolError(ProtocolErrorCode.InternalError, message);
       }
     },
   );
