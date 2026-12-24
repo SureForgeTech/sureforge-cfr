@@ -47,9 +47,7 @@ const AGENCY_ANCHOR_RE = new RegExp(
 const AGENCY_STOPPER_RE = /\b(?:FAR|DFARS)\b|§§?\s*\d/;
 /** A CFR citation, or the regulation spelled out, ends a list too; both are read in any case. */
 const AGENCY_CFR_STOP_RE = /\b\d{1,2}\s+C\.?F\.?R\.?|\bFederal Acquisition Regulation\b/i;
-/** A parenthetical's content, blanked out: it neither ends nor extends a list; a name is blanked
- * only when a number follows it, and a note may hold nested parentheses: the branches bound
- * them, so the pattern cannot backtrack into a blowup. */
+/** A parenthetical's content, blanked out: it neither ends nor extends a list; a name is blanked only when a number follows it, and a note may hold nested parentheses. */
 const AGENCY_PAREN_BLANK_RE =
   /\((?!(?:FAR|DFARS)\b(?![^()]*\d))(?:[^()]{3,}\([^()]{1,40}\)[^()]{0,40}\([^()]{1,40}\)[^()]{0,40}\([^()]{1,40}\)[^()]{0,40}|[^()]{3,}\([^()]{1,40}\)[^()]{0,40}\([^()]{1,40}\)[^()]{0,40}|[^()]{3,}\([^()]{1,40}\)[^()]{0,40}|[^()]{3,})\)/g;
 /** The words a heading line may hold: they name a list, they are not prose. */
@@ -264,22 +262,27 @@ function parenDepths(text: string): Int32Array {
   return depths;
 }
 
-/** The window with its parentheticals blanked, up to the `)` it does not open. */
-function scanWindow(window: string, depthBefore: number): string {
+/** The window with its parentheticals blanked, up to the `)` it does not open, and the enumerator close it blanks. */
+function scanWindow(window: string, depthBefore: number): [string, number | undefined] {
   const blanked = window.replace(AGENCY_PAREN_BLANK_RE, (parens) => ' '.repeat(parens.length));
   // The `)` of an enumerator closes nothing: it must not end the window.
   const closers = blanked.replace(AGENCY_ENUM_CLOSE_RE, (e) => ' '.repeat(e.length));
+  AGENCY_ENUM_CLOSE_RE.lastIndex = 0;
+  const enumAt = depthBefore === 0 ? AGENCY_ENUM_CLOSE_RE.exec(window)?.index : undefined;
   let depth = depthBefore;
   for (const match of (depthBefore === 0 ? closers : blanked).matchAll(/\(|\)/g)) {
     if (match[0] === '(') depth += 1;
     else if (depth > depthBefore) depth -= 1;
-    else return blanked.slice(0, match.index);
+    else return [blanked.slice(0, match.index), enumAt];
   }
-  return blanked;
+  return [blanked, enumAt];
 }
 
-/** Whether the anchor before a number is one the plain list text lacks. */
-function isNovelAnchor(text: string, at: number): boolean {
+/** Whether a claim is one the plain list text lacks: a `)` or `|` in its anchor, the cell it reached, or a blanked enumerator close before it. */
+function isNovelAnchor(text: string, at: number, anchorText: string, enumAt?: number): boolean {
+  if (enumAt !== undefined && at >= enumAt) return true;
+  const bare = anchorText.replace(/\([a-z0-9]{1,2}\)/g, '');
+  if (bare.includes(')') || bare.includes('|')) return true;
   let pos = at - 1;
   while (pos >= 0 && (text.charAt(pos) === ' ' || text.charAt(pos) === '\t')) pos -= 1;
   if (text.charAt(pos) === '|') return true;
@@ -320,7 +323,7 @@ function anchorNumber(scan: string, at: number): RegExpExecArray | null {
 function readItem(text: string, name: string, lastEnd: number, depth: number): AgencyNum | null {
   if (lastEnd < 0) return null;
   const window = text.slice(lastEnd, lastEnd + CONTINUATION_WINDOW);
-  const scan = scanWindow(window, depth);
+  const [scan, enumAt] = scanWindow(window, depth);
   // The list ends inside the window at the next name or CFR citation.
   const stops = [AGENCY_STOPPER_RE.exec(scan)?.index, AGENCY_CFR_STOP_RE.exec(scan)?.index];
   const stopper = Math.min(...stops.map((index) => index ?? Infinity));
@@ -335,8 +338,7 @@ function readItem(text: string, name: string, lastEnd: number, depth: number): A
     if (!/[-\u2010\u2011\u2013]/.test(text.charAt(start + base[0].length))) continue;
     const item = readAgencyItem(text, start, false, false);
     if (item === null) continue;
-    // An anchor the plain list text lacks: a table cell, or a bare `)`.
-    const anchorNovel = isNovelAnchor(text, start);
+    const anchorNovel = isNovelAnchor(text, start, anchor[0], enumAt);
     // A number outside the name's parts ends the list; it is never reported.
     if (!inAgencyParts(name, item.number)) {
       // A novel anchor may hold a later number: the list goes on.
@@ -438,10 +440,9 @@ function readLayoutFirst(
   // A heading names its own list: its number must sit on a later line.
   if (heading && !text.slice(at, pos).includes('\n')) return null;
   const item = readAgencyItem(text, pos, true, false);
-  if (item === null) return null;
+  if (item === null || !item.number.includes('-')) return null;
   // The number must sit within the window the layout may reach.
   if (item.numberEnd - item.number.length - at > CONTINUATION_WINDOW) return null;
-  if (!item.number.includes('-')) return null;
   if (!inAgencyParts(name, item.number)) return null;
   return { ...item, bounded: true };
 }
@@ -459,7 +460,6 @@ function collectAgencyList(
   let lastEnd = -1;
   let soft = false;
   let directOk = true;
-  // A bounded list never claims a number outside its parts.
   let bounded = false;
   for (;;) {
     const first = end < 0;
@@ -478,8 +478,7 @@ function collectAgencyList(
     // A layout or a novel anchor bounds the list to the parts of the name.
     bounded = bounded || item.bounded === true;
     pos = skipParens(text, item.numberEnd);
-    // A number follows the last one directly only after a separator or a line
-    // end; a bounded list goes on by the window alone.
+    // A bounded list goes on by the window alone; a number follows the last one only after a separator or a line end.
     directOk = !bounded && (item.followed || item.soft);
   }
   return [matches, end];
