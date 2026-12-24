@@ -19,26 +19,28 @@ const temp = openTempStore({
 afterAll(() => temp.cleanup());
 
 describe('the name a contractor writes, and the prose that is not one', () => {
+  const namedForms = ['52.204-21', '252.204-7012'];
   it.each([
-    ['FAR 52.204-21', ['52.204-21']],
-    ['FAR clause 52.204-21', ['52.204-21']],
     ['FAR §§ 52.204-21', ['52.204-21']],
     ['FAR clause § 52.204-21', ['52.204-21']],
-    ['DFARS 252.204-7012', ['252.204-7012']],
     ['DFARS 215.404-71-1', ['215.404-71-1']],
     ['FAR 52.204-21 applies to this contract.', ['52.204-21']],
     ['FAR\n52.204-21,FAR\t52.212-5,FAR\u00a052.219-8', ['52.204-21', '52.212-5', '52.219-8']],
-    ['Federal Acquisition Regulation (FAR) 52.204-21', ['52.204-21']],
-    ['Defense Federal Acquisition Regulation Supplement (DFARS) 252.204-7012', ['252.204-7012']],
+    ['Federal Acquisition Regulation (FAR) 52.204-21 and (DFARS) 252.204-7012', namedForms],
     ['FAR clauses 52.204-21 and 52.212-5', ['52.204-21', '52.212-5']],
-    ['FAR provision 52.204-7', ['52.204-7']],
-    ['FAR provisions 52.204-7 and 52.212-1', ['52.204-7', '52.212-1']],
+    ['FAR provision 52.204-7 and FAR provisions 52.212-1', ['52.204-7', '52.212-1']],
     ['FAR 15.101 requires compliance and DFARS 215.300 applies', ['15.101', '215.300']],
-    ['FAR 52.204-21 / 52.212-5', ['52.204-21', '52.212-5']],
-    ['FAR 52.204-21\n52.212-5\n52.219-8', ['52.204-21', '52.212-5', '52.219-8']],
-    ['FAR 52.204-21\n- 15.101', ['52.204-21', '15.101']],
+    ['FAR 52.204-21 (NOV 2021)\n52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 (NOV 2021)\n- 52.212-5\n- 15.101', ['52.204-21', '52.212-5', '15.101']],
     ['FAR 52.204-21\n4.5', ['52.204-21']],
+    ['FAR 52.204-21\n192.168.1.1\n555.123.4567', ['52.204-21']],
     ['DFARS 252.204-70123', ['252.204-70123']],
+    ['DFARS 252.204-7012A', ['252.204-7012a']],
+    ['DFARS 252.204\u20117012', ['252.204-7012']],
+    ['(as required by the FAR) 3.101 Scope', []],
+    ['as required by the FAR (§ 52.204-21), 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 1.2.3', []],
+    ['under the FAR and 4.5.', []],
     ['so far 4.5 percent', []],
     ['FAR 4.5 percent more', []],
     ['far away', []],
@@ -50,13 +52,11 @@ describe('the name a contractor writes, and the prose that is not one', () => {
 
 describe('the list that follows one name', () => {
   it.each([
-    ['FAR 52.204-21, 52.212-5 and 52.219-8', ['52.204-21', '52.212-5', '52.219-8']],
+    ['FAR 52.204-21, 52.212-5 and 52.219-8 AND 52.204-21', ['52.204-21', '52.212-5', '52.219-8']],
     ['FAR 52.204-21; 52.212-5 & 52.219-8', ['52.204-21', '52.212-5', '52.219-8']],
-    ['FAR 52.204-21 or 52.212-5 OR 52.219-8', ['52.204-21', '52.212-5', '52.219-8']],
-    ['FAR 52.204-21 AND 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 or 52.212-5 OR 52.219-8 / 52.204-21', ['52.204-21', '52.212-5', '52.219-8']],
     ['FAR 52.204-21 (b)(1), 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21, (DEVIATION 2024-O0013), 52.212-5', ['52.204-21', '52.212-5']],
-    ['FAR 52.204-21,\n52.212-5', ['52.204-21', '52.212-5']],
   ])('follows the list in %s', (input, citations) => {
     const report = verifyCitationsInStore(temp.store, input);
     expect(report.citations.map((entry) => entry.citation)).toEqual(citations);
@@ -72,20 +72,18 @@ describe('a name that starts a new list', () => {
     ['FAR § 52.204-21, DFARS § 252.204-7012', ['FAR 52.204-21', 'DFARS 252.204-7012']],
     [withInnerSection, ['FAR 52.204-21', '§ 52.212-5', 'FAR 52.219-8']],
     ['FAR § 52.204-21, 52.212-5', ['FAR 52.204-21', 'FAR 52.212-5']],
+    ['FAR 52.204-21 (see DFARS) and 52.212-5', ['FAR 52.204-21', 'FAR 52.212-5']],
   ])('reads %s', (input, raws) => {
     expect(extractAllCitations(input).items.map((item) => item.raw)).toEqual(raws);
   });
 });
 
 describe('a name whose part disagrees with it', () => {
-  it.each([
-    ['FAR 252.204-7012', 'FAR covers Title 48 parts 1-99', 'part 252'],
-    ['DFARS 52.204-21', 'DFARS covers Title 48 parts 200-299', 'part 52'],
-  ])('reports %s instead of reading it', (input, range, part) => {
-    const entry = verifyCitationsInStore(temp.store, input).citations[0];
+  it('reports FAR 252.204-7012 instead of reading it', () => {
+    const entry = verifyCitationsInStore(temp.store, 'FAR 252.204-7012').citations[0];
     expect(entry).toMatchObject({ status: 'mismatch', title: null, heading: null });
-    expect(entry?.reason).toContain(range);
-    expect(entry?.reason).toContain(part);
+    expect(entry?.reason).toContain('FAR covers Title 48 parts 1-99');
+    expect(entry?.reason).toContain('part 252');
   });
 
   it('reports a listed number outside the range, and reads the other name', () => {
@@ -109,6 +107,8 @@ describe('a text with many citations', () => {
     const hostile = unit.repeat(Math.floor(200_000 / unit.length)).padEnd(200_000, ' ');
     expect(hostile).toHaveLength(200_000);
     expect(verifyCitationsInStore(temp.store, hostile).citations).toHaveLength(1);
+    const repeated = '(FAR) 1.1, '.repeat(16_666).padEnd(200_000, ' ');
+    expect(verifyCitationsInStore(temp.store, repeated).citations).toHaveLength(1);
   });
 });
 

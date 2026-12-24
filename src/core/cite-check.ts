@@ -20,12 +20,12 @@ const SECTION_SIGN_RE = new RegExp(
 );
 
 /** The agency name a contractor writes, in CAPS: `so far 4.5 percent` is prose. */
-const AGENCY_NAME_RE = /\b(FAR|DFARS)\)?\s+/g;
+const AGENCY_NAME_RE = /(?:\((FAR|DFARS)\)|\b(FAR|DFARS))\s+/g;
 const AGENCY_CLAUSE_RE = /(?:clauses?|provisions?)\s+/iy;
 const AGENCY_SIGN_RE = /§§?\s*/y;
-const AGENCY_PAREN_RE = /\s*\([^()]*\)\s*/y;
+const AGENCY_PAREN_RE = /\s*\((?!(?:FAR|DFARS)\))[^()]*\)/y;
 const AGENCY_NUMBER_RE = /\d{1,4}\.\d+[a-z]{0,3}/iy;
-const AGENCY_NUMBER_TAIL_RE = /-\d+[a-z]{0,3}/y;
+const AGENCY_NUMBER_TAIL_RE = /[-\u2011]\d+[a-z]{0,3}/iy;
 const AGENCY_SEPARATOR_RE = /(?:,|;|&|\/|\band\b|\bor\b)/iy;
 const AGENCY_BULLET_RE = /[-*•]\s*/y;
 const AGENCY_GAP_RE = /\s*/y;
@@ -96,10 +96,7 @@ function collectTitledCitations(text: string): {
   return { spans, matches };
 }
 
-/**
- * The bare (`§ X.Y`) citations, skipping the ones a named citation covers.
- * The spans are read with a POINTER: a hostile text cannot make the two quadratic.
- */
+/** The bare (`§ X.Y`) citations, minus the covered ones; the spans are read with a pointer. */
 function collectBareCitations(
   text: string,
   coveredSpans: ReadonlyArray<{ start: number; end: number }>,
@@ -141,23 +138,28 @@ function skipParens(text: string, at: number): number {
   }
 }
 
-function agencyItemStart(text: string, at: number): number {
+function gapAt(text: string, at: number): string {
+  AGENCY_GAP_RE.lastIndex = at;
+  return AGENCY_GAP_RE.exec(text)?.[0] ?? '';
+}
+
+function agencyItemStart(text: string, at: number, allowSeparator: boolean): number {
   let pos = at;
   for (;;) {
-    AGENCY_GAP_RE.lastIndex = pos;
-    pos = skipParens(text, pos + (AGENCY_GAP_RE.exec(text)?.[0] ?? '').length);
+    pos = skipParens(text, pos + gapAt(text, pos).length);
+    pos += gapAt(text, pos).length;
     AGENCY_BULLET_RE.lastIndex = pos;
     pos += AGENCY_BULLET_RE.exec(text)?.[0].length ?? 0;
     AGENCY_SEPARATOR_RE.lastIndex = pos;
     const separator = AGENCY_SEPARATOR_RE.exec(text);
-    if (separator === null) return pos;
+    // A separator straight after the name means the name owns no number.
+    if (separator === null || (!allowSeparator && pos === at)) return pos;
     pos = separator.index + separator[0].length;
   }
 }
 
-/** Read one clause number out of running text; strong = a hyphen, or three digits after the dot. */
 function readAgencyItem(text: string, at: number, first: boolean, soft: boolean): AgencyNum | null {
-  const start = agencyItemStart(text, at);
+  const start = agencyItemStart(text, at, !first);
   AGENCY_NUMBER_RE.lastIndex = start;
   const numberMatch = AGENCY_NUMBER_RE.exec(text);
   if (numberMatch === null) return null;
@@ -167,14 +169,14 @@ function readAgencyItem(text: string, at: number, first: boolean, soft: boolean)
     AGENCY_NUMBER_TAIL_RE.lastIndex = pos;
     const tail = AGENCY_NUMBER_TAIL_RE.exec(text);
     if (tail === null) break;
-    number += tail[0];
+    number += tail[0].replace(/\u2011/g, '-');
     pos = tail.index + tail[0].length;
   }
+  if (/^(?:[a-z0-9]|\.\d)/i.test(text.slice(pos, pos + 2))) return null;
   const strong = /-|\.\d{3}/.test(number);
   // The number ends BEFORE its parentheticals: a bare `§ X.Y` inside one is its own citation.
   const parensEnd = skipParens(text, pos);
-  AGENCY_GAP_RE.lastIndex = parensEnd;
-  const gap = AGENCY_GAP_RE.exec(text)?.[0] ?? '';
+  const gap = gapAt(text, parensEnd);
   const after = parensEnd + gap.length;
   AGENCY_SEPARATOR_RE.lastIndex = after;
   const separator = AGENCY_SEPARATOR_RE.exec(text);
@@ -210,7 +212,7 @@ function collectAgencyCitations(text: string): {
   AGENCY_NAME_RE.lastIndex = 0;
   let nameMatch: RegExpExecArray | null;
   while ((nameMatch = AGENCY_NAME_RE.exec(text)) !== null) {
-    const name = nameMatch[1] ?? '';
+    const name = nameMatch[1] ?? nameMatch[2] ?? '';
     let pos = nameMatch.index + nameMatch[0].length;
     AGENCY_CLAUSE_RE.lastIndex = pos;
     const clause = AGENCY_CLAUSE_RE.exec(text);
@@ -230,7 +232,7 @@ function collectAgencyCitations(text: string): {
       if (!item.followed && !item.soft) break;
       pos = skipParens(text, item.numberEnd);
     }
-    if (end >= 0) spans.push({ start: nameMatch.index, end });
+    if (end >= 0) spans.push({ start: sign?.index ?? end - 1, end });
   }
   return { spans, matches };
 }
