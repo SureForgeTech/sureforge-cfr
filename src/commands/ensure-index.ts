@@ -45,7 +45,11 @@ export async function syncWithGuidance(
   logger: Logger,
   nextStep: string,
 ): Promise<SyncReport> {
-  return await withUpstreamGuidance(() => syncIndex(deps), logger, nextStep);
+  const report = await withUpstreamGuidance(() => syncIndex(deps), logger, nextStep);
+  // Not before: a title that cannot be synced must not become part of the
+  // choice. A full sync has saved its catalog by now, so this changes nothing.
+  deps.store.markTitlesChosen();
+  return report;
 }
 
 /** Run one eCFR-backed step of a sync with the {@link syncWithGuidance} error contract. */
@@ -152,6 +156,36 @@ class StartupSyncError extends CommandError {
 /** Injectable dependencies (tests supply an offline eCFR client). */
 export interface EnsureIndexDeps {
   readonly createEcfr?: () => EcfrApi;
+  /** The moment ages are judged at; now by default. See {@link indexCoverage}. */
+  readonly asOf?: number;
+}
+
+/**
+ * Keep an index built for chosen titles at those titles while `CFR_TITLES`
+ * is not set. Without this, one plain search would download all the others.
+ */
+export function withChosenTitles(store: Store, config: AppConfig): AppConfig {
+  const chosen = config.titlesUnset === true ? store.chosenTitles() : undefined;
+  return chosen === undefined ? config : { ...config, titles: chosen, syncAllTitles: false };
+}
+
+/**
+ * Say what a failed title means for later commands: only titles that were
+ * synced become part of the remembered choice. It names the arguments, not a
+ * whole command: the index may be in a container or at a `CFR_INDEX_PATH`.
+ */
+export function warnUnsavedTitles(store: Store, logger: Logger, failed: readonly number[]): void {
+  const unsaved = failed.filter((title) => store.countSections(title) === 0);
+  if (unsaved.length === 0 || store.activeTitleCatalog() !== undefined) return;
+  const effect =
+    store.chosenTitles() === undefined
+      ? 'no choice of titles is saved, so commands without CFR_TITLES cover all titles (about 2 GB)'
+      : `commands without CFR_TITLES leave out Title ${unsaved.join(', ')}, which did not download`;
+  const updates = unsaved.map((title) => `\`update --title ${title}\``).join(', then ');
+  logger.warn(
+    `${effect}. To add what is missing, run cfr-free again the same way with ${updates}, ` +
+      'and the same CFR_INDEX_PATH or container',
+  );
 }
 
 /** The titles one startup sync covers, in sync order; see {@link syncAllTitles}. */
@@ -161,6 +195,7 @@ async function titlesToSync(
   logger: Logger,
   ecfr: EcfrApi,
   onlyThese?: readonly number[],
+  asOf?: number,
 ): Promise<readonly number[]> {
   let only = onlyThese;
   let selected = config.titles;
@@ -169,7 +204,7 @@ async function titlesToSync(
       .active;
     store.saveActiveTitleCatalog(selected);
     if (only !== undefined) {
-      only = titleReadiness(store, config)
+      only = titleReadiness(store, config, asOf)
         .filter((entry) => entry.needsSync)
         .map((entry) => entry.title);
     }
@@ -206,7 +241,7 @@ async function syncAllTitles(
   options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
   const ecfr = (deps.createEcfr ?? createEcfrApi)();
-  const titles = await titlesToSync(store, config, logger, ecfr, options.only);
+  const titles = await titlesToSync(store, config, logger, ecfr, options.only, deps.asOf);
   const single = config.syncAllTitles !== true && titles.length === 1;
   const failures: TitleSyncFailure[] = [];
   logger.syncProgress?.start(titles.length, store.storeSummary().provisions === 0);
@@ -223,7 +258,9 @@ async function syncAllTitles(
       }
     }
   } finally {
-    logger.syncProgress?.end(failures.map((failure) => failure.title));
+    const failed = failures.map((failure) => failure.title);
+    logger.syncProgress?.end(failed);
+    warnUnsavedTitles(store, logger, failed);
   }
   if (failures.length > 0) throw new StartupSyncError(failures, titles.length);
 }
@@ -295,9 +332,9 @@ function forwardWorkerLog(stderr: Readable, logger: Logger): void {
  * busy timeout make the two connections coexist, meta reads are live per
  * statement, and the serving side sees committed results immediately.
  *
- * `startup` prepares only the titles that are missing or stale, as startup
- * does. `stop` ends the worker early: titles already committed stay, and the
- * one in progress rolls back.
+ * `startupAt` prepares only the titles that are missing, or were stale at that
+ * moment, as startup does. `stop` ends the worker early: titles already committed stay, and the
+ * one in progress rolls back. If it was given before the call, no worker starts.
  *
  * `workerUrl` exists so tests can substitute a data-URL worker; production
  * uses the compiled sibling of this module.
@@ -305,22 +342,28 @@ function forwardWorkerLog(stderr: Readable, logger: Logger): void {
 export function syncInWorker(
   config: AppConfig,
   logger: Logger,
-  options: { workerUrl?: URL; startup?: boolean; stop?: AbortSignal } = {},
+  options: { workerUrl?: URL; startupAt?: number; stop?: AbortSignal } = {},
 ): Promise<void> {
+  const { startupAt, stop } = options;
+  // An abort that has already happened fires no event.
+  if (stop?.aborted === true) return Promise.reject(new Error('refresh stopped before it started'));
   return new Promise((resolve, reject) => {
     const worker = new Worker(options.workerUrl ?? new URL('./sync-worker.js', import.meta.url), {
       workerData: {
         indexPath: config.indexPath,
         titles: config.syncAllTitles === true ? 'all' : config.titles.join(','),
         logLevel: config.logLevel,
-        ...(options.startup === true ? { startupMaxAgeDays: config.maxAgeDays } : {}),
+        ...(startupAt === undefined
+          ? {}
+          : { startup: { maxAgeDays: config.maxAgeDays, at: startupAt } }),
       },
       // Pipe the worker's stderr into the parent's structured log: the
       // worker logs its sync progress there.
       stderr: true,
     });
     if (worker.stderr !== null) forwardWorkerLog(worker.stderr, logger);
-    options.stop?.addEventListener('abort', () => void worker.terminate(), { once: true });
+    const end = (): void => void worker.terminate();
+    stop?.addEventListener('abort', end, { once: true });
     worker.on('message', (message: { ok: boolean; message?: string }) => {
       if (!message.ok) {
         logger.error('refresh worker reported failure', { message: message.message ?? null });
@@ -328,25 +371,36 @@ export function syncInWorker(
     });
     worker.on('error', reject);
     worker.on('exit', (code) => {
+      stop?.removeEventListener('abort', end);
       if (code === 0) resolve();
       else reject(new Error(`refresh worker exited with code ${code}`));
     });
   });
 }
 
+/**
+ * The titles the index should hold now. A server keeps only the user's
+ * settings and asks this at each use, because another process may change
+ * what the index records while it runs. An explicit `CFR_TITLES` never moves.
+ */
+export function currentTitles(store: Store, config: AppConfig): readonly number[] {
+  const { titles, syncAllTitles } = withChosenTitles(store, config);
+  return syncAllTitles === true ? (store.activeTitleCatalog() ?? titles) : titles;
+}
+
 /** One configured title's startup readiness facts. */
 interface TitleReadiness {
   /** The configured title number. */
   readonly title: number;
-  /** Rows this title holds locally; 0 means the title was never indexed. */
-  readonly rows: number;
+  /** True when the title has rows; false means it was never indexed. */
+  readonly held: boolean;
   /** True when the title has no rows, or its freshness record is missing or aged past `maxAgeDays`. */
   readonly needsSync: boolean;
 }
 
 /**
  * Readiness facts for every CONFIGURED title, from the per-title metadata
- * and row counts the sync already maintains — no new schema (issue #314).
+ * and rows the sync already maintains — no new schema (issue #314).
  *
  * The freshness record read is `title.<N>.synced_at`, or the legacy
  * unprefixed `synced_at` for Title 38 — the exact key rule
@@ -356,27 +410,31 @@ interface TitleReadiness {
  */
 function titleReadiness(store: Store, config: AppConfig, now = Date.now()): TitleReadiness[] {
   const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
-  const titles =
-    config.syncAllTitles === true ? (store.activeTitleCatalog() ?? config.titles) : config.titles;
-  return titles.map((title) => {
-    const rows = store.countSections(title);
+  return currentTitles(store, config).map((title) => {
+    const held = store.holdsTitle(title);
     const syncedAt = store.getMeta(
       (title === DEFAULT_TITLE ? '' : `title.${title}.`) + 'synced_at',
     );
     const ageMs = syncedAt === null ? Number.NaN : now - Date.parse(syncedAt);
     const stale = syncedAt === null || !Number.isFinite(ageMs) || ageMs > maxAgeMs;
-    return { title, rows, needsSync: rows === 0 || stale };
+    return { title, held, needsSync: !held || stale };
   });
 }
 
-/** The same readiness facts, as coverage of the configured titles. */
-export function indexCoverage(store: Store, config: AppConfig): IndexCoverage {
-  const readiness = titleReadiness(store, config);
+/**
+ * The same readiness facts, as coverage of the configured titles.
+ *
+ * `asOf` is the moment ages are judged at. A startup build passes its own
+ * start, so a title it has just synced counts as current even with
+ * `CFR_MAX_AGE_DAYS=0`; otherwise that build would never be finished.
+ */
+export function indexCoverage(store: Store, config: AppConfig, asOf?: number): IndexCoverage {
+  const readiness = titleReadiness(store, config, asOf);
   return {
     expected: readiness.map((entry) => entry.title),
-    missing: readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title),
+    missing: readiness.filter((entry) => !entry.held).map((entry) => entry.title),
     needsSync: readiness.some((entry) => entry.needsSync),
-    allTitles: config.syncAllTitles === true,
+    allTitles: withChosenTitles(store, config).syncAllTitles === true,
   };
 }
 
@@ -401,10 +459,11 @@ export function indexCoverage(store: Store, config: AppConfig): IndexCoverage {
  */
 export async function ensureIndex(
   store: Store,
-  config: AppConfig,
+  configured: AppConfig,
   logger: Logger,
   deps: EnsureIndexDeps = {},
 ): Promise<Freshness> {
+  const config = withChosenTitles(store, configured);
   // Whole-store emptiness, one statement: a title-scoped count would call a
   // store indexed for a CFR_TITLES list without 38 empty and either
   // re-sync every boot or refuse to start (review finding F3).
@@ -434,8 +493,8 @@ export async function ensureIndex(
   // `fresh` while a configured Title 32 had no rows and no freshness
   // record — and was never prepared. The facts come from the per-title
   // metadata the sync already writes and the per-title row counts.
-  const readiness = titleReadiness(store, config);
-  const missing = readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title);
+  const readiness = titleReadiness(store, config, deps.asOf);
+  const missing = readiness.filter((entry) => !entry.held).map((entry) => entry.title);
   const needsSync = readiness.filter((entry) => entry.needsSync).map((entry) => entry.title);
 
   if (config.autoSync && needsSync.length > 0) {

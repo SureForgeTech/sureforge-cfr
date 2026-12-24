@@ -1,12 +1,19 @@
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { servingTitle, type AppConfig } from '../config.js';
+import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { CFRService } from '../core/service.js';
 import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { buildMcpServer } from '../mcp/server.js';
-import { ensureIndex, createEcfrApi, indexCoverage, syncInWorker } from './ensure-index.js';
-import { prepareIndex } from './index-preparation.js';
+import {
+  createEcfrApi,
+  currentTitles,
+  ensureIndex,
+  indexCoverage,
+  syncInWorker,
+  withChosenTitles,
+} from './ensure-index.js';
+import { prepareIndex, tryBuildLock } from './index-preparation.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
 
 /**
@@ -49,17 +56,21 @@ export async function runMcpCommand(
     // keep the process alive after it.
     const clientGone = new AbortController();
     process.stdin.once('end', () => clientGone.abort());
+    const startedAt = Date.now();
     const availability = config.autoSync
       ? prepareIndex({
-          coverage: () => indexCoverage(store, config),
-          build: () => syncInWorker(config, logger, { startup: true, stop: clientGone.signal }),
+          coverage: () => indexCoverage(store, config, startedAt),
+          build: () =>
+            syncInWorker(withChosenTitles(store, config), logger, {
+              startupAt: startedAt,
+              stop: clientGone.signal,
+            }),
+          tryLock: () => tryBuildLock(config.indexPath),
           logger,
         })
       : undefined;
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
-      statusTitle: servingTitle(config.titles),
-      configuredTitles: config.titles,
-      followActiveCatalog: config.syncAllTitles === true,
+      expectedTitles: () => currentTitles(store, config),
     });
     const server = buildMcpServer(service, logger, {
       ecfr,
@@ -77,7 +88,7 @@ export async function runMcpCommand(
           // a refresh that covered only Title 38 would leave the other
           // titles stale. Runs in a worker thread: the sync is synchronous
           // and would stall the stdio loop for seconds (review finding F4).
-          await syncInWorker(config, logger);
+          await syncInWorker(withChosenTitles(store, config), logger);
         },
       });
       scheduler.schedule();

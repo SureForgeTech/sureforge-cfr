@@ -36,6 +36,8 @@ import {
   type QueryTerm,
   visibleMatches,
 } from './query.js';
+import { servingTitle } from '../config.js';
+import { ACTIVE_TITLES } from './titles.js';
 import {
   DEFAULT_TITLE,
   Store,
@@ -773,6 +775,65 @@ function excerpt(text: string): string {
   return `${window.slice(0, word > 0 ? word : 200)}…`;
 }
 
+/** What a miss, or a lone match, leaves open on an index that lacks titles, by choice or not. */
+function absentTitlesNote(store: Store): string | undefined {
+  const held = store.chosenTitles();
+  const wanted = store.activeTitleCatalog() ?? (held === undefined ? [] : ACTIVE_TITLES);
+  const absent = wanted.filter((title) => !store.holdsTitle(title));
+  if (absent.length === 0) return undefined;
+  const scope =
+    held === undefined
+      ? `does not hold CFR Title ${absent.join(', ')}. That was not checked`
+      : `holds only CFR Title ${held.join(', ')}. No other title was checked`;
+  return `this index ${scope}, and a citation without its title may also match one of them`;
+}
+
+/** Says which of the `titles` a request names are not in the index at all; 99 is no title. */
+function unheldTitlesNote(store: Store, titles: readonly number[]): string | undefined {
+  const real = [...new Set(titles)].filter((title) => title >= 1 && title <= 50);
+  const unheld = real.filter((title) => !store.holdsTitle(title));
+  return unheld.length === 0 ? undefined : `CFR Title ${unheld.join(', ')} is not in this index`;
+}
+
+/** `32 CFR 70.1` or `32 C.F.R. part 70` in text: the title and the start of its number. */
+const CITED_TITLE = /(?<![\w.–—-])(\d{1,2}) ?C\.? ?F\.? ?R\.? ?(?:§§?|parts?|sections?|) ?\d/gi;
+
+/**
+ * The titles named by full citations inside a longer query, as in "what does 32 CFR 70.1 say".
+ * A number that continues another one, as in `52.232-32 CFR`, is not a title.
+ */
+function titlesCitedIn(query: string): number[] {
+  const cited = query.replace(/\s+/g, ' ').matchAll(CITED_TITLE);
+  return [...cited].map((match) => Number(match[1])).filter((title) => title >= 1 && title <= 50);
+}
+
+/** What the titles held leave open for a search: hits may only mention a cited number. */
+function searchCoverageNote(
+  store: Store,
+  search: { readonly query: string; readonly scope: TitleScope; readonly total: number },
+  citation: ResolvedCitation | null,
+): string | undefined {
+  const { query, scope, total } = search;
+  const exact = citation?.title === undefined ? [] : [citation.title];
+  const named = citation === null ? titlesCitedIn(query) : exact;
+  if (scope !== 'all') return unheldTitlesNote(store, [...named, scope]);
+  if (named.length > 0) return unheldTitlesNote(store, named);
+  return total === 0 || citation !== null ? absentTitlesNote(store) : undefined;
+}
+
+/** A citation report, with a note when the titles held limit what it proves. */
+export type CitationCheck = CitationVerificationReport & { readonly indexNotice?: string };
+
+/** Verify every citation in `text`; see {@link absentTitlesNote} for the bare ones. */
+export function checkCitations(store: Store, text: string, defaultTitle?: number): CitationCheck {
+  return store.readSnapshot(() => {
+    const report = verifyCitationsInStore(store, text, defaultTitle);
+    const bare = report.citations.some(({ raw }) => raw.trimStart().startsWith('§'));
+    const note = bare && defaultTitle === undefined ? absentTitlesNote(store) : undefined;
+    return note === undefined ? report : { ...report, indexNotice: note };
+  });
+}
+
 /** Stale-index warning shared by search and section reads. */
 function noticeFor(
   status: Pick<IndexStatus, 'issueDate' | 'syncedAt' | 'stale' | 'maxAgeDays'>,
@@ -801,8 +862,7 @@ export class CFRService {
   private readonly maxAgeDays: number;
   /** The authority the freshness/status surface describes. */
   private readonly statusTitle: number;
-  private readonly configuredTitles: readonly number[] | undefined;
-  private readonly followActiveCatalog: boolean;
+  private readonly expectedTitles: (() => readonly number[]) | undefined;
   /**
    * True when this service serves the curated demo store (`serve --demo`).
    * Public because the HTTP layer serves the demo browser shell from it —
@@ -831,8 +891,8 @@ export class CFRService {
     options: {
       readonly statusTitle?: number;
       readonly demo?: boolean;
-      readonly configuredTitles?: readonly number[];
-      readonly followActiveCatalog?: boolean;
+      /** The titles the index should hold, asked at each use: another process may change them. */
+      readonly expectedTitles?: () => readonly number[];
     } = {},
   ) {
     this.store = store;
@@ -845,8 +905,7 @@ export class CFRService {
     // un-indexed Title 38 there made a healthy store look empty (review
     // finding F3).
     this.statusTitle = options.statusTitle ?? DEFAULT_TITLE;
-    this.configuredTitles = options.configuredTitles;
-    this.followActiveCatalog = options.followActiveCatalog === true;
+    this.expectedTitles = options.expectedTitles;
     // `serve --demo` (and `search --demo`) serve the curated demo store;
     // every response that returns text then carries `demo: true` so a
     // client can tell an abbreviated excerpt from indexed source text.
@@ -914,6 +973,11 @@ export class CFRService {
     }
 
     const freshness = this.searchFreshness(target.title, hits, now);
+    const coverage = searchCoverageNote(
+      this.store,
+      { query, scope: target.title, total },
+      citation,
+    );
     const groundingTerms = grounding(queryTerms(query, target.title), hits);
     return {
       query,
@@ -924,8 +988,9 @@ export class CFRService {
       hits,
       ...freshness,
       notice:
-        [freshness.notice, scopeNotice, partNotice, refusedNotice].filter(Boolean).join('. ') ||
-        null,
+        [freshness.notice, coverage, scopeNotice, partNotice, refusedNotice]
+          .filter(Boolean)
+          .join('. ') || null,
       demo: this.demo,
       matchedTerms: groundingTerms.matchedTerms,
       unmatchedTerms: groundingTerms.unmatchedTerms,
@@ -1094,8 +1159,17 @@ export class CFRService {
     }
     const candidates = this.partScopedCandidates(citation, title);
     if (candidates !== '') parts.push(candidates);
+    const coverage = this.coverageNote(title);
+    if (coverage !== undefined) parts.push(coverage);
     if (mentions.length > 0) parts.push(`Indexed sections that mention it: ${mentions.join(', ')}`);
     return parts.join('. ');
+  }
+
+  /** What the titles held leave open for a read of `title`, or of a citation without one. */
+  private coverageNote(title: number | undefined): string | undefined {
+    return title === undefined
+      ? absentTitlesNote(this.store)
+      : unheldTitlesNote(this.store, [title]);
   }
 
   private uniqueSection(citation: string, rows: readonly SectionRow[]): SectionRow | undefined {
@@ -1232,7 +1306,7 @@ export class CFRService {
     }
     const scope = requested === undefined ? normalized.title : requested;
     const row = this.resolveSection(normalized.citation, normalized.kind, scope);
-    return this.sectionDetail(row);
+    return this.sectionDetail(row, scope === undefined);
   }
 
   /**
@@ -1260,7 +1334,9 @@ export class CFRService {
     if (agency.kind === 'part')
       throw new ServiceError(this.partReadMessage(agency), 'invalid_input');
     const row = this.resolveSection(agency.citation, 'section', agency.title);
-    return this.sectionDetail(row);
+    // The citation names its own title, so the answer covers one title and
+    // no "the index holds only ..." note is needed.
+    return this.sectionDetail(row, false);
   }
 
   /**
@@ -1323,7 +1399,7 @@ export class CFRService {
     const all = this.store.rowsForCitation(name);
     const rows = all.filter((row) => scope === undefined || row.title === scope);
     const row = this.uniqueSection(name, rows);
-    if (row !== undefined) return this.sectionDetail(row);
+    if (row !== undefined) return this.sectionDetail(row, scope === undefined);
     if (all.length === 0) {
       // Nothing anywhere carries this name, so it is not a citation this
       // index knows — UNLESS the index holds it part-scoped, in which case
@@ -1332,18 +1408,19 @@ export class CFRService {
       // a made-up name stays distinguishable from a scoped miss (frozen
       // expectations pin exactly this for "not a citation at all").
       if (this.partScopedCandidates(name, scope) === '') {
-        throw new ServiceError(
-          `unrecognized citation: ${JSON.stringify(raw)} (expected e.g. "4.125" or "38 CFR 4.125")`,
-          'invalid_input',
-        );
+        const refusal = `unrecognized citation: ${JSON.stringify(raw)} (expected e.g. "4.125" or "38 CFR 4.125")`;
+        const coverage = this.coverageNote(scope);
+        throw new ServiceError([refusal, coverage].filter(Boolean).join('. '), 'invalid_input');
       }
       throw new ServiceError(this.notFoundMessage(name, scope), 'not_found');
     }
     throw new ServiceError(this.notFoundMessage(name, scope), 'not_found');
   }
 
-  private sectionDetail(row: SectionRow): SectionDetail {
+  /** `untitled` says that the read named no title, so other titles matter. */
+  private sectionDetail(row: SectionRow, untitled: boolean): SectionDetail {
     const status = this.indexFreshness(row.title);
+    const held = untitled ? absentTitlesNote(this.store) : undefined;
     const gap = verificationGap(row.citation, row.title);
     return {
       title: row.title,
@@ -1404,7 +1481,7 @@ export class CFRService {
       // Citation support uses the same title-scoped edges as citedBy.
       citationSupport: this.store.citationSupport(row.citation, row.title),
       indexStale: status.stale,
-      notice: noticeFor(status, row.title),
+      notice: [noticeFor(status, row.title), held].filter(Boolean).join('. ') || null,
       demo: this.demo,
     };
   }
@@ -1549,9 +1626,9 @@ export class CFRService {
     // documents it) or health reports spurious structure drift.
     return this.store.readSnapshot(() => {
       const indexed = this.store.storeSummary().titles;
-      const title = indexed.includes(this.statusTitle)
-        ? this.statusTitle
-        : (indexed[0] ?? this.statusTitle);
+      const expected = this.expectedTitles?.();
+      const serving = expected === undefined ? this.statusTitle : servingTitle(expected);
+      const title = indexed.includes(serving) ? serving : (indexed[0] ?? serving);
       const prefix = title === DEFAULT_TITLE ? '' : `title.${title}.`;
       const sections = this.store.countSections(title);
       const titles = indexed.map((title) => {
@@ -1574,8 +1651,7 @@ export class CFRService {
       });
       return {
         summaryTitle: title,
-        missingTitles:
-          this.expectedTitles()?.filter((configured) => !indexed.includes(configured)) ?? [],
+        missingTitles: expected?.filter((title) => !indexed.includes(title)) ?? [],
         ...this.indexFreshness(title),
         sections,
         appendices: Number(this.store.getMeta(prefix + 'appendices_count') ?? '0'),
@@ -1616,12 +1692,6 @@ export class CFRService {
           '/on/<YYYY-MM-DD>/title-<title>/section-<citation>'
         : null,
     };
-  }
-
-  private expectedTitles(): readonly number[] | undefined {
-    return this.followActiveCatalog
-      ? (this.store.activeTitleCatalog() ?? this.configuredTitles)
-      : this.configuredTitles;
   }
 
   private indexFreshness(
@@ -1842,8 +1912,8 @@ export class CFRService {
    *   `503 upstream_busy`).
    */
   /** Verify every CFR citation found in `text` against the local offline index. */
-  verifyCitations(text: string, defaultTitle?: number): CitationVerificationReport {
-    return verifyCitationsInStore(this.store, text, defaultTitle);
+  verifyCitations(text: string, defaultTitle?: number): CitationCheck {
+    return checkCitations(this.store, text, defaultTitle);
   }
 
   async redlineBetween(

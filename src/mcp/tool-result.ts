@@ -31,7 +31,9 @@ function withNotice(result: ToolResult, message: string): ToolResult {
   const content: ToolResult['content'] = [{ type: 'text', text: message }, ...result.content];
   const structured = result.structuredContent;
   if (structured === undefined) return { ...result, content };
-  return { ...result, content, structuredContent: { ...structured, indexNotice: message } };
+  const own = structured['indexNotice'];
+  const indexNotice = typeof own === 'string' ? `${message} ${own}` : message;
+  return { ...result, content, structuredContent: { ...structured, indexNotice } };
 }
 
 /**

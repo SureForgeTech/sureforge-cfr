@@ -1,3 +1,6 @@
+import { chmodSync, realpathSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Logger } from '../logger.js';
 import type { IndexAvailability } from '../mcp/tool-result.js';
 
@@ -25,8 +28,45 @@ export interface IndexPreparationDeps {
   readonly coverage: () => IndexCoverage;
   /** Downloads whatever is missing or stale, one committed title at a time. */
   readonly build: () => Promise<void>;
+  /** Claims the build for this process; null while another process holds it. */
+  readonly tryLock: () => (() => void) | null;
   readonly logger: Logger;
   readonly now?: () => number;
+  /** Pause between two looks at a build another process is running. */
+  readonly waitForOther?: () => Promise<unknown>;
+}
+
+const FIRST_RETRY_MS = 60_000;
+const MAX_RETRY_MS = 60 * 60_000;
+const OTHER_BUILD_POLL_MS = 2_000;
+const SQLITE_BUSY = 5;
+
+/**
+ * Claim the build of the index at `indexPath`, or return null when another
+ * process has it.
+ *
+ * The claim is SQLite's own file lock on a small file beside the index, so
+ * the operating system drops it when its process dies, however it dies. The
+ * index itself stays unlocked and readable. The index must exist: its real
+ * path is used, so a symbolic link to it gives the same lock.
+ */
+export function tryBuildLock(indexPath: string): (() => void) | null {
+  const lockPath = `${realpathSync(indexPath)}.build-lock`;
+  const lock = new DatabaseSync(lockPath);
+  try {
+    lock.exec('PRAGMA busy_timeout = 0');
+    lock.exec('BEGIN EXCLUSIVE');
+  } catch (error) {
+    lock.close();
+    if ((Number((error as { errcode?: unknown }).errcode) & 0xff) === SQLITE_BUSY) return null;
+    throw error;
+  }
+  try {
+    chmodSync(lockPath, 0o600);
+  } catch {
+    // Some filesystems lack POSIX modes; the file holds no data.
+  }
+  return () => lock.close();
 }
 
 /**
@@ -49,46 +89,82 @@ function elapsed(ms: number): string {
 /** Start preparing the index if it needs it; the result says whether it can answer. */
 export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailability {
   const now = deps.now ?? Date.now;
-  const first = deps.coverage();
-  if (!first.needsSync) return () => ({ kind: 'ready' });
-
+  const waitForOther =
+    deps.waitForOther ?? (() => sleep(OTHER_BUILD_POLL_MS, undefined, { ref: false }));
+  let running = false;
+  // Set once nothing is owed. It only stops further builds: another process may
+  // add titles later, and downloads them itself, but they are still reported.
+  let complete = false;
+  // True while another process holds the build.
+  let waiting = false;
   // Rows held before this build are still served, with a notice.
-  const heldRows = first.missing.length < first.expected.length;
-  const startedAt = now();
-  let running = true;
-  void deps
-    .build()
-    .catch((error: unknown) => {
-      deps.logger.warn('index preparation failed', {
-        message: error instanceof Error ? error.message : String(error),
-      });
-    })
-    .finally(() => {
-      running = false;
-    });
+  let heldRows = false;
+  let startedAt = 0;
+  let endedAt = 0;
+  let retryMs = FIRST_RETRY_MS;
 
-  return () => {
-    const { expected, missing, allTitles } = deps.coverage();
-    if (missing.length === 0) return { kind: 'ready' };
+  const run = async (): Promise<void> => {
+    let release = deps.tryLock();
+    while (release === null) {
+      waiting = true;
+      await waitForOther();
+      release = deps.tryLock();
+    }
+    waiting = false;
+    try {
+      // The process that held the lock may have finished the work.
+      if (deps.coverage().needsSync) await deps.build();
+    } finally {
+      release();
+    }
+  };
+
+  const start = ({ expected, missing }: IndexCoverage): void => {
+    running = true;
+    heldRows = missing.length < expected.length;
+    startedAt = now();
+    void run()
+      .then(() => {
+        complete = !deps.coverage().needsSync;
+        deps.logger.info('index preparation ended', { elapsedMs: now() - startedAt });
+      })
+      .catch((error: unknown) => {
+        deps.logger.warn('index preparation failed', {
+          message: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        running = false;
+        endedAt = now();
+      });
+  };
+
+  const describe = ({ expected, missing, allTitles }: IndexCoverage): IndexAvailability => {
     const ready = expected.length - missing.length;
     const progress = `${ready} of ${expected.length} CFR titles ready`;
+    const other = waiting
+      ? 'Another cfr-free process is preparing this index; this one goes on when it is done. '
+      : '';
     if (running && !heldRows) {
       return {
         kind: 'preparing',
         message:
           `The regulation index is still preparing: ${progress} after ${elapsed(now() - startedAt)}. ` +
+          other +
           'This is not a search result. The first download of every title usually takes a few ' +
           'minutes. Tell the user, wait, then call this tool again.',
       };
     }
-    if (ready === 0) {
+    // A finished build is not retried, so then say only what is absent.
+    if (ready === 0 && !complete) {
       return {
         kind: 'preparing',
         message:
-          'The regulation index could not be downloaded, so there is no answer. Check the ' +
+          'The regulation index could not be downloaded, so there is no answer yet. Check the ' +
           'connection to www.ecfr.gov and the free disk space (every title needs about 2 GB), ' +
-          `then run ${updateCommand(missing, allTitles)} in a terminal: it shows the reason. ` +
-          'If the app sets CFR_INDEX_PATH, set it there too.',
+          'then call this tool again later: cfr-free retries by itself, waiting longer after ' +
+          `each failure. Running ${updateCommand(missing, allTitles)} in a terminal shows the ` +
+          'reason. If the app sets CFR_INDEX_PATH, set it there too.',
       };
     }
     return {
@@ -96,11 +172,27 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
       message:
         `INCOMPLETE INDEX: ${progress}. ` +
         (running
-          ? 'The rest are still downloading. '
-          : `The rest could not be downloaded; run ${updateCommand(missing, allTitles)} in a ` +
+          ? `The rest are still being prepared. ${other}`
+          : `The rest are not in this index; run ${updateCommand(missing, allTitles)} in a ` +
             'terminal, with CFR_INDEX_PATH set if the app sets it. ') +
         'A provision not found here may still exist. ' +
         `Titles not covered: ${missing.join(', ')}.`,
     };
+  };
+
+  const first = deps.coverage();
+  if (first.needsSync) start(first);
+  else complete = true;
+
+  return () => {
+    const coverage = deps.coverage();
+    if (!running && !coverage.needsSync) complete = true;
+    if (!running && !complete && now() - endedAt >= retryMs) {
+      retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
+      start(coverage);
+    }
+    // Stale rows are served while a refresh is owed: answers carry their own
+    // staleness flags.
+    return coverage.missing.length === 0 ? { kind: 'ready' } : describe(coverage);
   };
 }

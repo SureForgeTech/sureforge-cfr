@@ -77,14 +77,14 @@ function capProvision(body: string): { body: string; truncated: boolean } {
   return { body: cut, truncated: true };
 }
 
-/** On every tool that reads the index: set while configured titles are absent. */
+/** On every tool that reads the index: set when the answer covers only some titles. */
 const indexNoticeField = {
   indexNotice: z
     .string()
     .optional()
     .describe(
-      'present only while the index lacks some configured titles: which ones, and why a miss ' +
-        'or a single match for a citation without its title is not final',
+      'present when the index lacks titles that matter to this answer: which it holds or ' +
+        'lacks, and why a miss or a single match for a citation without its title is not final',
     ),
 };
 
@@ -1132,6 +1132,7 @@ export function registerTools(
           ...(report.warnings !== undefined
             ? { warnings: report.warnings.map((warning) => ({ ...warning })) }
             : {}),
+          ...(report.indexNotice === undefined ? {} : { indexNotice: report.indexNotice }),
         };
         return {
           content: [{ type: 'text', text: renderToolText(structuredContent) }],

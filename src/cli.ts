@@ -57,7 +57,7 @@ Usage:
                               ui <rating-card|search-bar|citation-badge|evaluator> [--framework react|html] [--write] [--list]
                               combine <ratings...> (38 C.F.R. § 4.25 VA math)
                               playground (launch instant visual developer sandbox)
-  cfr-free update [--title N|all]  Get the latest regulations (all active titles by default)
+  cfr-free update [--title N|all]  Get the latest regulations (all active titles, or your choice)
   cfr-free sync [--title N|all]  Old name for update; will be removed in ${SYNC_REMOVED_IN}
   cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
                              (to defaults to the selected title's indexed issue date)
@@ -92,7 +92,8 @@ Usage:
   cfr-free version        Show the version
 
 Environment:
-  CFR_TITLES         Titles to sync (default all active titles; or comma-separated numbers)
+  CFR_TITLES         Titles to sync (comma-separated numbers, or all; default: the titles
+                     chosen before, else all active titles)
   CFR_INDEX_PATH     SQLite index path      (default ~/.cfr-free/index.sqlite)
   CFR_MAX_AGE_DAYS   Staleness threshold    (default 7)
   CFR_AUTO_SYNC      Sync at startup: 1|0   (default 1)

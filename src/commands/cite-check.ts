@@ -1,13 +1,10 @@
 import { readFileSync, statSync } from 'node:fs';
 import type { AppConfig } from '../config.js';
 import { openDemoStore } from '../core/demo-data.js';
-import {
-  MAX_CITE_CHECK_CHARS,
-  verifyCitationsInStore,
-  type CitationVerificationReport,
-} from '../core/cite-check.js';
+import { MAX_CITE_CHECK_CHARS } from '../core/cite-check.js';
 import { ServiceError } from '../core/errors.js';
 import { PART_NUMBER_PATTERN } from '../core/part-number.js';
+import { checkCitations, type CitationCheck } from '../core/service.js';
 import { Store } from '../core/store.js';
 import type { Logger } from '../logger.js';
 import { ensureIndex } from './ensure-index.js';
@@ -24,7 +21,7 @@ export async function runCiteCheckCommand(
   config: AppConfig,
   logger: Logger,
   options: CiteCheckOptions,
-): Promise<CitationVerificationReport> {
+): Promise<CitationCheck> {
   let inputText = '';
   if (options.text !== undefined) {
     inputText = options.text;
@@ -50,7 +47,7 @@ export async function runCiteCheckCommand(
     if (options.demo !== true) {
       await ensureIndex(store, config, logger);
     }
-    return verifyCitationsInStore(store, inputText, options.title);
+    return checkCitations(store, inputText, options.title);
   } finally {
     store.close();
   }
@@ -69,7 +66,7 @@ function isPartCitation(citation: string): boolean {
 }
 
 /** Format a citation verification report as human-readable terminal text. */
-export function formatCiteCheckReport(report: CitationVerificationReport): string {
+export function formatCiteCheckReport(report: CitationCheck): string {
   const { summary, citations } = report;
   const lines: string[] = [
     `Checked ${summary.total} citation(s): ${summary.verified} verified, ${summary.missing} missing, ${summary.unindexedTitle} unindexed title, ${summary.ambiguous} ambiguous${summary.truncated ? ' (truncated at limit)' : ''}`,
@@ -96,5 +93,6 @@ export function formatCiteCheckReport(report: CitationVerificationReport): strin
       lines.push(`  [MISSING] ${item.raw} — not found in the local index`);
     }
   }
+  if (report.indexNotice !== undefined) lines.push(`warning: ${report.indexNotice}`);
   return `${lines.join('\n')}\n`;
 }

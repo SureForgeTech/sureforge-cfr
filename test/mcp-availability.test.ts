@@ -82,6 +82,8 @@ describe('MCP answers while the index is not complete', () => {
 
   it('carries the notice in the published output of every tool that reads the index', async () => {
     availability = { kind: 'partial', message: 'INCOMPLETE INDEX: not covered: 1.' };
+    // The citation check then has a notice of its own, which is kept beside this one.
+    temp.store.markTitlesChosen();
     // Listing first makes the client check each answer against its schema.
     await client.listTools();
     const calls: Array<[string, Record<string, unknown>]> = [
@@ -110,6 +112,7 @@ describe('MCP answers while the index is not complete', () => {
         { citation: '4.125', status: 'verified' },
         { citation: '99.999', status: 'missing' },
       ],
+      indexNotice: expect.stringMatching(/not covered: 1\..*holds only CFR Title 38\./),
     });
   });
 

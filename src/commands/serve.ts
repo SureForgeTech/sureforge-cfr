@@ -1,6 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { isLoopbackHost, type AppConfig, servingTitle } from '../config.js';
+import { isLoopbackHost, type AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { CommandError, EXIT } from '../exit-codes.js';
 import { CFRService } from '../core/service.js';
@@ -8,7 +8,13 @@ import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { createHttpServer, type DiskSnapshot } from '../titan/http-server.js';
 import { openDemoStore } from '../core/demo-data.js';
-import { ensureIndex, createEcfrApi, syncInWorker } from './ensure-index.js';
+import {
+  createEcfrApi,
+  currentTitles,
+  ensureIndex,
+  syncInWorker,
+  withChosenTitles,
+} from './ensure-index.js';
 import { startRefreshScheduler } from './refresh-scheduler.js';
 
 function listenErrorMessage(error: unknown, config: AppConfig): string {
@@ -65,9 +71,7 @@ export async function runServeCommand(
       freshness = 'demo';
     }
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
-      statusTitle: servingTitle(config.titles),
-      configuredTitles: config.titles,
-      followActiveCatalog: config.syncAllTitles === true,
+      expectedTitles: () => currentTitles(store, config),
       demo: options.demo === true,
     });
 
@@ -146,7 +150,7 @@ export async function runServeCommand(
                 // finding F4). The serving store is untouched: the worker
                 // commits through its own connection and this store reads
                 // live per statement.
-                await syncInWorker(config, logger);
+                await syncInWorker(withChosenTitles(store, config), logger);
               } finally {
                 // Re-stat the volume regardless of the sync outcome: capacity
                 // visibility must not hinge on sync success. probeDisk never
