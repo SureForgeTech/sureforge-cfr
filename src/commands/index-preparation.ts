@@ -155,7 +155,8 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
           'minutes. Tell the user, wait, then call this tool again.',
       };
     }
-    if (ready === 0) {
+    // A finished build is not retried, so then say only what is absent.
+    if (ready === 0 && !complete) {
       return {
         kind: 'preparing',
         message:
