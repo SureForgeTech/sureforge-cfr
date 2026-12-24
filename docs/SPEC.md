@@ -598,12 +598,15 @@ every read names the authority it answers with:
   lives in. A part no supported chapter holds — a part in no chapter of
   Title 48 at all, or one in a chapter this reader refuses by name — is a
   refusal with the one truthful wording: the part is in NEITHER SUPPORTED
-  CHAPTER. Every chapter of Title 48 that publishes an acquisition regulation
-  with a short title is in the table in `src/core/citations.ts` (29 chapters,
-  one entry each with that chapter's part range), and every name in it is
-  REFUSED BY NAME with the supported pair named; a name that is none of the
-  table's is NOT claimed about and falls through to the ordinary behaviour (an unrecognized citation on a read, a keyword
-  search with no notice, nothing in a scan). In a SCAN only an ALL-CAPS name
+  CHAPTER. Every chapter of Title 48 that publishes an agency acquisition
+  regulation is in the table in `src/core/citations.ts` (29 chapters, one
+  entry each with that chapter's part range), and every name in it is
+  REFUSED BY NAME with the supported pair named; the five that are not publish
+  an agency's own procedure or standards (chapters 17, 61 and 99) or are
+  reserved in full (chapters 51 and 53); a name that is none of the table's
+  is NOT claimed about and falls through to the ordinary behaviour (an
+  unrecognized citation on a read, a keyword search with no notice, nothing
+  in a scan). In a SCAN only an ALL-CAPS name
   is an agency's name — a document writes `FAR 52.204-21`, and `so far 4.5
 percent` is prose — while the READ path stays case-insensitive. A part
   (`FAR Part 15`) is a SCOPE: a search runs in that part of that title, and a
