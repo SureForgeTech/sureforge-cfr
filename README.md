@@ -282,6 +282,18 @@ cfr-free get 4.125 --format json --refs --cited-by
 cfr-free get 70.1 --title 32 --format text
 ```
 
+Contractors cite acquisitions the way the solicitation does — `FAR
+52.204-21`, `DFARS 252.204-7012` — so the reader takes those names too
+(`FAR` is Title 48 chapter 1, `DFARS` is Title 48 chapter 2). A name whose
+part lives in the other chapter (`FAR 252.204-7012`) is reported, not
+silently corrected, and a part (`FAR Part 15`) scopes a search to that
+part. A synced index must hold Title 48 for these to resolve:
+
+```bash
+cfr-free get "FAR 52.204-21"
+cfr-free search "FAR Part 15"
+```
+
 `cfr-free refs` reshapes the same provision into its citation graph —
 outgoing same-title and cross-title references, incoming `citedBy`,
 Structural Citation Support counts and statutory authority links — with
@@ -292,16 +304,19 @@ cfr-free refs "38 CFR 4.130"
 cfr-free refs "32 CFR 70.1" --json
 ```
 
-`cfr-free cite-check` verifies explicit (`N CFR X.Y`) and bare (`§ X.Y`)
-citations in a file or `--text` (provide exactly one) against the local index. Each citation is
-reported as verified, missing, in an unindexed title, or ambiguous; text
-over 200 000 characters is refused, and extraction stops at 100 unique
-citations with `truncated: true` in the report. The CLI exits 1 when any
-citation is missing or ambiguous:
+`cfr-free cite-check` verifies explicit (`N CFR X.Y`), bare (`§ X.Y`) and
+agency-supplement (`FAR 52.204-21`) citations in a file or `--text`
+(provide exactly one) against the local index. Each citation is
+reported as verified, missing, in an unindexed title, or ambiguous; a form
+whose prefix and part disagree is reported as a mismatch and never
+verified; text over 200 000 characters is refused, and extraction stops at
+100 unique citations with `truncated: true` in the report. The CLI exits 1
+when any citation is missing or ambiguous or a form was refused:
 
 ```bash
 cfr-free cite-check notes.md
 cfr-free cite-check --text "See 38 CFR 4.130 and 28 CFR 16.3."
+cfr-free cite-check --text "Offerors shall comply with FAR 52.204-21 and DFARS 252.204-7012 (MAY 2024)."
 cfr-free cite-check notes.md --json --title 38
 ```
 

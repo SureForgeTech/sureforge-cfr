@@ -275,7 +275,7 @@ paths:
       summary: Full-text search over the local index
       responses:
         '200':
-          description: 'Ranked hits plus the index freshness envelope; a query that is itself an in-scope citation (4.130, 38 CFR 4.16) is pinned first on page 1. `title` selects the CFR title the search runs in (`all` is the default and searches every stored title, and every hit then carries the title it belongs to). Cache-Control: public, max-age=300.'
+          description: "Ranked hits plus the index freshness envelope; a query that is itself an in-scope citation (4.130, 38 CFR 4.16) is pinned first on page 1. A query that names an agency-supplement PART (`FAR Part 15`) scopes the search to that part of that title, and the part's own provisions are the candidate set. `title` selects the CFR title the search runs in (`all` is the default and searches every stored title, and every hit then carries the title it belongs to). Cache-Control: public, max-age=300."
           headers:
             ETag:
               description: 'Strong validator over the response payload — a quoted sha256 of the exact response bytes ("sha256-<hex>", src/titan/http-server.ts#etagFor). Send it back as If-None-Match to revalidate.'
@@ -386,7 +386,7 @@ paths:
       summary: Full text of one section or appendix
       responses:
         '200':
-          description: 'Markdown + text + metadata + cross-references, and the CFR title the provision belongs to. With no title in the request or citation text, a unique indexed match is returned; ambiguous citations return 400 invalid_input with the matching authorities. A miss returns 404 not_found; part-scoped candidates may add title=N guidance when sibling records exist for the citation. Cache-Control: public, max-age=3600.'
+          description: 'Markdown + text + metadata + cross-references, and the CFR title the provision belongs to. With no title in the request or citation text, a unique indexed match is returned; ambiguous citations return 400 invalid_input with the matching authorities. The citation may be an agency-supplement name (`FAR 52.204-21`, `DFARS clause 252.204-7012`), which names its own title: a prefix that disagrees with the part it cites is refused with the reason (400 invalid_input, never corrected), a supplement outside that table is refused by name, and a part (`FAR Part 15`) is refused as a part rather than read as a section. A miss returns 404 not_found; part-scoped candidates may add title=N guidance when sibling records exist for the citation. Cache-Control: public, max-age=3600.'
           headers:
             ETag:
               description: 'Strong validator over the response payload — a quoted sha256 of the exact response bytes ("sha256-<hex>", src/titan/http-server.ts#etagFor). Send it back as If-None-Match to revalidate.'

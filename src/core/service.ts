@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
-import { normalizeCitation, normalizeTitledCitation, upstreamCitation } from './citations.js';
+import {
+  normalizeCitation,
+  normalizeTitledCitation,
+  parseAgencyCitation,
+  upstreamCitation,
+  type AgencyCitation,
+} from './citations.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
 import { extractCrossTitleReferences, extractReferences } from './references.js';
 import { verifyCitationsInStore, type CitationVerificationReport } from './cite-check.js';
@@ -27,7 +33,14 @@ import {
   type QueryTerm,
   visibleMatches,
 } from './query.js';
-import { DEFAULT_TITLE, Store, type SearchHit, type SectionRow, type TitleScope } from './store.js';
+import {
+  DEFAULT_TITLE,
+  Store,
+  type SearchHit,
+  type SearchOutcome,
+  type SectionRow,
+  type TitleScope,
+} from './store.js';
 
 /**
  * Application facade shared by the MCP server and the HTTP API. All input
@@ -644,8 +657,27 @@ function stripParagraphSuffix(query: string): string {
  * A citation, with the CFR title it NAMES when it names one.
  *
  * `32 CFR § 70.1` names Title 32; `4.125` uses the request's scope.
+ *
+ * `part` is the third kind: an agency supplement's part (`FAR Part 15`)
+ * names a PART of a title — a scope, not a provision. It is carried here
+ * so that no consumer can mistake it for a section and look it up as one.
+ *
+ * The kinds are a DISCRIMINATED union: a consumer that has ruled the part
+ * kind out hands the citation on without re-checking the kind at every
+ * step, and the compiler holds it to that.
  */
-interface ResolvedCitation {
+type ResolvedCitation =
+  | { readonly kind: 'section'; readonly citation: string; readonly title: number | undefined }
+  | { readonly kind: 'appendix'; readonly citation: string; readonly title: number | undefined }
+  | { readonly kind: 'part'; readonly citation: string; readonly title: number };
+
+/**
+ * A citation that names a PROVISION — a section or an appendix.
+ *
+ * The pin machinery works on provisions only: a part has no row to pin,
+ * so it is a different shape and says so.
+ */
+interface ProvisionCitation {
   readonly kind: 'section' | 'appendix';
   readonly citation: string;
   readonly title: number | undefined;
@@ -662,6 +694,64 @@ function parseCitation(input: string): ResolvedCitation | null {
   if (titled !== null) return titled;
   const plain = normalizeCitation(input);
   return plain === null ? null : { ...plain, title: undefined };
+}
+
+/**
+ * The title a search runs in.
+ *
+ * A PART citation names the part the search runs in: `FAR Part 15` searches
+ * Title 48 part 15. The part's OWN title wins over `all` — a part number
+ * names a part of ONE title, and searching every title for "part 15" would
+ * blend two authorities into one unlabeled list. An explicit title wins over
+ * the citation's own, and the conflict between the two is reported in
+ * `notice`.
+ */
+function searchScope(
+  title: number | 'all' | undefined,
+  citedTitle: number | undefined,
+  citedPart: string | undefined,
+): TitleScope {
+  if (citedPart === undefined) return title ?? 'all';
+  if (title !== undefined && title !== 'all') return title;
+  return citedTitle ?? 'all';
+}
+
+/**
+ * The title a PART search runs in.
+ *
+ * A part belongs to ONE title, so the part's own title answers the scope:
+ * `all` would blend Title 38's part 15 with Title 48's. An explicit title
+ * still wins, and the conflict between the two is reported in `notice`.
+ */
+function partSearchScope(title: number | 'all' | undefined, citedTitle: number): number {
+  if (title !== undefined && title !== 'all') return title;
+  return citedTitle;
+}
+
+/**
+ * The notice for a citation whose title is outside the search scope.
+ *
+ * The scope the caller asked for wins; the notice says which title the
+ * citation names, so the reader can ask for it.
+ */
+function scopeNoticeFor(scope: TitleScope, citedTitle: number | undefined): string | null {
+  if (scope === 'all' || citedTitle === undefined || citedTitle === scope) return null;
+  return `The citation names Title ${citedTitle}, outside the Title ${scope} search scope. Pass title=${citedTitle} to search that title.`;
+}
+
+/**
+ * The notice for a part citation whose part is outside the search scope.
+ *
+ * The part the caller asked for wins; the notice says which part the
+ * citation names, so the reader can ask for it.
+ */
+function partScopeNotice(
+  requested: string | undefined,
+  partCitation: ResolvedCitation | null,
+): string | null {
+  if (requested === undefined || partCitation === null || partCitation.kind !== 'part') return null;
+  if (requested === partCitation.citation) return null;
+  return `The citation names part ${partCitation.citation} of Title ${partCitation.title}, outside the part ${requested} search scope. Pass part=${partCitation.citation} to search that part.`;
 }
 
 /** First sentence(s) of a section's text, capped at ~200 chars on a boundary. */
@@ -765,19 +855,41 @@ export class CFRService {
 
   private searchIndexed(input: SearchInput): SearchResponse {
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
-    const scope: TitleScope = title ?? 'all';
     const now = Date.now();
-    const outcome = this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
     const citation = parseCitation(stripParagraphSuffix(query));
     const citedTitle = citation?.title;
-    const scopeNotice =
-      scope !== 'all' && citedTitle !== undefined && citedTitle !== scope
-        ? `The citation names Title ${citedTitle}, outside the Title ${scope} search scope. Pass title=${citedTitle} to search that title.`
-        : null;
+    // A PART citation names the part the search runs in: `FAR Part 15`
+    // searches Title 48 part 15. An explicit scope wins over the citation's
+    // own, and a conflict between the two is reported in the notice.
+    const partCitation = citation?.kind === 'part' ? citation : null;
+    const scope: TitleScope = searchScope(title, citedTitle, partCitation?.citation);
+    const effectivePart = part ?? partCitation?.citation;
+    const scopeNotice = scopeNoticeFor(scope, citedTitle);
+    const partNotice = partScopeNotice(part, partCitation);
+    const outcome =
+      partCitation === null
+        ? this.store.search({
+            query,
+            page,
+            perPage,
+            part: effectivePart,
+            kind,
+            chapter,
+            title: scope,
+          })
+        : this.partCandidates(
+            query,
+            partSearchScope(title, partCitation.title),
+            effectivePart ?? partCitation.citation,
+            kind,
+            chapter,
+            page,
+            perPage,
+          );
     const pins =
-      citation === null || scopeNotice !== null
+      citation === null || scopeNotice !== null || citation.kind === 'part'
         ? []
-        : this.directHits(query, citation, { part, kind, chapter }, scope, now);
+        : this.directHits(query, citation, { part: effectivePart, kind, chapter }, scope, now);
 
     let hits = outcome.hits.map((hit) => this.presentHit(hit, false, now));
     let total = outcome.total;
@@ -806,11 +918,57 @@ export class CFRService {
       matchMode: outcome.matchMode,
       hits,
       ...freshness,
-      notice: [freshness.notice, scopeNotice].filter(Boolean).join('. ') || null,
+      notice: [freshness.notice, scopeNotice, partNotice].filter(Boolean).join('. ') || null,
       demo: this.demo,
       matchedTerms: groundingTerms.matchedTerms,
       unmatchedTerms: groundingTerms.unmatchedTerms,
     };
+  }
+
+  /**
+   * The candidate set for a search that NAMES A PART.
+   *
+   * A part is a SCOPE, not a keyword: the words "FAR Part 15" match
+   * whichever provisions happen to spell them, so the part's own provisions
+   * are the candidate set — the search answers the part the caller named.
+   * The rows are the part's, so they are ordered by citation (the index's
+   * own order) and the count is the part's size.
+   */
+  private partCandidates(
+    query: string,
+    scope: number,
+    part: string,
+    kind: 'section' | 'appendix' | undefined,
+    chapter: string | undefined,
+    page: number,
+    perPage: number,
+  ): SearchOutcome {
+    const terms = queryTerms(query, scope);
+    const rows = this.store
+      .sectionsInPart(scope, part)
+      .filter((row) => kind === undefined || row.kind === kind)
+      .filter((row) => chapter === undefined || row.chapter === chapter);
+    const offset = (Math.max(1, page) - 1) * perPage;
+    const hits = rows.slice(offset, offset + perPage).map((row) => {
+      const snippet = excerpt(row.text);
+      return {
+        title: row.title,
+        citation: row.citation,
+        kind: row.kind,
+        heading: row.heading,
+        part: row.part,
+        path: row.path,
+        snippet,
+        issueDate: row.issueDate,
+        score: 0,
+        matches: visibleMatches(terms, {
+          citation: row.citation,
+          heading: row.heading,
+          snippet,
+        }),
+      };
+    });
+    return { hits, total: rows.length, page, perPage, matchMode: 'or' };
   }
 
   /**
@@ -828,7 +986,7 @@ export class CFRService {
    */
   private directHits(
     query: string,
-    normalized: ResolvedCitation,
+    normalized: ProvisionCitation,
     filters: {
       readonly part: string | undefined;
       readonly kind: 'section' | 'appendix' | undefined;
@@ -1039,6 +1197,12 @@ export class CFRService {
   ): SectionDetail {
     const parsed = citationInputSchema.safeParse(citationInput);
     if (!parsed.success) toServiceError(parsed.error, CITATION_HINTS);
+    // An agency supplement is read FIRST: `FAR 52.204-21` names a Title 48
+    // provision, and the supplement layer is the only reader that knows
+    // which title the name stands for — and the only one that can say WHY a
+    // supplement form does not resolve.
+    const agency = parseAgencyCitation(parsed.data);
+    if (agency !== null) return this.readAgencySection(agency, titleInput);
     const normalized = parseCitation(parsed.data);
     if (normalized === null) {
       // The strict grammar exists to keep search-pin heuristics honest. A
@@ -1065,8 +1229,73 @@ export class CFRService {
       );
     }
     const scope = requested === undefined ? normalized.title : requested;
+    if (normalized.kind === 'part') {
+      // A part is not a provision: the agency read above takes those, so
+      // this branch is unreachable — but the type allows it, and a part must
+      // never reach the store as a section.
+      throw new ServiceError(
+        `Title ${normalized.title} part ${normalized.citation} is not a section — search that part instead`,
+        'invalid_input',
+      );
+    }
     const row = this.resolveSection(normalized.citation, normalized.kind, scope);
     return this.sectionDetail(row);
+  }
+
+  /**
+   * Read a provision an agency supplement names.
+   *
+   * The supplement's name stands for a TITLE (`FAR` is Title 48 chapter 1),
+   * so the read settles the authority itself; the caller's `title` still
+   * wins, and a conflict between the two is the same error every other
+   * titled citation raises.
+   *
+   * A REFUSAL is reported as the reader's mistake, with the supplement's own
+   * message: the prefix and the cited part disagree, or the supplement is
+   * not one this reader supports. Neither is answered as "unrecognized
+   * citation" — that would hide a form the reader recognized and refused.
+   */
+  private readAgencySection(
+    agency: AgencyCitation,
+    titleInput: number | string | undefined,
+  ): SectionDetail {
+    if (!agency.ok) throw new ServiceError(agency.message, 'invalid_input');
+    const requested = this.parseTitle(titleInput);
+    if (requested !== undefined && requested !== 'all' && requested !== agency.title) {
+      throw new ServiceError(
+        `the citation names Title ${agency.title} but the read asked for Title ${requested} — ` +
+          'name one title',
+        'invalid_input',
+      );
+    }
+    if (agency.kind === 'part')
+      throw new ServiceError(this.partReadMessage(agency), 'invalid_input');
+    const row = this.resolveSection(agency.citation, 'section', agency.title);
+    return this.sectionDetail(row);
+  }
+
+  /**
+   * The answer for a read that names a PART.
+   *
+   * The index stores provisions, not part text, so a part read has no row
+   * to return. It is not garbage, though: the form was recognized, the part
+   * was identified, and the surfaces that CAN list a part's provisions are
+   * named — so the reader is told where the part is instead of being told
+   * the citation was not recognized.
+   */
+  private partReadMessage(agency: Extract<AgencyCitation, { readonly ok: true }>): string {
+    const part = agency.citation;
+    const held = this.store.listParts(agency.title).find((entry) => entry.part === part);
+    const state =
+      held === undefined
+        ? 'this index does not hold that part'
+        : `this index holds it (${held.sections} section(s), ${held.appendices} appendix/appendices)`;
+    return (
+      `${agency.supplement} Part ${part} names Title ${agency.title} part ${part}, not a section — ` +
+      `the index stores provisions, not part text, and ${state}. Read the part's provisions with a ` +
+      `search scoped to it (cfr-free search --title ${agency.title} --part ${part}) or list the ` +
+      "title's parts (MCP list_parts)."
+    );
   }
 
   /**

@@ -1425,6 +1425,30 @@ export class Store {
   }
 
   /**
+   * The provisions of ONE part of ONE title, in citation order.
+   *
+   * WHY A PART LISTING EXISTS. An agency supplement names parts
+   * (`FAR Part 15`), and a part is a SCOPE, not a row: the index stores
+   * sections and appendices, so a search that names a part answers with the
+   * part's provisions rather than with keyword noise from the words "FAR"
+   * and "Part".
+   *
+   * The part number is a BOUND value, never SQL text, and the rows are
+   * scoped to ONE title: a part number means different parts in different
+   * titles, so an unscoped listing would blend two authorities.
+   */
+  sectionsInPart(title: number, part: string): SectionRow[] {
+    const rows = this.stmt(
+      `
+      SELECT * FROM sections
+      WHERE title = ? AND part = ?
+      ORDER BY citation
+    `,
+    ).all(title, part) as Record<string, unknown>[];
+    return rows.map(toSectionRow);
+  }
+
+  /**
    * Write a consistent snapshot of the index (including WAL content) to
    * `target` via `VACUUM INTO`. The target must not already exist.
    */

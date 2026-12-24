@@ -338,6 +338,44 @@ function deriveRedline(
  *   and both dates).
  * @throws {SyncError} when either date parses to zero sections.
  */
+/**
+ * The provision a redline names, and the title it is read from.
+ *
+ * A PART is a scope, not a provision: the redline compares two revisions of
+ * ONE provision, so a part has nothing to compare. The title the citation
+ * names settles the authority, and a title the caller asked for that
+ * disagrees with it is refused.
+ *
+ * @throws {ServiceError} `invalid_input` for a part, a title conflict, or a
+ *   citation that is not one.
+ */
+function redlineTarget(
+  citation: string,
+  title: number | undefined,
+): { readonly target: ParsedCitation; readonly title: number } {
+  const titled = normalizeTitledCitation(citation);
+  if (titled !== null && titled.kind === 'part') {
+    throw new ServiceError(
+      `Title ${titled.title} part ${titled.citation} is not a provision — the redline compares one section`,
+      'invalid_input',
+    );
+  }
+  if (titled !== null && title !== undefined && titled.title !== title) {
+    throw new ServiceError(
+      `citation names Title ${titled.title} but title=${title} was requested — pass one title`,
+      'invalid_input',
+    );
+  }
+  const target = titled ?? normalizeCitation(citation);
+  if (target === null) {
+    throw new ServiceError(
+      `unrecognized citation: ${JSON.stringify(citation)} (expected e.g. "4.125" or "38 CFR 4.125")`,
+      'invalid_input',
+    );
+  }
+  return { target, title: title ?? titled?.title ?? DEFAULT_TITLE };
+}
+
 export async function redlineSection(
   deps: { readonly ecfr: EcfrApi; readonly logger: Logger },
   fromDate: string,
@@ -356,21 +394,7 @@ export async function redlineSection(
       'invalid_input',
     );
   }
-  const titled = normalizeTitledCitation(citation);
-  if (titled !== null && title !== undefined && titled.title !== title) {
-    throw new ServiceError(
-      `citation names Title ${titled.title} but title=${title} was requested — pass one title`,
-      'invalid_input',
-    );
-  }
-  const target = titled ?? normalizeCitation(citation);
-  if (target === null) {
-    throw new ServiceError(
-      `unrecognized citation: ${JSON.stringify(citation)} (expected e.g. "4.125" or "38 CFR 4.125")`,
-      'invalid_input',
-    );
-  }
-  const effectiveTitle = title ?? titled?.title ?? DEFAULT_TITLE;
+  const { target, title: effectiveTitle } = redlineTarget(citation, title);
   const { ecfr, logger } = deps;
 
   // Two parallel GETs on an HttpClient that keeps all request state

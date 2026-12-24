@@ -61,10 +61,20 @@ export function formatCiteCheckReport(report: CitationVerificationReport): strin
   const lines: string[] = [
     `Checked ${summary.total} citation(s): ${summary.verified} verified, ${summary.missing} missing, ${summary.unindexedTitle} unindexed title, ${summary.ambiguous} ambiguous${summary.truncated ? ' (truncated at limit)' : ''}`,
   ];
+  // The REFUSALS come before the citations: a form whose prefix and part
+  // disagree is the document's own defect, and it is the one thing in the
+  // report that no index can settle.
+  for (const warning of report.warnings ?? []) {
+    lines.push(`  [MISMATCH] ${warning.raw} — ${warning.message}`);
+  }
   for (const item of citations) {
     if (item.status === 'verified') {
+      // A PART carries no heading here (the part list holds counts, not
+      // titles), so the line says what it knows — the part and its issue
+      // date — instead of leaving a dangling dash.
+      const heading = item.heading === null ? '' : ` — ${item.heading}`;
       lines.push(
-        `  [OK] ${item.title} CFR ${item.citation} — ${item.heading ?? ''} (as of ${item.issueDate ?? 'unknown'})`,
+        `  [OK] ${item.title} CFR ${item.citation}${heading} (as of ${item.issueDate ?? 'unknown'})`,
       );
     } else if (item.status === 'ambiguous') {
       lines.push(`  [AMBIGUOUS] ${item.raw} — candidates: ${(item.candidates ?? []).join(', ')}`);

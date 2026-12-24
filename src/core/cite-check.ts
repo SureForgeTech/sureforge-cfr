@@ -1,6 +1,13 @@
 import { ServiceError } from './errors.js';
 import type { SectionRow, Store } from './store.js';
-import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
+import { agencyChapter } from './citations.js';
+import { DEFAULT_TITLE } from './titles.js';
+import {
+  datedPartSourceUrlFor,
+  datedSourceUrlFor,
+  partSourceUrlFor,
+  sourceUrlFor,
+} from './urls.js';
 
 /** Maximum input size accepted for offline citation verification. */
 export const MAX_CITE_CHECK_CHARS = 200_000;
@@ -18,6 +25,36 @@ const SECTION_SIGN_RE = new RegExp(
   'gi',
 );
 
+/**
+ * The agency-supplement forms: `FAR 52.204-21`, `DFARS clause 252.204-7012`.
+ *
+ * WHY A SEPARATE PATTERN. The prefix of an agency form is a NAME (`FAR`),
+ * not a title number, so the `N CFR` pattern cannot see it at all — and the
+ * scan's own rules are what make a contractor's sentence readable: the
+ * prefix may be written once for a list (`FAR 52.204-21, 52.212-5`), a
+ * `clause` keyword may sit between the prefix and the number, and a `§`
+ * may follow the prefix.
+ *
+ * The pattern is FLAT and bounded: a fixed alternation, one optional
+ * keyword, and a bounded list of items — so it cannot backtrack into a
+ * pathological shape.
+ */
+const AGENCY_SECTION_RE = new RegExp(
+  String.raw`\b(?:DFARS|FAR)\s+(?:clauses?\s+)?(?:§\s*)?${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*`,
+  'gi',
+);
+
+/**
+ * The part forms: `FAR Part 15`, `DFARS Parts 252, 253`.
+ *
+ * The `part` keyword is REQUIRED here: a bare `FAR 15` is not a part form,
+ * and reading one as a part would turn a stray number into a citation.
+ */
+const AGENCY_PART_RE = new RegExp(
+  String.raw`\b(?:DFARS|FAR)\s+parts?\s+\d{1,4}(?:\s*,\s*\d{1,4})*`,
+  'gi',
+);
+
 export type CitationStatus = 'verified' | 'missing' | 'unindexed_title' | 'ambiguous';
 
 export interface VerifiedCitation {
@@ -32,6 +69,22 @@ export interface VerifiedCitation {
   readonly candidates?: ReadonlyArray<string>;
 }
 
+/**
+ * A form the scan REFUSED — a prefix that disagrees with the part it
+ * cites.
+ *
+ * A refusal is not a citation and not a status: `FAR 252.204-7012` names a
+ * part that lives in DFARS' chapter, so it is neither verified nor
+ * missing — it is WRONG, and it is reported as such. Silently correcting
+ * it to the DFARS form would answer a question nobody asked.
+ */
+export interface CitationWarning {
+  /** The form as the text wrote it. */
+  readonly raw: string;
+  /** Why the form does not resolve. */
+  readonly message: string;
+}
+
 export interface CitationVerificationReport {
   readonly summary: {
     readonly total: number;
@@ -42,12 +95,26 @@ export interface CitationVerificationReport {
     readonly truncated: boolean;
   };
   readonly citations: ReadonlyArray<VerifiedCitation>;
+  /**
+   * The forms the scan refused.
+   *
+   * Present ONLY when there is one: a report with no refusal carries no
+   * `warnings` key at all, so a caller can tell "nothing was refused" from
+   * "nothing was checked" without reading an empty list.
+   */
+  readonly warnings?: ReadonlyArray<CitationWarning>;
 }
 
 interface ExtractedItem {
   readonly raw: string;
   readonly title: number | null;
   readonly citation: string;
+  /**
+   * `'part'` when the item names a PART rather than a provision; absent
+   * for every section item, so the item shape a caller already reads is
+   * unchanged.
+   */
+  readonly kind?: 'part';
 }
 
 interface PositionedItem {
@@ -103,16 +170,111 @@ function collectBareCitations(
 }
 
 /**
- * Extract explicit (`N CFR X.Y`) and bare (`§ X.Y`) CFR citations from text,
- * deduplicated in first-seen order without double-counting `N CFR § X.Y`.
+ * The agency-supplement forms in a text: `FAR 52.204-21`,
+ * `DFARS clause 252.204-7012`, `FAR Part 15`.
+ *
+ * WHY THE SUPPLEMENT LAYER DECIDES. The chapter a provision belongs to is
+ * decided by its part, so a prefix that disagrees with the part it cites is
+ * a REFUSAL — reported, never verified and never corrected to the
+ * supplement the part actually lives in. The reader of the text is told
+ * what disagrees, because the document under review is the thing that has
+ * to change.
+ *
+ * Only the tabled supplements are scanned: a name this reader does not
+ * support is not a citation it can verify, and reporting it as one would
+ * be a guess. The refusal for such a name belongs to the READ path, where
+ * the reader typed it.
+ */
+function collectAgencyCitations(text: string): {
+  readonly spans: Array<{ start: number; end: number }>;
+  readonly matches: PositionedItem[];
+  readonly warnings: CitationWarning[];
+} {
+  const spans: Array<{ start: number; end: number }> = [];
+  const matches: PositionedItem[] = [];
+  const warnings: CitationWarning[] = [];
+  AGENCY_SECTION_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = AGENCY_SECTION_RE.exec(text)) !== null) {
+    const matched = match[0];
+    spans.push({ start: match.index, end: match.index + matched.length });
+    // The name is the word before the first space and the items are what
+    // follows it: the pattern puts the name first, and a name has no space
+    // in it.
+    const prefix = matched.slice(0, matched.indexOf(' ')).toUpperCase();
+    const list = matched
+      .slice(prefix.length + 1)
+      .replace(/^clauses?\s+/i, '')
+      .replace(/^§\s*/, '')
+      .trim();
+    for (const part of list.split(',')) {
+      const cite = part.trim().toLowerCase();
+      // The pattern already matched the item's shape, so the rule is asked
+      // about the PART it names: the chapter a provision belongs to is
+      // decided by its part.
+      const answer = agencyChapter(prefix, Number.parseInt(cite, 10), `${prefix} ${cite}`);
+      if (!answer.ok) {
+        warnings.push({ raw: `${prefix} ${cite}`, message: answer.message });
+        continue;
+      }
+      matches.push({
+        pos: match.index,
+        item: {
+          raw: `${prefix} ${cite}`,
+          title: answer.supplement.title,
+          citation: cite,
+        },
+      });
+    }
+  }
+  AGENCY_PART_RE.lastIndex = 0;
+  while ((match = AGENCY_PART_RE.exec(text)) !== null) {
+    const matched = match[0];
+    spans.push({ start: match.index, end: match.index + matched.length });
+    const prefix = matched.slice(0, matched.indexOf(' ')).toUpperCase();
+    const list = matched
+      .slice(prefix.length + 1)
+      .replace(/^parts?\s+/i, '')
+      .trim();
+    for (const part of list.split(',')) {
+      const number = part.trim();
+      const answer = agencyChapter(prefix, Number.parseInt(number, 10), `${prefix} Part ${number}`);
+      if (!answer.ok) {
+        warnings.push({ raw: `${prefix} Part ${number}`, message: answer.message });
+        continue;
+      }
+      matches.push({
+        pos: match.index,
+        item: {
+          raw: `${prefix} Part ${number}`,
+          title: answer.supplement.title,
+          citation: number,
+          kind: 'part',
+        },
+      });
+    }
+  }
+  return { spans, matches, warnings };
+}
+
+/**
+ * Extract explicit (`N CFR X.Y`), bare (`§ X.Y`) and agency-supplement
+ * (`FAR 52.204-21`) citations from text, deduplicated in first-seen order
+ * without double-counting `N CFR § X.Y`.
+ *
+ * The refusals — a prefix that disagrees with the part it cites — are
+ * reported alongside the citations: they are not citations, and they are
+ * not missing provisions either.
  */
 export function extractAllCitations(text: string): {
   readonly items: ExtractedItem[];
   readonly truncated: boolean;
+  readonly warnings: ReadonlyArray<CitationWarning>;
 } {
   const { spans, matches: titled } = collectTitledCitations(text);
-  const bare = collectBareCitations(text, spans);
-  const combined = [...titled, ...bare].sort((a, b) => a.pos - b.pos);
+  const agency = collectAgencyCitations(text);
+  const bare = collectBareCitations(text, [...spans, ...agency.spans]);
+  const combined = [...titled, ...agency.matches, ...bare].sort((a, b) => a.pos - b.pos);
   const seen = new Set<string>();
   const items: ExtractedItem[] = [];
   let truncated = false;
@@ -126,7 +288,7 @@ export function extractAllCitations(text: string): {
     }
     items.push(entry.item);
   }
-  return { items, truncated };
+  return { items, truncated, warnings: agency.warnings };
 }
 
 function verifiedEntry(raw: string, row: SectionRow): VerifiedCitation {
@@ -222,6 +384,64 @@ function verifyBareItem(store: Store, item: ExtractedItem): VerifiedCitation {
   };
 }
 
+/**
+ * The issue date the index holds for the title a part belongs to.
+ *
+ * A part belongs to a supplement's title — Title 48 — whose issue date
+ * lives under the per-title key `title.<N>.issue_date` (the service reads
+ * the same key, beside Title 38's legacy unprefixed one).
+ */
+function titleIssueDate(store: Store, title: number): string | null {
+  return store.getMeta(`title.${title}.issue_date`);
+}
+
+/**
+ * Verify a citation that names a PART.
+ *
+ * A part is verified against the index's PARTS — the store's part list —
+ * because a part has no row of its own: the index stores provisions, and
+ * the part is the scope they sit in.
+ *
+ * The permalink is the part's own page (`/current/title-48/part-15`), never
+ * a section-shaped URL: a `section-` URL for a part would answer 404, or
+ * worse, name a different provision than the one being discussed. The
+ * heading is null because the part list carries COUNTS, not titles — the
+ * structure tree holds the titles, and a null heading says "not known here"
+ * rather than inventing one.
+ */
+function verifyPartItem(
+  store: Store,
+  indexedTitles: ReadonlySet<number>,
+  item: ExtractedItem,
+): VerifiedCitation {
+  const title = item.title ?? DEFAULT_TITLE;
+  const held = store.listParts(title).find((entry) => entry.part === item.citation);
+  const issueDate = titleIssueDate(store, title);
+  if (held !== undefined) {
+    return {
+      raw: item.raw,
+      title,
+      citation: item.citation,
+      status: 'verified',
+      heading: null,
+      issueDate,
+      sourceUrl: partSourceUrlFor(item.citation, title),
+      sourceUrlAtIndexDate:
+        issueDate === null ? null : datedPartSourceUrlFor(item.citation, issueDate, title),
+    };
+  }
+  return {
+    raw: item.raw,
+    title,
+    citation: item.citation,
+    status: indexedTitles.has(title) ? 'missing' : 'unindexed_title',
+    heading: null,
+    issueDate: null,
+    sourceUrl: null,
+    sourceUrlAtIndexDate: null,
+  };
+}
+
 /** Verify every CFR citation found in `text` against the local offline store. */
 export function verifyCitationsInStore(
   store: Store,
@@ -242,8 +462,9 @@ export function verifyCitationsInStore(
   }
 
   const indexedTitles = new Set(store.indexedTitles());
-  const { items, truncated } = extractAllCitations(text);
+  const { items, truncated, warnings } = extractAllCitations(text);
   const citations = items.map((item) => {
+    if (item.kind === 'part') return verifyPartItem(store, indexedTitles, item);
     const targetTitle = item.title ?? defaultTitle ?? null;
     return targetTitle !== null
       ? verifyTitledItem(store, indexedTitles, item, targetTitle)
@@ -263,5 +484,8 @@ export function verifyCitationsInStore(
       truncated,
     },
     citations,
+    // The refusals are not citations, so they are not counted as ones —
+    // they are reported beside them.
+    ...(warnings.length > 0 ? { warnings } : {}),
   };
 }
