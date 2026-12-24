@@ -90,6 +90,11 @@ export function datedSourceUrlFor(
  * or worse, a reader would be handed a link to a different provision than
  * the one being discussed. The part's own shape is `part-<number>`.
  *
+ * The shape is verified against the live site: `…/current/title-48/part-15`
+ * serves the part's own page, headed "48 CFR Part 15 — Contracting by
+ * Negotiation (FAR Part 15)" (checked on ecfr.gov on 2026-12-23; the page
+ * was current as of 2026-12-22).
+ *
  * The part number is bound as a value, never as text the caller controls:
  * it is a number the index holds.
  */

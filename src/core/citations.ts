@@ -180,6 +180,18 @@ export interface AgencySupplement {
   readonly firstPart: number;
   /** The last part number on this supplement's side of the title. */
   readonly lastPart: number;
+  /**
+   * The first part number the chapter HOLDS, as eCFR numbers them: chapter
+   * 1 holds 1-99 (54-99 is a reserved range) and chapter 2 holds 200-299
+   * (254-269 and 271-299 are reserved ranges). The chapters are not
+   * contiguous — parts 100-199 hold no parts at all (live eCFR title-48
+   * hierarchy, read 2026-12-23, current as of 2026-12-22) — so a part
+   * outside every chapter's range is in NO chapter, and a message that
+   * named one would be false.
+   */
+  readonly heldFirstPart: number;
+  /** The last part number the chapter holds (see above). */
+  readonly heldLastPart: number;
 }
 
 /**
@@ -189,8 +201,24 @@ export interface AgencySupplement {
  * chapter and its part range — never by a rule that guesses a chapter.
  */
 export const AGENCY_SUPPLEMENTS: readonly AgencySupplement[] = [
-  { name: 'FAR', title: 48, chapter: 1, firstPart: 1, lastPart: 199 },
-  { name: 'DFARS', title: 48, chapter: 2, firstPart: 200, lastPart: 299 },
+  {
+    name: 'FAR',
+    title: 48,
+    chapter: 1,
+    firstPart: 1,
+    lastPart: 199,
+    heldFirstPart: 1,
+    heldLastPart: 99,
+  },
+  {
+    name: 'DFARS',
+    title: 48,
+    chapter: 2,
+    firstPart: 200,
+    lastPart: 299,
+    heldFirstPart: 200,
+    heldLastPart: 299,
+  },
 ];
 
 /**
@@ -221,26 +249,36 @@ export const AGENCY_SUPPLEMENTS: readonly AgencySupplement[] = [
  *    6 (parts 600-699);
  *  - `VAAR` — Department of Veterans Affairs Acquisition Regulation, Title
  *    48 chapter 8 (parts 800-899);
+ *  - `DEAR` — Department of Energy Acquisition Regulation, Title 48 chapter 9
+ *    (parts 900-999);
  *  - `NSF` — National Science Foundation Acquisition Regulation, Title 48
  *    chapter 25 (parts 2500-2599);
  *  - `NFS` — NASA's acquisition supplement, the NASA FAR Supplement, Title
  *    48 chapter 18 (parts 1800-1899);
+ *  - `HSAR` — Homeland Security Acquisition Regulation, Title 48 chapter 30
+ *    (parts 3000-3099; the acronym is in the chapter's own eCFR label);
  *  - `EPAAR` — Environmental Protection Agency Acquisition Regulation, Title
  *    48 chapter 15 (parts 1500-1599).
  *
  * A name is added here only when it is a real regulation: a wrong name is a
- * false claim in a public repository. A name that is NOT here is not a
- * supplement — in particular `SFAR`, which the CFR uses for Title 14's
- * Special Federal AVIATION Regulations (14 CFR part 91), is not an
- * acquisition regulation and is not on this list.
+ * false claim in a public repository. The list is EXTENDED BY EVIDENCE and
+ * is not exhaustive: a real acquisition regulation that is not on it is not
+ * CLAIMED about — the reader falls back to its ordinary behaviour (an
+ * unrecognized citation on a read, a keyword search with no notice, nothing
+ * in a scan) rather than calling a name it does not know a supplement.
+ * `SFAR` is not on it, and for a reason: the CFR uses that name for Title
+ * 14's Special Federal AVIATION Regulations (14 CFR part 91), not for an
+ * acquisition regulation.
  */
 export const UNSUPPORTED_AGENCY_SUPPLEMENTS: readonly string[] = [
   'GSAR',
   'HHSAR',
   'DOSAR',
   'VAAR',
+  'DEAR',
   'NSF',
   'NFS',
+  'HSAR',
   'EPAAR',
 ];
 
@@ -372,6 +410,39 @@ function parseAgencyBody(
 }
 
 /**
+ * Where a cited part LIVES, in the eCFR's own numbering.
+ *
+ * THE RULE AND THE HIERARCHY ARE TWO FACTS. The rule decides which SIDE of
+ * the title a part is on (every part below 200 is FAR-side); the hierarchy
+ * decides which chapter HOLDS it, and the chapters are not contiguous:
+ * chapter 1 holds parts 1-99, chapter 2 holds 200-299, and parts 100-199
+ * hold no parts at all (live eCFR title-48 hierarchy, read 2026-12-23). A
+ * part in the gap is FAR-side by the rule and in NO chapter by the
+ * hierarchy, so a message that named a chapter for it would be false.
+ */
+function wherePartLives(part: number): string {
+  const holder = AGENCY_SUPPLEMENTS.find(
+    (entry) => part >= entry.heldFirstPart && part <= entry.heldLastPart,
+  );
+  if (holder !== undefined) return `chapter ${holder.chapter} (${holder.name})`;
+  // The gap: the parts between the chapters this reader resolves, which
+  // hold no text at all.
+  const held = [...AGENCY_SUPPLEMENTS].sort((a, b) => a.heldFirstPart - b.heldFirstPart);
+  for (let index = 1; index < held.length; index += 1) {
+    const previous = held[index - 1];
+    const current = held[index];
+    if (previous === undefined || current === undefined) continue;
+    if (part > previous.heldLastPart && part < current.heldFirstPart) {
+      return (
+        `no chapter of Title 48 (parts ${previous.heldLastPart + 1}-` +
+        `${current.heldFirstPart - 1} hold no parts)`
+      );
+    }
+  }
+  return 'neither supported chapter';
+}
+
+/**
  * The refusal for a prefix whose part lives in another supplement's chapter.
  *
  * The message REPORTS the disagreement — it never corrects the citation by
@@ -386,19 +457,9 @@ function parseAgencyBody(
  * is — the part numbers are the reader's business.
  */
 function chapterMismatchMessage(table: AgencySupplement, part: number, raw: string): string {
-  const other = AGENCY_SUPPLEMENTS.find(
-    (entry) => entry.name !== table.name && part >= entry.firstPart && part <= entry.lastPart,
-  );
-  if (other === undefined) {
-    return (
-      `${raw} does not resolve: ${table.name} names Title ${table.title} chapter ${table.chapter}, ` +
-      `and part ${part} is in neither supported chapter — the prefix and the cited part disagree`
-    );
-  }
   return (
     `${raw} does not resolve: ${table.name} names Title ${table.title} chapter ${table.chapter}, ` +
-    `but part ${part} is in chapter ${other.chapter} (${other.name}) — ` +
-    'the prefix and the cited part disagree'
+    `but part ${part} is in ${wherePartLives(part)} — the prefix and the cited part disagree`
   );
 }
 
