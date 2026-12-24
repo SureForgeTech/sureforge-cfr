@@ -13,7 +13,7 @@ import {
   syncInWorker,
   withChosenTitles,
 } from './ensure-index.js';
-import { prepareIndex, tryBuildLock } from './index-preparation.js';
+import { prepareIndex, tryBuildLock, withBuildLock } from './index-preparation.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
 
 /**
@@ -36,9 +36,13 @@ export async function runMcpCommand(
   // manual repair sync first. Adoption is transactional and preserves rows.
   const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
   let closed = false;
+  // Ends the downloads: one would keep the process alive after its client, or
+  // read the store after it is closed.
+  const stopping = new AbortController();
   const closeStore = (): void => {
     if (!closed) {
       closed = true;
+      stopping.abort();
       store.close();
     }
   };
@@ -52,30 +56,23 @@ export async function runMcpCommand(
     // With auto-sync off nothing is downloaded: this reports the gaps, or
     // refuses to start on an empty index.
     if (!config.autoSync) await ensureIndex(store, config, logger);
-    // A client that goes away closes stdin; without this the download would
-    // keep the process alive after it.
-    const clientGone = new AbortController();
-    process.stdin.once('end', () => clientGone.abort());
+    // A client that goes away closes stdin.
+    process.stdin.once('end', () => stopping.abort());
     const startedAt = Date.now();
-    const availability = config.autoSync
-      ? prepareIndex({
-          coverage: () => indexCoverage(store, config, startedAt),
-          build: () =>
-            syncInWorker(withChosenTitles(store, config), logger, {
-              startupAt: startedAt,
-              stop: clientGone.signal,
-            }),
-          tryLock: () => tryBuildLock(config.indexPath),
-          logger,
-        })
-      : undefined;
+    const stop = stopping.signal;
+    const build = (): Promise<void> =>
+      syncInWorker(withChosenTitles(store, config), logger, { startupAt: startedAt, stop });
+    const availability = prepareIndex({
+      coverage: () => indexCoverage(store, config, startedAt),
+      build: config.autoSync ? build : undefined,
+      tryLock: () => tryBuildLock(config.indexPath),
+      logger,
+      stop,
+    });
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
       expectedTitles: () => currentTitles(store, config),
     });
-    const server = buildMcpServer(service, logger, {
-      ecfr,
-      ...(availability === undefined ? {} : { availability }),
-    });
+    const server = buildMcpServer(service, logger, { ecfr, availability });
 
     // Opt-in background refresh (CFR_REFRESH_HOURS); disposed on every
     // shutdown path below so no timer outlives the process lifecycle.
@@ -88,7 +85,9 @@ export async function runMcpCommand(
           // a refresh that covered only Title 38 would leave the other
           // titles stale. Runs in a worker thread: the sync is synchronous
           // and would stall the stdio loop for seconds (review finding F4).
-          await syncInWorker(withChosenTitles(store, config), logger);
+          await withBuildLock(config.indexPath, () =>
+            syncInWorker(withChosenTitles(store, config), logger, { stop }),
+          );
         },
       });
       scheduler.schedule();

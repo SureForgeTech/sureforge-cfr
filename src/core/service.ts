@@ -694,11 +694,30 @@ function absentTitlesNote(store: Store): string | undefined {
   return `this index ${scope}, and a citation without its title may also match one of them`;
 }
 
-/** Says which of the `titles` a request names are not in the index at all; 99 is no title. */
+const isTitle = (title: number): boolean => title >= 1 && title <= 50;
+
+function noSuchTitle(titles: readonly number[]): string {
+  return `CFR Title ${titles.join(', ')} does not exist (titles run from 1 to 50)`;
+}
+
+/** Says which of the `titles` a request names do not exist, or are not in the index at all. */
 function unheldTitlesNote(store: Store, titles: readonly number[]): string | undefined {
-  const real = [...new Set(titles)].filter((title) => title >= 1 && title <= 50);
-  const unheld = real.filter((title) => !store.holdsTitle(title));
-  return unheld.length === 0 ? undefined : `CFR Title ${unheld.join(', ')} is not in this index`;
+  const named = [...new Set(titles)];
+  const unreal = named.filter((title) => !isTitle(title));
+  const unheld = named.filter((title) => isTitle(title) && !store.holdsTitle(title));
+  const notes = unreal.length === 0 ? [] : [noSuchTitle(unreal)];
+  if (unheld.length > 0) notes.push(`CFR Title ${unheld.join(', ')} is not in this index`);
+  return notes.join('. ') || undefined;
+}
+
+/** Said when a dated read took its title from the index, because the request named none. */
+export function inferredTitleNote(
+  requested: number | undefined,
+  citation: string,
+  used: number,
+): string | undefined {
+  if (requested !== undefined || parseCitation(citation)?.title !== undefined) return undefined;
+  return `The citation names no title. It was read as CFR Title ${used}, the only one in this index`;
 }
 
 /** `32 CFR 70.1` or `32 C.F.R. part 70` in text: the title and the start of its number. */
@@ -710,7 +729,7 @@ const CITED_TITLE = /(?<![\w.–—-])(\d{1,2}) ?C\.? ?F\.? ?R\.? ?(?:§§?|part
  */
 function titlesCitedIn(query: string): number[] {
   const cited = query.replace(/\s+/g, ' ').matchAll(CITED_TITLE);
-  return [...cited].map((match) => Number(match[1])).filter((title) => title >= 1 && title <= 50);
+  return [...cited].map((match) => Number(match[1]));
 }
 
 /** What the titles held leave open for a search: hits may only mention a cited number. */
@@ -1146,6 +1165,9 @@ export class CFRService {
   private readLooseSection(raw: string, titleInput: number | string | undefined): SectionDetail {
     const titled = /^(\d{1,2})\s+c\.?f\.?r\.?\.?\s+(.+)$/i.exec(raw);
     const namedTitle = titled !== null ? Number(titled[1]) : undefined;
+    if (namedTitle !== undefined && !isTitle(namedTitle)) {
+      throw new ServiceError(noSuchTitle([namedTitle]), 'invalid_input');
+    }
     // The product PRINTS `38 C.F.R. § 4.125 (part 4)`. A `§` that survived
     // the strict grammar must not become part of the key looked up here, or
     // the very citation the search hit displayed cannot be read back — the
@@ -1506,9 +1528,9 @@ export class CFRService {
    * CFR_MAX_AGE_DAYS), or `ready` (query away). Precedence is
    * empty → degraded → stale → ready: incomplete data is the less safe
    * failure, and the `stale` boolean below still reports age alongside.
+   * Pass a `status` already read to get the verdict on that same reading.
    */
-  health(): HealthReport {
-    const status = this.status();
+  health(status: IndexStatus = this.status()): HealthReport {
     const titles = status.titles ?? [];
     const incomplete = status.missingTitles.length > 0;
     const stale = status.stale || titles.some((item) => item.stale);
@@ -1699,12 +1721,14 @@ export class CFRService {
     if (ecfr === undefined || logger === undefined) {
       throw new ServiceError('redline unavailable — no eCFR client injected', 'unavailable');
     }
-    return redlineSection(
+    const redline = await redlineSection(
       { ecfr, logger },
       fromDate,
       toDate,
       citation,
       this.singleIndexedTitle(title, citation),
     );
+    const inferred = inferredTitleNote(title, citation, redline.title);
+    return { ...redline, notice: [redline.notice, inferred].filter(Boolean).join('. ') };
   }
 }

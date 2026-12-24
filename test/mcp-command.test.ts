@@ -134,6 +134,55 @@ describe('runMcpCommand', () => {
       temp.cleanup();
     }
   });
+
+  it('stops a scheduled refresh when the client goes away', async () => {
+    const temp = openTempStore();
+    const env = { CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38', CFR_REFRESH_HOURS: '1' };
+    const server = await startServer('mcp', loadConfig(env));
+    try {
+      const running = vi.mocked(startRefreshScheduler).mock.lastCall?.[0].refresh();
+      // Other processes keep off the index meanwhile.
+      expect(tryBuildLock(temp.indexPath)).toBeNull();
+      process.stdin.emit('end');
+      await expect(running).rejects.toThrow('stopped');
+    } finally {
+      await server.stop();
+      temp.cleanup();
+    }
+  });
+
+  it('ends the first download quietly when the start fails', async () => {
+    const temp = openTempStore({ seed: false });
+    const logger = createTestLogger();
+    vi.spyOn(process, 'once').mockReturnValue(process);
+    stdio.transport = { start: () => Promise.reject(new Error('no stdio')) };
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
+      await expect(runMcpCommand(config, logger)).rejects.toThrow('no stdio');
+      expect(vi.mocked(syncInWorker).mock.lastCall?.[2]?.stop?.aborted).toBe(true);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(logger.records.map(({ message }) => message)).not.toContain(
+        'index preparation failed',
+      );
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('marks answers from a partial index with auto-sync off, and downloads nothing', async () => {
+    const temp = openTempStore();
+    vi.mocked(syncInWorker).mockClear();
+    vi.mocked(ensureIndex).mockResolvedValueOnce('stale');
+    const env = { CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '32,38', CFR_AUTO_SYNC: '0' };
+    const server = await startServer('mcp', loadConfig(env));
+    try {
+      expect(await server.status()).toMatch(/INCOMPLETE INDEX: 1 of 2 .*not covered: 32\./);
+      expect(syncInWorker).not.toHaveBeenCalled();
+    } finally {
+      await server.stop();
+      temp.cleanup();
+    }
+  });
 });
 
 describe.each(['mcp', 'serve'])('%s, when another process changes the titles', (command) => {
@@ -198,6 +247,19 @@ describe.each(['mcp', 'serve'])('%s, when another process changes the titles', (
       // The two refreshes: the server started no build of its own.
       expect(syncInWorker).toHaveBeenCalledTimes(2);
     } finally {
+      await server.stop();
+    }
+  });
+
+  it('skips a scheduled refresh while another process builds the index', async () => {
+    const server = await start('38');
+    const release = tryBuildLock(temp.indexPath);
+    try {
+      const skipped = vi.mocked(startRefreshScheduler).mock.lastCall?.[0].refresh();
+      await expect(skipped).rejects.toThrow(/another cfr-free process/);
+      expect(syncInWorker).not.toHaveBeenCalled();
+    } finally {
+      release?.();
       await server.stop();
     }
   });

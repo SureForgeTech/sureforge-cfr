@@ -16,6 +16,7 @@ import {
   SUMMARY_MAX_LINES,
 } from '../core/snapshot-compare.js';
 import {
+  inferredTitleNote,
   SEARCH_QUERY_MAX_LENGTH,
   SEARCH_QUERY_MIN_LENGTH,
   type CFRService,
@@ -1165,7 +1166,7 @@ export function registerTools(
             .optional()
             .describe('CFR title number (1-50). Required when the title cannot be inferred.'),
         },
-        outputSchema: historicalOutputSchema,
+        outputSchema: historicalOutputSchema.extend(indexNoticeField),
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
@@ -1176,9 +1177,11 @@ export function registerTools(
             args.citation,
             service.singleIndexedTitle(args.title, args.citation),
           );
+          const inferred = inferredTitleNote(args.title, args.citation, section.title);
           const text = capProvision(section.text);
           const markdown = capProvision(section.markdown);
           const structuredContent = {
+            ...(inferred === undefined ? {} : { indexNotice: inferred }),
             title: section.title,
             requestedDate: section.requestedDate,
             citation: section.citation,
@@ -1312,6 +1315,7 @@ export function registerTools(
             args.citation,
             service.singleIndexedTitle(args.title, args.citation),
           );
+          const inferred = inferredTitleNote(args.title, args.citation, redline.title);
           // Passthrough verbatim: the core's SectionRedline IS the wire contract —
           // no wire-layer caps (the core's coarse fallback at MAX_REDLINE_LINES is
           // the only bound).
@@ -1325,7 +1329,7 @@ export function registerTools(
             toText: redline.toText,
             hunks: redline.hunks.map((hunk) => ({ ...hunk })),
             coarse: redline.coarse,
-            notice: redline.notice,
+            notice: [redline.notice, inferred].filter(Boolean).join('. '),
           };
           return {
             content: [{ type: 'text', text: renderToolText(structuredContent) }],

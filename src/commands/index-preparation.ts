@@ -26,11 +26,13 @@ export interface IndexCoverage {
 
 export interface IndexPreparationDeps {
   readonly coverage: () => IndexCoverage;
-  /** Downloads whatever is missing or stale, one committed title at a time. */
-  readonly build: () => Promise<void>;
+  /** Downloads whatever is missing or stale, title by title; undefined with auto-sync off. */
+  readonly build: (() => Promise<void>) | undefined;
   /** Claims the build for this process; null while another process holds it. */
   readonly tryLock: () => (() => void) | null;
   readonly logger: Logger;
+  /** Aborted once the server ends: the store may be closed, so nothing reads it after that. */
+  readonly stop?: AbortSignal;
   readonly now?: () => number;
   /** Pause between two looks at a build another process is running. */
   readonly waitForOther?: () => Promise<unknown>;
@@ -67,6 +69,19 @@ export function tryBuildLock(indexPath: string): (() => void) | null {
     // Some filesystems lack POSIX modes; the file holds no data.
   }
   return () => lock.close();
+}
+
+/** Run a scheduled refresh under the build lock; it skips its turn while another process builds. */
+export async function withBuildLock(indexPath: string, work: () => Promise<void>): Promise<void> {
+  const release = tryBuildLock(indexPath);
+  if (release === null) {
+    throw new Error('skipped: another cfr-free process is preparing this index');
+  }
+  try {
+    await work();
+  } finally {
+    release();
+  }
 }
 
 /**
@@ -113,7 +128,7 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
     waiting = false;
     try {
       // The process that held the lock may have finished the work.
-      if (deps.coverage().needsSync) await deps.build();
+      if (deps.stop?.aborted !== true && deps.coverage().needsSync) await deps.build?.();
     } finally {
       release();
     }
@@ -125,10 +140,12 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
     startedAt = now();
     void run()
       .then(() => {
+        if (deps.stop?.aborted === true) return;
         complete = !deps.coverage().needsSync;
         deps.logger.info('index preparation ended', { elapsedMs: now() - startedAt });
       })
       .catch((error: unknown) => {
+        if (deps.stop?.aborted === true) return;
         deps.logger.warn('index preparation failed', {
           message: error instanceof Error ? error.message : String(error),
         });
@@ -181,7 +198,7 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
   };
 
   const first = deps.coverage();
-  if (first.needsSync) start(first);
+  if (first.needsSync && deps.build !== undefined) start(first);
   else complete = true;
 
   return () => {

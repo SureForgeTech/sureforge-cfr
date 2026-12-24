@@ -655,7 +655,12 @@ describe('ensureIndex', () => {
       expect(service.search({ query: '4.125' }).notice).toMatch(/holds only CFR Title 38/);
       expect(() => service.getSection('32 CFR 4.125')).toThrow(lacks);
       expect(() => service.getSection('9.9 (part 9)')).toThrow(/holds only CFR Title 38/);
-      expect(() => service.getSection('99 CFR 9.9 (part 9)')).toThrow(/"38 CFR 4\.125"\)$/);
+      // No link either: eCFR has no page for a title that does not exist.
+      const unreal = /^CFR Title 99 does not exist \(titles run from 1 to 50\)$/;
+      for (const citation of ['99 CFR 1.1', '99 CFR 4.125', '99 CFR 9.9 (part 9)']) {
+        expect(() => service.getSection(citation)).toThrow(unreal);
+        expect(service.search({ query: citation }).notice).toMatch(unreal);
+      }
     } finally {
       temp.cleanup();
     }

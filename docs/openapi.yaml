@@ -1019,7 +1019,7 @@ components:
         notice:
           {
             type: [string, 'null'],
-            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. If the search names a title the index does not hold, it says so. If an all-titles search finds nothing, or its query is a citation without a title, and the index lacks titles, it names the titles held or absent. Null when none of these applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search, and the titles held or absent), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
+            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. If the search names a title that does not exist or that the index does not hold, it says so. If an all-titles search names no title, and either finds nothing or is itself a citation, and the index lacks titles, it names the titles held or absent. Null when none of these applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search, and the titles held or absent), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
           }
         demo:
           {
@@ -1415,7 +1415,7 @@ components:
           description: True when either side exceeded the core's 2000-line cap — `hunks` then holds two whole-text blocks (not an LCS walk), so no per-line identity is claimed.
         notice:
           type: string
-          description: 'The limit on what the two dates MEAN, stated on the surface that shows the comparison: eCFR serves the revision in force on the requested date and does not report which issue date that is, so the dates are selectors and not a stamp of the revision served.'
+          description: 'The limit on what the two dates MEAN, stated on the surface that shows the comparison: eCFR serves the revision in force on the requested date and does not report which issue date that is, so the dates are selectors and not a stamp of the revision served. When the citation names no title, it adds which title was read.'
       additionalProperties: false
     SemanticMatch:
       type: object
