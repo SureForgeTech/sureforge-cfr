@@ -99,7 +99,8 @@ src/
                       redline, refs, search, serve, sync, verify, vibe,
                       vibe-ui, welcome)
                       plus internal helper modules (ensure-index,
-                      refresh-scheduler, sync-worker, upstream-guidance)
+                      index-preparation, refresh-scheduler, sync-worker,
+                      upstream-guidance)
   core/
     archive.ts        point-in-time archive floor + full-title fetch error translation
     changes.ts        sync change report: hash diff between syncs
@@ -673,7 +674,7 @@ Title 38-specific.
 
 ```mermaid
 flowchart TD
-    A["mcp / serve / search / get / refs / cite-check startup"] --> Z{"demo mode?<br/>serve --demo, search --demo,<br/>get --demo, refs --demo, cite-check --demo"}
+    A["serve / search / get / refs / cite-check startup"] --> Z{"demo mode?<br/>serve --demo, search --demo,<br/>get --demo, refs --demo, cite-check --demo"}
     Z -->|"yes"| DM["open demo store<br/>no on-disk index, no ensureIndex"]
     Z -->|"no"| B["Open index<br/>adopt older schema in place, transactional"]
     DM --> S
@@ -697,6 +698,8 @@ flowchart TD
 ```
 
 Startup readiness is decided per CONFIGURED title (`CFR_TITLES`), never from the serving title's status alone: with `CFR_AUTO_SYNC != 0`, an empty index — or any configured title missing from it, unrecorded, or older than `CFR_MAX_AGE_DAYS` (default 7) — is synced first (progress → stderr; only the titles that need it), then serve. With auto-sync off nothing is fetched: a configured title missing from the index is reported by a warning that names it while the store still serves the titles it holds (an entirely empty index still refuses to start, exit 3). No stdout logging ever. The stderr log is JSON lines unless stderr is a terminal and `CFR_LOG_LEVEL` is unset; then it is one progress line plus plain-text warnings and errors.
+
+`mcp` makes the same decision but never waits for the download: it answers the handshake at once and builds in a worker thread. While an index that started empty is being built, every tool and resource that reads it returns an error saying that it is still preparing, with the titles ready so far, and no partial results. An index that already held some of the configured titles keeps answering, and each answer, a miss included, starts with an incomplete-index notice naming the absent titles. A stale but complete index answers normally with its staleness flags. `compare_snapshots` never reads the index and is not held back. A failed or interrupted build keeps its finished titles; the next start, or `cfr-free update`, downloads the rest.
 
 Bare `cfr-free` is the MCP server, except when stdin and stdout are both terminals: then it prepares the index, prints what is ready and what to run next, and exits. `cfr-free mcp` is always the server.
 

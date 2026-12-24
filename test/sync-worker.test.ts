@@ -49,6 +49,22 @@ describe('syncInWorker', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('marks a startup build, and ends it when told to stop', async () => {
+    const endless = dataUrl(
+      `import { workerData } from 'node:worker_threads';
+       if (workerData.startupMaxAgeDays !== 7) process.exit(14);
+       setInterval(() => undefined, 1000);`,
+    );
+    const stop = new AbortController();
+    const build = syncInWorker(config, createTestLogger(), {
+      workerUrl: endless,
+      startup: true,
+      stop: stop.signal,
+    });
+    setTimeout(() => stop.abort(), 100);
+    await expect(build).rejects.toThrow(/exited with code 1$/);
+  });
+
   it('forwards worker stderr into the structured log', async () => {
     const logger = createTestLogger();
     const noisy = dataUrl(
