@@ -25,11 +25,28 @@ const AGENCY_CLAUSE_RE = /(?:clauses?|provisions?)\s+/iy;
 const AGENCY_SIGN_RE = /§§?\s*/y;
 const AGENCY_PAREN_RE = /\s*\((?!(?:FAR|DFARS)\))[^()]*\)/y;
 const AGENCY_NUMBER_RE = /\d{1,4}\.\d+[a-z]{0,3}/iy;
-const AGENCY_NUMBER_TAIL_RE = /[-\u2011]\d+[a-z]{0,3}/iy;
+const AGENCY_NUMBER_TAIL_RE = /[-\u2010\u2011\u2013]\d+[a-z]{0,3}/iy;
+/** A dash followed by a section number: a range's second half. */
+const AGENCY_RANGE_RE = /([-\u2010\u2011\u2013])(\d{1,4})\.\d/y;
 const AGENCY_SEPARATOR_RE = /(?:,|;|&|\/|\band\b|\bor\b)/iy;
 const AGENCY_BULLET_RE = /[-*•]\s*/y;
 const AGENCY_GAP_RE = /\s*/y;
 const SENTENCE_END_CHARS = '.,;:!?)]}"\'';
+/** How far a list reaches past the title of its last item. */
+const CONTINUATION_WINDOW = 200;
+/** The enumerator a list item may carry: `(a)`, or `1.` with a space after it. */
+const AGENCY_ENUMERATOR = String.raw`(?:\([a-z0-9]{1,2}\)\s*|(?:\d{1,2}|[a-z])\.\s+)`;
+/** Where a list may pick up its next number: a line start, or a list separator. */
+const AGENCY_ANCHOR_RE = new RegExp(
+  String.raw`\n\s*(?:[-*•]\s*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\band\b|\bor\b)\s*(?:${AGENCY_ENUMERATOR})?`,
+  'gi',
+);
+/** The names that end a list before its next number; a name is read in capitals. */
+const AGENCY_STOPPER_RE = /\b(?:FAR|DFARS)\b|§§?\s*\d/;
+/** A CFR citation, or the regulation spelled out, ends a list too; both are read in any case. */
+const AGENCY_CFR_STOP_RE = /\b\d{1,2}\s+C\.?F\.?R\.?|\bFederal Acquisition Regulation\b/i;
+/** A parenthetical's content, blanked out: it neither ends nor extends a list; `(a)` and a name stay. */
+const AGENCY_PAREN_BLANK_RE = /\((?!(?:FAR|DFARS)\b)[^()]{3,}\)/g;
 
 export type CitationStatus = 'verified' | 'missing' | 'unindexed_title' | 'ambiguous' | 'mismatch';
 
@@ -158,20 +175,36 @@ function agencyItemStart(text: string, at: number, allowSeparator: boolean): num
   }
 }
 
+/** The number with its `-N` suffixes; a range stops it before the dash. */
+function readAgencyNumber(text: string, base: string, at: number): { number: string; end: number } {
+  const part = base.split('.')[0] ?? base;
+  let number = base;
+  let pos = at;
+  for (;;) {
+    AGENCY_RANGE_RE.lastIndex = pos;
+    const range = AGENCY_RANGE_RE.exec(text);
+    // A range's second half is not a suffix: the number stops before the dash.
+    // Only a plain hyphen keeps the same-part rule; any other dash is a range.
+    if (range !== null && (range[2] === part || (range[1] !== '-' && range[1] !== '\u2011'))) break;
+    AGENCY_NUMBER_TAIL_RE.lastIndex = pos;
+    const tail = AGENCY_NUMBER_TAIL_RE.exec(text);
+    if (tail === null) break;
+    number += tail[0].replace(/[-\u2010\u2011\u2013]/g, '-');
+    pos = tail.index + tail[0].length;
+  }
+  return { number, end: pos };
+}
+
 function readAgencyItem(text: string, at: number, first: boolean, soft: boolean): AgencyNum | null {
   const start = agencyItemStart(text, at, !first);
   AGENCY_NUMBER_RE.lastIndex = start;
   const numberMatch = AGENCY_NUMBER_RE.exec(text);
   if (numberMatch === null) return null;
-  let number = numberMatch[0];
-  let pos = numberMatch.index + number.length;
-  for (;;) {
-    AGENCY_NUMBER_TAIL_RE.lastIndex = pos;
-    const tail = AGENCY_NUMBER_TAIL_RE.exec(text);
-    if (tail === null) break;
-    number += tail[0].replace(/\u2011/g, '-');
-    pos = tail.index + tail[0].length;
-  }
+  const { number, end: pos } = readAgencyNumber(
+    text,
+    numberMatch[0],
+    numberMatch.index + numberMatch[0].length,
+  );
   if (/^(?:[a-z0-9]|\.\d)/i.test(text.slice(pos, pos + 2))) return null;
   const strong = /-|\.\d{3}/.test(number);
   // The number ends BEFORE its parentheticals: a bare `§ X.Y` inside one is its own citation.
@@ -203,6 +236,75 @@ function agencyItem(name: string, number: string): ExtractedItem | null {
   return { raw, title: parsed.title, citation: parsed.body };
 }
 
+/** The window with its parentheticals blanked, up to the `)` it does not open. */
+function scanWindow(window: string): string {
+  const blanked = window.replace(AGENCY_PAREN_BLANK_RE, (parens) => ' '.repeat(parens.length));
+  let depth = 0;
+  for (const match of blanked.matchAll(/\(|\)/g)) {
+    if (match[0] === '(') depth += 1;
+    else if (depth === 0) return blanked.slice(0, match.index);
+    else depth -= 1;
+  }
+  return blanked;
+}
+
+/** The next item of a list whose title ended it: the first hyphenated number it reaches. */
+function readContinuedItem(text: string, name: string, lastEnd: number): AgencyNum | null {
+  if (lastEnd < 0) return null;
+  const window = text.slice(lastEnd, lastEnd + CONTINUATION_WINDOW);
+  if (window.length === 0) return null;
+  const scan = scanWindow(window);
+  const stops = [AGENCY_STOPPER_RE.exec(scan)?.index, AGENCY_CFR_STOP_RE.exec(scan)?.index];
+  const stopper = Math.min(...stops.map((index) => index ?? Infinity));
+  AGENCY_ANCHOR_RE.lastIndex = 0;
+  let anchor: RegExpExecArray | null;
+  while ((anchor = AGENCY_ANCHOR_RE.exec(scan)) !== null) {
+    const at = anchor.index + anchor[0].length;
+    // Only a hyphenated number is picked up across words.
+    AGENCY_NUMBER_RE.lastIndex = lastEnd + at;
+    const base = AGENCY_NUMBER_RE.exec(text);
+    if (base === null) continue;
+    if (!/[-\u2010\u2011\u2013]/.test(text.charAt(base.index + base[0].length))) continue;
+    const item = readAgencyItem(text, lastEnd + at, false, false);
+    if (item === null) continue;
+    // A number outside the name's parts ends the list; it is never reported.
+    const parsed = parseAgencyCitation(`${name} ${item.number}`);
+    if (parsed === null || parsed.kind === 'mismatch') return null;
+    if (stopper < at) return null;
+    return item;
+  }
+  return null;
+}
+
+/** The items of the list one name owns, and where its first number ends. */
+function collectAgencyList(text: string, name: string, pos: number): [PositionedItem[], number] {
+  const matches: PositionedItem[] = [];
+  let end = -1;
+  let lastEnd = -1;
+  let soft = false;
+  const record = (item: AgencyNum): void => {
+    const parsed = agencyItem(name, item.number);
+    if (parsed !== null) matches.push({ pos: item.numberEnd - item.number.length, item: parsed });
+    if (end < 0) end = item.numberEnd;
+    lastEnd = item.numberEnd;
+    soft = item.soft;
+  };
+  for (;;) {
+    const direct = readAgencyItem(text, pos, end < 0, soft);
+    // A title ends the list where the direct read stops; the list may reach the next number.
+    const item = direct ?? readContinuedItem(text, name, lastEnd);
+    if (item === null) break;
+    record(item);
+    pos = skipParens(text, item.numberEnd);
+    if (direct === null || direct.followed || direct.soft) continue;
+    const continued = readContinuedItem(text, name, lastEnd);
+    if (continued === null) break;
+    record(continued);
+    pos = skipParens(text, continued.numberEnd);
+  }
+  return [matches, end];
+}
+
 function collectAgencyCitations(text: string): {
   readonly spans: Array<{ start: number; end: number }>;
   readonly matches: PositionedItem[];
@@ -220,19 +322,13 @@ function collectAgencyCitations(text: string): {
     AGENCY_SIGN_RE.lastIndex = pos;
     const sign = AGENCY_SIGN_RE.exec(text);
     if (sign !== null) pos = sign.index + sign[0].length;
-    let end = -1;
-    let soft = false;
-    for (;;) {
-      const item = readAgencyItem(text, pos, end < 0, soft);
-      if (item === null) break;
-      soft = item.soft;
-      const parsed = agencyItem(name, item.number);
-      if (parsed !== null) matches.push({ pos: item.numberEnd - item.number.length, item: parsed });
-      if (end < 0) end = item.numberEnd;
-      if (!item.followed && !item.soft) break;
-      pos = skipParens(text, item.numberEnd);
-    }
-    if (end >= 0) spans.push({ start: sign?.index ?? end - 1, end });
+    const [list, end] = collectAgencyList(text, name, pos);
+    if (end < 0) continue;
+    for (const item of list) matches.push(item);
+    // A name with a sign covers the sign alone: what follows it is its own.
+    const start = sign === null ? end - 1 : sign.index;
+    const stop = sign === null ? end : sign.index + sign[0].length;
+    spans.push({ start, end: stop });
   }
   return { spans, matches };
 }
