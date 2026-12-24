@@ -5,7 +5,7 @@ import { EcfrApi } from '../src/core/ecfr.js';
 import { CommandError } from '../src/exit-codes.js';
 import { CFRService } from '../src/core/service.js';
 import { formatCiteCheckReport } from '../src/commands/cite-check.js';
-import { createEcfrApi, ensureIndex } from '../src/commands/ensure-index.js';
+import { createEcfrApi, currentTitles, ensureIndex } from '../src/commands/ensure-index.js';
 import { runSyncCommand } from '../src/commands/sync.js';
 import { runSyncWorker, syncFor } from '../src/commands/sync-worker.js';
 import { createTestLogger, FIXTURE_SECTIONS, makeSection, openTempStore } from './helpers.js';
@@ -246,8 +246,7 @@ describe('ensureIndex', () => {
       );
       expect(temp.store.activeTitleCatalog()).toEqual([32, 38]);
       const service = new CFRService(temp.store, 7, undefined, undefined, {
-        configuredTitles: config.titles,
-        followActiveCatalog: true,
+        expectedTitles: () => currentTitles(temp.store, config),
       });
       expect(service.status().missingTitles).toEqual([]);
       const offline = await ensureIndex(

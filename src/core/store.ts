@@ -1364,6 +1364,11 @@ export class Store {
     return row ? Number(row['n'] ?? 0) : 0;
   }
 
+  /** Whether a title has any rows, without counting them. */
+  holdsTitle(title: number): boolean {
+    return this.stmt('SELECT 1 FROM sections WHERE title = ? LIMIT 1').get(title) !== undefined;
+  }
+
   /** Titles that have indexed provisions, using the covering title/citation index. */
   indexedTitles(): number[] {
     const rows = this.stmt('SELECT DISTINCT title FROM sections ORDER BY title').all() as {

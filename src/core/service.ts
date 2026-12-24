@@ -27,6 +27,7 @@ import {
   type QueryTerm,
   visibleMatches,
 } from './query.js';
+import { servingTitle } from '../config.js';
 import { DEFAULT_TITLE, Store, type SearchHit, type SectionRow, type TitleScope } from './store.js';
 
 /**
@@ -728,8 +729,7 @@ export class CFRService {
   private readonly maxAgeDays: number;
   /** The authority the freshness/status surface describes. */
   private readonly statusTitle: number;
-  private readonly configuredTitles: readonly number[] | undefined;
-  private readonly followActiveCatalog: boolean;
+  private readonly expectedTitles: (() => readonly number[]) | undefined;
   /**
    * True when this service serves the curated demo store (`serve --demo`).
    * Public because the HTTP layer serves the demo browser shell from it —
@@ -758,8 +758,8 @@ export class CFRService {
     options: {
       readonly statusTitle?: number;
       readonly demo?: boolean;
-      readonly configuredTitles?: readonly number[];
-      readonly followActiveCatalog?: boolean;
+      /** The titles the index should hold, asked at each use: another process may change them. */
+      readonly expectedTitles?: () => readonly number[];
     } = {},
   ) {
     this.store = store;
@@ -772,8 +772,7 @@ export class CFRService {
     // un-indexed Title 38 there made a healthy store look empty (review
     // finding F3).
     this.statusTitle = options.statusTitle ?? DEFAULT_TITLE;
-    this.configuredTitles = options.configuredTitles;
-    this.followActiveCatalog = options.followActiveCatalog === true;
+    this.expectedTitles = options.expectedTitles;
     // `serve --demo` (and `search --demo`) serve the curated demo store;
     // every response that returns text then carries `demo: true` so a
     // client can tell an abbreviated excerpt from indexed source text.
@@ -1355,9 +1354,9 @@ export class CFRService {
     // documents it) or health reports spurious structure drift.
     return this.store.readSnapshot(() => {
       const indexed = this.store.storeSummary().titles;
-      const title = indexed.includes(this.statusTitle)
-        ? this.statusTitle
-        : (indexed[0] ?? this.statusTitle);
+      const expected = this.expectedTitles?.();
+      const serving = expected === undefined ? this.statusTitle : servingTitle(expected);
+      const title = indexed.includes(serving) ? serving : (indexed[0] ?? serving);
       const prefix = title === DEFAULT_TITLE ? '' : `title.${title}.`;
       const sections = this.store.countSections(title);
       const titles = indexed.map((title) => {
@@ -1380,8 +1379,7 @@ export class CFRService {
       });
       return {
         summaryTitle: title,
-        missingTitles:
-          this.expectedTitles()?.filter((configured) => !indexed.includes(configured)) ?? [],
+        missingTitles: expected?.filter((title) => !indexed.includes(title)) ?? [],
         ...this.indexFreshness(title),
         sections,
         appendices: Number(this.store.getMeta(prefix + 'appendices_count') ?? '0'),
@@ -1422,12 +1420,6 @@ export class CFRService {
           '/on/<YYYY-MM-DD>/title-<title>/section-<citation>'
         : null,
     };
-  }
-
-  private expectedTitles(): readonly number[] | undefined {
-    return this.followActiveCatalog
-      ? (this.store.activeTitleCatalog() ?? this.configuredTitles)
-      : this.configuredTitles;
   }
 
   private indexFreshness(

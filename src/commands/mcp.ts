@@ -1,13 +1,14 @@
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { servingTitle, type AppConfig } from '../config.js';
+import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { CFRService } from '../core/service.js';
 import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { buildMcpServer } from '../mcp/server.js';
 import {
-  ensureIndex,
   createEcfrApi,
+  currentTitles,
+  ensureIndex,
   indexCoverage,
   syncInWorker,
   withChosenTitles,
@@ -26,15 +27,14 @@ import { startRefreshScheduler, type RefreshScheduler } from './refresh-schedule
  * for the store to open, which checks the whole file: seconds on a full index.
  */
 export async function runMcpCommand(
-  configured: AppConfig,
+  config: AppConfig,
   logger: Logger,
   options: { /** Called once the server accepts requests. */ readonly onReady?: () => void } = {},
 ): Promise<void> {
   // Startup open (issue #383): adopt a supported older schema in place so
   // an upgraded install launches its documented MCP server directly — no
   // manual repair sync first. Adoption is transactional and preserves rows.
-  const store = Store.open(configured.indexPath, { allowSchemaUpgrade: true });
-  const config = withChosenTitles(store, configured);
+  const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
   let closed = false;
   const closeStore = (): void => {
     if (!closed) {
@@ -61,15 +61,16 @@ export async function runMcpCommand(
       ? prepareIndex({
           coverage: () => indexCoverage(store, config, startedAt),
           build: () =>
-            syncInWorker(config, logger, { startupAt: startedAt, stop: clientGone.signal }),
+            syncInWorker(withChosenTitles(store, config), logger, {
+              startupAt: startedAt,
+              stop: clientGone.signal,
+            }),
           tryLock: () => tryBuildLock(config.indexPath),
           logger,
         })
       : undefined;
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
-      statusTitle: servingTitle(config.titles),
-      configuredTitles: config.titles,
-      followActiveCatalog: config.syncAllTitles === true,
+      expectedTitles: () => currentTitles(store, config),
     });
     const server = buildMcpServer(service, logger, {
       ecfr,
@@ -87,8 +88,7 @@ export async function runMcpCommand(
           // a refresh that covered only Title 38 would leave the other
           // titles stale. Runs in a worker thread: the sync is synchronous
           // and would stall the stdio loop for seconds (review finding F4).
-          // The titles are read again: one may have been added since.
-          await syncInWorker(withChosenTitles(store, configured), logger);
+          await syncInWorker(withChosenTitles(store, config), logger);
         },
       });
       scheduler.schedule();
