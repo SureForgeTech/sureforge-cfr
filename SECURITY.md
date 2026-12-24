@@ -21,8 +21,8 @@ Design choices that keep the attack surface small:
   over the local index. There are no write paths exposed at runtime; the only
   writer is the `update` command, which fetches from a fixed first-party URL.
 - **No SSRF surface.** The eCFR base URL is hard-coded; request URLs are
-  built from validated `YYYY-MM-DD` dates only. User input never reaches a
-  fetch URL.
+  built only from validated parts: `YYYY-MM-DD` dates, title numbers 1–50 and,
+  for one historical section, its citation.
 - **No SQL injection surface.** Every query is a prepared statement with
   bound parameters. Free-text search terms are sanitized into quoted FTS5
   prefix terms (max 12 tokens); user input can never introduce FTS5/SQL

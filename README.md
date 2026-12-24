@@ -1,19 +1,64 @@
 # sureforge-cfr
 
-> **Names.** This repository is `sureforge-cfr`. The npm package and the
-> command it installs are still called `cfr-free` (`npm install -g cfr-free`,
-> `npx -y cfr-free …`), so the commands below keep that name.
-
 [![CI](https://github.com/SureForgeTech/sureforge-cfr/actions/workflows/ci.yml/badge.svg)](https://github.com/SureForgeTech/sureforge-cfr/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/SureForgeTech/sureforge-cfr/blob/main/LICENSE)
 
-Self-hosted **Code of Federal Regulations (CFR) data service**: it builds a
-local, full-text searchable index of U.S. CFR titles (Titles 1–50 via
-`CFR_TITLES`, defaulting to all active titles) straight from the
-public [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1), and
-serves it through an **MCP server** (for AI assistants like Claude), a **CLI**,
-and a small **HTTP API** ("Titan-style" query surface). No cloud dependencies,
-no API keys, no telemetry — one Node process and one SQLite file.
+**Search and read U.S. federal regulations on your own computer.** cfr-free
+downloads the Code of Federal Regulations (CFR) from the government's public
+[eCFR service](https://www.ecfr.gov/developers/documentation/api/v1) into one
+local file. You can then search it from the command line, from an AI assistant
+that supports MCP (such as Claude), or over a small HTTP API with a web page.
+It needs no account, no API key and no cloud service, and it sends no
+telemetry.
+
+The repository is `sureforge-cfr`; the npm package and its command are called
+`cfr-free`.
+
+## Try it: a first search in one title
+
+You need [Node.js](https://nodejs.org) 22.16 or newer. These commands use only
+Title 4 (government accounts), which is small and downloads in seconds:
+
+```bash
+export CFR_TITLES=4                              # keep this set: see below
+npx -y cfr-free update                           # download and index Title 4
+npx -y cfr-free search "protest timeliness"
+npx -y cfr-free get "4 CFR 21.2"                 # read one section
+```
+
+The first result is `4 CFR § 21.2 — Time for filing.`, with a dated link to the
+official text. Name other titles with commas, for example `CFR_TITLES=4,38`.
+
+**Keep `CFR_TITLES` set in every later command and in your AI app's settings.**
+Without it cfr-free uses all titles, and the next search starts downloading the
+missing ones.
+
+### Using all titles
+
+Without `CFR_TITLES`, `npx -y cfr-free update` downloads all 49 active titles.
+One measured run (version 0.2.6, December 2026) took about 4 minutes and used
+1.8 GB of disk; yours depends on your connection. **Do this before you connect
+an AI app:** 0.2.6 does not answer the app until the first download has
+finished, and the app may give up first.
+
+Next: [connect an AI app](#use-with-claude-mcp), or follow
+[First 10 minutes](docs/first-ten-minutes.md).
+
+## Limits
+
+- **It is not legal advice**, and eCFR is not the official legal edition of the
+  CFR. Check a citation against the official source before you rely on it.
+- **Your copy ages.** Each answer shows the date of its text. Titles older than
+  7 days (`CFR_MAX_AGE_DAYS`) are refreshed when a command or server starts,
+  unless `CFR_AUTO_SYNC=0`, which the Docker Compose setup uses: there you run
+  the update yourself. If a refresh fails, the old copy stays in use and its
+  answers are marked as stale.
+- **Some tables are pictures.** Where eCFR publishes an image, the text says so
+  and the content is missing.
+- **It covers the CFR only**: no statutes, court decisions or Federal Register
+  notices.
+- **The HTTP API has no login.** It listens only on your own computer unless you
+  change that.
 
 ## What you get
 
@@ -105,20 +150,19 @@ provision and cite it.
 
 ### 1. Docker (nothing to install)
 
-> **No published image yet.** No container image is published under
-> `ghcr.io/sureforgetech` so far. Build one from a checkout first with
-> `docker build -t cfr-free:local .`; the commands below use that local tag.
-> The old `ghcr.io/deffenda/cfr-free` image predates the move to SureForgeTech
-> and is not maintained here.
+No public container image is available yet, so build one from a checkout:
 
 ```bash
+git clone https://github.com/SureForgeTech/sureforge-cfr.git
+cd sureforge-cfr
+docker build -t cfr-free:local .
 docker run -d --name cfr-free -p 127.0.0.1:8787:8787 -v cfr-data:/data \
   cfr-free:local
 ```
 
-The image is built locally (see above). It syncs the index on first
-start (syncing every active title by default — scope it with
-`CFR_TITLES`) and serves the API on
+The first start downloads the regulations before the API answers: every active
+title by default, or only those you name with `-e CFR_TITLES=4`. Follow it with
+`docker logs -f cfr-free`. The API is then on
 <http://127.0.0.1:8787>; the index persists in the `cfr-data` volume. Any
 CLI command works the same way, e.g. `docker run --rm -v cfr-data:/data
 cfr-free:local update` to refresh, or `… export
@@ -188,22 +232,9 @@ To use it as a dependency of your own project:
 npm install github:SureForgeTech/sureforge-cfr
 ```
 
-> **A global install from a git URL (`npm install -g github:…`) does not
-> work**, and the failure is npm's rather than the project's. Measured on
-> npm 11.20.0, five runs in a row left the SAME broken end state: the
-> package is not installed, and the `cfr-free` command npm puts in your
-> PATH points at a file that does not exist, so running it fails with "no
-> such file or directory".
->
-> Whether npm _reports_ the failure varies, and the quiet case is the more
-> misleading one: most runs print "added 104 packages" and exit 0, so
-> nothing looks wrong until you run the command; some abort part-way with
-> `ENOENT … chmod … node_modules/which/bin/node-which` (exit 254). On npm
-> 10.9.9 the same class of failure presents as a dropped dependency tree
-> (`ENOENT … readlink … node_modules/.bin/fxparser`). All of this was
-> measured, and it reproduces on the unmodified repository too. Use `npx`, a
-> project-local install, the npm route above, or the Docker image instead —
-> all four were re-verified on npm 11.20.0.
+> **`npm install -g github:…` does not work.** npm leaves a `cfr-free` command
+> that does not run, sometimes without reporting an error. Use `npx`, a
+> project-local install, the npm route above or Docker instead.
 
 ### 5. From a source checkout
 
@@ -388,100 +419,13 @@ refresh, or `… export /data/backup.sqlite` to snapshot into the volume.
 
 The image runs as a non-root user and binds `0.0.0.0` inside the container with the remote opt-in already set. That part is a container-networking requirement, not an exposure decision: a process bound to the container's own `127.0.0.1` cannot be reached through a published port, so the **published port is the exposure gate** — and the documented default publishes on loopback. Outside Docker the CLI still defaults to `127.0.0.1` with `CFR_ALLOW_REMOTE=1` required. When you do expose it, a per-peer token-bucket rate limit (60-burst, 10 tokens/s) turns on automatically. The budget is spent by cost, not by request: a read of the local index costs one token, and a route that pulls the whole upstream document from eCFR costs ten.
 
-Behind a TLS-terminating proxy, add `Strict-Transport-Security` there rather than in the app: the header is a promise about the public hostname, and the app does not know it. The app answers with `Referrer-Policy: no-referrer` on every route, so a link out of a response cannot carry the URL you were reading to the next site. The release workflow is set up to publish images to GHCR on `v*` tags with build-provenance attestations; none has been published under `ghcr.io/sureforgetech` yet.
+Behind a TLS-terminating proxy, add `Strict-Transport-Security` there rather than in the app: the header is a promise about the public hostname, and the app does not know it. The app answers with `Referrer-Policy: no-referrer` on every route, so a link out of a response cannot carry the URL you were reading to the next site. The release workflow is set up to publish images to GHCR on `v*` tags with build-provenance attestations; no public image is available under `ghcr.io/sureforgetech` yet.
 
 Compose is the one-command deployment, and it binds loopback too:
 `docker compose up -d --build` serves the API on `127.0.0.1:8787` with a
 named volume, healthcheck, and sync left explicit
 (`docker compose run --rm cfr-free update`) so starts never trigger a surprise
 download.
-
-After a release is published, verify the exact version from the public
-registry with a fresh cache before announcing it:
-
-```bash
-npm run verify:published -- 0.2.7
-```
-
-It retries while the registry propagates, checks the tarball's integrity,
-installs it into an isolated prefix, and checks the CLI version and an MCP
-handshake. On failure it prints the verified GitHub release tarball as the
-install fallback.
-
-The package is on npm (`npm view cfr-free version` prints the latest; see
-[Quickstart](#quickstart)). Releases publish from the `v*`-tag workflow
-with OIDC provenance (no publish token), gated behind the
-`NPM_TRUSTED_PUBLISHING` repository variable plus one-time
-trusted-publisher registration on npmjs.com. The publish job verifies
-before it publishes that the packed tarball carries the executable and
-every file it imports, and that the tag matches the `package.json`
-version — so a release cannot ship a broken package.
-
-### Verify the install (smoke checklist)
-
-Every command below was run against an isolated throwaway index
-(`CFR_INDEX_PATH=/tmp/smoke.sqlite`) on the 2026-10-16 corpus; the
-outputs are what you should see. Nothing outside `/tmp` is touched.
-**The install routes were measured, not assumed.** A clean global install of
-the packed tarball into a throwaway prefix was run and the installed binary
-was exercised (`--version`, and a search against a copy of the index); the
-GitHub Release asset route — the same tarball, fetched from a release URL —
-was created, downloaded and installed end to end **in a scratch
-repository**; it now also runs straight from this repository's own
-releases (`v0.2.1`, verified 2026-10-29, see [Quickstart](#quickstart)). A
-project-local `npm install github:deffenda/cfr-free` was run and its
-binary exercised, and `npx -y github:deffenda/cfr-free` was run, MCP over
-stdio included.
-The route that does **not** work — `npm install -g github:…` — was measured
-too, and the failure is npm's (see [Quickstart](#quickstart)). The sequence
-below was run against a provisioned checkout; what it does not cover is an
-install on a machine with no npm cache and no network beyond the first
-fetch.
-
-```bash
-export CFR_INDEX_PATH=/tmp/smoke.sqlite   # never your real index
-
-# 1. the build is what you think it is
-node dist/cli.js version                  # -> 0.2.3
-
-# 2. network: build the index (~2-3 MB, ~5 s)
-node dist/cli.js update
-# -> synced 2953 sections + 17 appendices (issue date 2026-10-16; ...
-#    9 provisions contain image content not included; 2134 ms; corpus hash ...)
-
-# 3. HTTP read (no network from here on)
-CFR_PORT=8791 node dist/cli.js serve & SERVER_PID=$!
-curl -s http://127.0.0.1:8791/health | head -c 80
-# -> {"status":"ok","issueDate":"2026-10-16","syncedAt":...
-curl -s 'http://127.0.0.1:8791/api/v1/search?q=4.130&per_page=1' | head -c 80
-# -> {"query":"4.130","page":1,"perPage":1,"total":42,...
-curl -s http://127.0.0.1:8791/api/v1/sections/4.130 | head -c 80
-# -> {"citation":"4.130","kind":"section","heading":"Schedule of ratings...
-
-# 4. offline restart: reads come from the local index, no network
-kill "$SERVER_PID"; CFR_PORT=8791 node dist/cli.js serve & SERVER_PID=$!
-# /health answers identically — that is the point
-
-# 5. MCP over stdio: initialize, then call a tool
-printf '%s\n%s\n%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0"}}}' \
-  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_section","arguments":{"citation":"38 C.F.R. § 4.130"}}}' \
-  | node dist/cli.js mcp | tail -1 | head -c 120
-# -> {"result":{"content":[{"type":"text","text":"citation: 4.130\nkind: section\nheadi...
-# (note: the DOTTED display citation resolves — P1-03; the text channel is a
-#  human-readable rendering, the machine contract is `structuredContent`)
-
-# 6. export: the whole corpus, offline
-node dist/cli.js export /tmp/smoke.jsonl jsonl
-# -> exported 2970 provisions as jsonl (17062107 bytes) to /tmp/smoke.jsonl
-
-kill "$SERVER_PID"; rm -f /tmp/smoke.sqlite /tmp/smoke.jsonl   # clean up
-```
-
-Only steps 1–2 need the network; 3–6 are fully offline once the index
-exists. If step 3 answers and step 4 answers identically after the
-restart, your install reads from the local index exactly as intended.
 
 ### Use with Claude (MCP)
 
@@ -529,10 +473,14 @@ path to the built CLI, because MCP clients do not inherit your shell's
 }
 ```
 
-Then ask things like _"What does 38 CFR 4.125 say about diagnosing mental
-disorders?"_, _"Search Title 38 for traumatic brain injury compensation."_, or
-(when additional titles are synced via `CFR_TITLES`) _"Search Title 32 for
-records access."_
+Run `npx -y cfr-free update` once before you connect the app, so the first
+download is already done. If you chose titles, give the app the same choice: add
+`"env": { "CFR_TITLES": "4" }` next to `args`, or for Claude Code run
+`claude mcp add cfr-free -e CFR_TITLES=4 -- npx -y cfr-free mcp`.
+
+Then ask about a title you downloaded. With Title 4: _"What does 4 CFR 21.2 say
+about the time for filing a protest?"_ With Title 38: _"What does 38 CFR 4.125
+say about diagnosing mental disorders?"_
 
 ### Install into an editor (`mcp install`)
 
@@ -732,36 +680,15 @@ corpus receipt it records does not match its own rows.
 
 ## Development
 
+See [CONTRIBUTING.md](https://github.com/SureForgeTech/sureforge-cfr/blob/main/CONTRIBUTING.md)
+for setup, releases and reviews.
+
 ```bash
 npm ci
 npm run ci           # format:check + lint + workflow lint + typecheck + tests + build + audit
 npm run test:coverage
 npm run scan         # gitleaks + osv-scanner + trivy + semgrep (skips missing tools)
 ```
-
-### Local LLM review (optional, LM Studio)
-
-```bash
-npm run review            # reviews docs/SPEC.md + src/ with a local model
-npm run review:spec       # spec only
-```
-
-Talks to LM Studio's OpenAI-compatible endpoint (`http://localhost:1234` by
-default). Configure with `LMSTUDIO_BASE_URL`, `LMSTUDIO_MODEL`,
-`LLM_REVIEW_TIMEOUT_MS`, or `--model` / `--base-url` / `--max-tokens` /
-`--instruction` flags — pass `--model` (or set `LMSTUDIO_MODEL`) to choose
-the model you run. Reasoning models are handled automatically (retries with
-a larger token budget when the visible answer has not been emitted yet).
-
-**This is not the review path this repository requires.** The script's
-built-in default, `google/gemma-4-12b`, was retired as a reviewer by
-operator directive on 2026-10-21 after it produced 0/3 usable verdicts
-twice (`docs/research/delivery-log.md`, row 67), so a bare `npm run review`
-is not a usable verdict — supply your own model before relying on any
-output. The review this repository actually merges on is the independent
-fresh-context review of the exact head with no unresolved P0 or P1
-findings, described in [CONTRIBUTING.md](CONTRIBUTING.md#reviews); use that
-process, and treat a local-model pass as an optional extra input to it.
 
 ## Architecture
 
@@ -779,8 +706,7 @@ eCFR API ──sync──▶ SQLite (sections + FTS5 + structure meta)
   `update`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
   `refs`, `cite-check`, `doctor`, `serve`, `export`, `verify`, and the
   `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
-- `docs/SPEC.md` — the design authority; `docs/research/delivery-log.md` —
-  the review dispositions and the closed delivery record
+- `docs/SPEC.md` — the design authority
 
 Sync is atomic: the title's slice of the index is replaced inside one
 `BEGIN IMMEDIATE` transaction under WAL, so concurrent readers never see a
@@ -797,19 +723,15 @@ not legal advice; verify citations against the official eCFR.
 ## Security
 
 See [SECURITY.md](https://github.com/SureForgeTech/sureforge-cfr/blob/main/SECURITY.md) for reporting vulnerabilities and the security
-posture summary. Reported by default: lint/strict-TS/typecheck/coverage/Audit
-gates (plus local trivy/semgrep/osv-scanner/gitleaks scans), zero runtime
-dependencies beyond the MCP SDK, XML parser hardening (no
+posture summary. In short: three direct runtime dependencies (the MCP SDK, an
+XML parser and a schema validator), XML parser hardening (no
 DOCTYPE, bounded depth/size), FTS query sanitization (no SQL injection
 surface), and loopback-only networking by default.
 
 ## Feedback
 
-Wrong citation, ranking surprise, installation obstacle, feature request:
-[open an issue](https://github.com/SureForgeTech/sureforge-cfr/issues) (usage questions
-fit [Discussions](https://github.com/SureForgeTech/sureforge-cfr/discussions)). User
-feedback is the project's demand signal — the roadmap's stage E reads it
-before any expansion decision.
+Wrong citation, surprising search result, trouble installing, a question or an
+idea: [open an issue](https://github.com/SureForgeTech/sureforge-cfr/issues).
 
 ## License
 
