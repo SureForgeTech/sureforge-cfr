@@ -1600,7 +1600,10 @@ async function runCiteCheckDispatch(
     demo: parsed.demo,
   });
   io.out(parsed.json ? `${JSON.stringify(report, null, 2)}\n` : formatCiteCheckReport(report));
-  return report.summary.missing === 0 && report.summary.ambiguous === 0 ? EXIT.OK : EXIT.ERROR;
+  const mismatched = report.citations.some((entry) => entry.status === 'mismatch');
+  return report.summary.missing === 0 && report.summary.ambiguous === 0 && !mismatched
+    ? EXIT.OK
+    : EXIT.ERROR;
 }
 
 function runDoctorDispatch(

@@ -1,0 +1,139 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import { extractAllCitations, verifyCitationsInStore } from '../src/core/cite-check.js';
+import { main } from '../src/cli.js';
+import { makeSection, openTempStore } from './helpers.js';
+
+/** One Title 48 section, in the chapter the agency name implies. */
+const agencySection = (citation: string, part: string, chapter: string) =>
+  makeSection({ title: 48, chapter, part, citation, path: `/title:48/part:${part}` });
+
+const temp = openTempStore({
+  sections: [
+    agencySection('52.204-21', '52', 'I'),
+    agencySection('52.212-5', '52', 'I'),
+    agencySection('52.219-8', '52', 'I'),
+    agencySection('252.204-7012', '252', 'II'),
+  ],
+});
+
+afterAll(() => temp.cleanup());
+
+describe('the name a contractor writes, and the prose that is not one', () => {
+  const namedForms = ['52.204-21', '252.204-7012'];
+  it.each([
+    ['FAR §§ 52.204-21', ['52.204-21']],
+    ['FAR clause § 52.204-21', ['52.204-21']],
+    ['DFARS 215.404-71-1', ['215.404-71-1']],
+    ['FAR 52.204-21 applies to this contract.', ['52.204-21']],
+    ['FAR\n52.204-21,FAR\t52.212-5,FAR\u00a052.219-8', ['52.204-21', '52.212-5', '52.219-8']],
+    ['Federal Acquisition Regulation (FAR) 52.204-21 and (DFARS) 252.204-7012', namedForms],
+    ['FAR clauses 52.204-21 and 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR provision 52.204-7 and FAR provisions 52.212-1', ['52.204-7', '52.212-1']],
+    ['FAR 15.101 requires compliance and DFARS 215.300 applies', ['15.101', '215.300']],
+    ['FAR 52.204-21 (NOV 2021)\n52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 (NOV 2021)\n- 52.212-5\n- 15.101', ['52.204-21', '52.212-5', '15.101']],
+    ['FAR 52.204-21\n4.5', ['52.204-21']],
+    ['FAR 52.204-21\n192.168.1.1\n555.123.4567', ['52.204-21']],
+    ['DFARS 252.204-70123', ['252.204-70123']],
+    ['DFARS 252.204-7012A', ['252.204-7012a']],
+    ['DFARS 252.204\u20117012', ['252.204-7012']],
+    ['(as required by the FAR) 3.101 Scope', []],
+    ['as required by the FAR (§ 52.204-21), 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 1.2.3', []],
+    ['under the FAR and 4.5.', []],
+    ['so far 4.5 percent', []],
+    ['FAR 4.5 percent more', []],
+    ['far away', []],
+    ['SO FAR 4.5 percent', []],
+  ])('reads %s', (input, citations) => {
+    expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
+  });
+});
+
+describe('the list that follows one name', () => {
+  it.each([
+    ['FAR 52.204-21, 52.212-5 and 52.219-8 AND 52.204-21', ['52.204-21', '52.212-5', '52.219-8']],
+    ['FAR 52.204-21; 52.212-5 & 52.219-8', ['52.204-21', '52.212-5', '52.219-8']],
+    ['FAR 52.204-21 or 52.212-5 OR 52.219-8 / 52.204-21', ['52.204-21', '52.212-5', '52.219-8']],
+    ['FAR 52.204-21 (b)(1), 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21, (DEVIATION 2024-O0013), 52.212-5', ['52.204-21', '52.212-5']],
+  ])('follows the list in %s', (input, citations) => {
+    const report = verifyCitationsInStore(temp.store, input);
+    expect(report.citations.map((entry) => entry.citation)).toEqual(citations);
+    expect(report.citations.every((entry) => entry.status === 'verified')).toBe(true);
+  });
+});
+
+describe('a name that starts a new list', () => {
+  const withInnerSection = 'FAR 52.204-21 (see § 52.212-5), 52.219-8';
+  it.each([
+    ['FAR 52.204-21, DFARS 252.204-7012', ['FAR 52.204-21', 'DFARS 252.204-7012']],
+    ['FAR 52.204-21, 48 CFR 52.204-21', ['FAR 52.204-21']],
+    ['FAR § 52.204-21, DFARS § 252.204-7012', ['FAR 52.204-21', 'DFARS 252.204-7012']],
+    [withInnerSection, ['FAR 52.204-21', '§ 52.212-5', 'FAR 52.219-8']],
+    ['FAR § 52.204-21, 52.212-5', ['FAR 52.204-21', 'FAR 52.212-5']],
+    ['FAR 52.204-21 (see DFARS) and 52.212-5', ['FAR 52.204-21', 'FAR 52.212-5']],
+  ])('reads %s', (input, raws) => {
+    expect(extractAllCitations(input).items.map((item) => item.raw)).toEqual(raws);
+  });
+});
+
+describe('a name whose part disagrees with it', () => {
+  it('reports FAR 252.204-7012 instead of reading it', () => {
+    const entry = verifyCitationsInStore(temp.store, 'FAR 252.204-7012').citations[0];
+    expect(entry).toMatchObject({ status: 'mismatch', title: null, heading: null });
+    expect(entry?.reason).toContain('FAR covers Title 48 parts 1-99');
+    expect(entry?.reason).toContain('part 252');
+  });
+
+  it('reports a listed number outside the range, and reads the other name', () => {
+    const listed = verifyCitationsInStore(temp.store, 'FAR 52.204-21, 150.1 applies');
+    expect(listed.citations.map((entry) => entry.status)).toEqual(['verified', 'mismatch']);
+    const beside = verifyCitationsInStore(temp.store, 'FAR 252.204-7012 and DFARS 252.204-7012');
+    expect(beside.citations.map((entry) => entry.status)).toEqual(['mismatch', 'verified']);
+    const both = verifyCitationsInStore(temp.store, 'FAR 150.1 and DFARS 150.1').citations;
+    expect(both.map((entry) => entry.status)).toEqual(['mismatch', 'mismatch']);
+    expect(both[1]?.reason).toContain('DFARS covers Title 48 parts 200-299');
+  });
+});
+
+describe('a text with many citations', () => {
+  it('caps the mismatches, and scans 200 000 characters without a quadratic pass', () => {
+    const many = Array.from({ length: 105 }, (_, index) => `FAR ${100 + index}.1`).join(', ');
+    const report = verifyCitationsInStore(temp.store, many);
+    expect(report.summary.truncated).toBe(true);
+    expect(report.citations.map((entry) => entry.status)).toEqual(Array(100).fill('mismatch'));
+    const unit = 'FAR § 52.204-21, ';
+    const hostile = unit.repeat(Math.floor(200_000 / unit.length)).padEnd(200_000, ' ');
+    expect(hostile).toHaveLength(200_000);
+    expect(verifyCitationsInStore(temp.store, hostile).citations).toHaveLength(1);
+    const repeated = '(FAR) 1.1, '.repeat(16_666).padEnd(200_000, ' ');
+    expect(verifyCitationsInStore(temp.store, repeated).citations).toHaveLength(1);
+  });
+});
+
+/** Run the command the way a person does, and keep what it printed. */
+async function citeCheck(text: string): Promise<{ code: number; out: string }> {
+  let out = '';
+  const code = await main(['cite-check', '--text', text], {
+    env: { CFR_INDEX_PATH: temp.indexPath, CFR_AUTO_SYNC: '0' },
+    out: (chunk) => (out += chunk),
+    err: () => {},
+  });
+  return { code, out };
+}
+
+describe('the cite-check command', () => {
+  it('reads a contract clause list, and fails a disagreement', async () => {
+    const ok = await citeCheck(
+      'Offerors shall comply with FAR 52.204-21, 52.212-5 and 52.219-8, and with DFARS 252.204-7012 (MAY 2024).',
+    );
+    expect(ok.code).toBe(0);
+    expect(ok.out).toContain('[OK] 48 CFR 52.204-21');
+    expect(ok.out).toContain('[OK] 48 CFR 252.204-7012');
+    const bad = await citeCheck('Offerors shall comply with FAR 252.204-7012.');
+    expect(bad.code).toBe(1);
+    expect(bad.out).toContain('[MISMATCH] FAR 252.204-7012');
+    expect(bad.out).toContain('parts 1-99');
+  });
+});

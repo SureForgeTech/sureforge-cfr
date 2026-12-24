@@ -1,3 +1,4 @@
+import { parseAgencyCitation } from './citations.js';
 import { ServiceError } from './errors.js';
 import type { SectionRow, Store } from './store.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
@@ -18,7 +19,19 @@ const SECTION_SIGN_RE = new RegExp(
   'gi',
 );
 
-export type CitationStatus = 'verified' | 'missing' | 'unindexed_title' | 'ambiguous';
+/** The agency name a contractor writes, in CAPS: `so far 4.5 percent` is prose. */
+const AGENCY_NAME_RE = /(?:\((FAR|DFARS)\)|\b(FAR|DFARS))\s+/g;
+const AGENCY_CLAUSE_RE = /(?:clauses?|provisions?)\s+/iy;
+const AGENCY_SIGN_RE = /§§?\s*/y;
+const AGENCY_PAREN_RE = /\s*\((?!(?:FAR|DFARS)\))[^()]*\)/y;
+const AGENCY_NUMBER_RE = /\d{1,4}\.\d+[a-z]{0,3}/iy;
+const AGENCY_NUMBER_TAIL_RE = /[-\u2011]\d+[a-z]{0,3}/iy;
+const AGENCY_SEPARATOR_RE = /(?:,|;|&|\/|\band\b|\bor\b)/iy;
+const AGENCY_BULLET_RE = /[-*•]\s*/y;
+const AGENCY_GAP_RE = /\s*/y;
+const SENTENCE_END_CHARS = '.,;:!?)]}"\'';
+
+export type CitationStatus = 'verified' | 'missing' | 'unindexed_title' | 'ambiguous' | 'mismatch';
 
 export interface VerifiedCitation {
   readonly raw: string;
@@ -30,6 +43,7 @@ export interface VerifiedCitation {
   readonly sourceUrl: string | null;
   readonly sourceUrlAtIndexDate: string | null;
   readonly candidates?: ReadonlyArray<string>;
+  readonly reason?: string;
 }
 
 export interface CitationVerificationReport {
@@ -48,6 +62,7 @@ interface ExtractedItem {
   readonly raw: string;
   readonly title: number | null;
   readonly citation: string;
+  readonly mismatch?: string;
 }
 
 interface PositionedItem {
@@ -81,16 +96,20 @@ function collectTitledCitations(text: string): {
   return { spans, matches };
 }
 
+/** The bare (`§ X.Y`) citations, minus the covered ones; the spans are read with a pointer. */
 function collectBareCitations(
   text: string,
   coveredSpans: ReadonlyArray<{ start: number; end: number }>,
 ): PositionedItem[] {
   const matches: PositionedItem[] = [];
+  let spanIndex = 0;
   SECTION_SIGN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = SECTION_SIGN_RE.exec(text)) !== null) {
     const start = match.index;
-    if (coveredSpans.some((span) => start >= span.start && start < span.end)) continue;
+    while ((coveredSpans[spanIndex]?.end ?? Infinity) <= start) spanIndex += 1;
+    const span = coveredSpans[spanIndex];
+    if (span !== undefined && start >= span.start && start < span.end) continue;
     const list = match[1];
     if (list === undefined) continue;
     for (const part of list.split(',')) {
@@ -102,29 +121,148 @@ function collectBareCitations(
   return matches;
 }
 
+interface AgencyNum {
+  readonly number: string;
+  readonly numberEnd: number;
+  readonly followed: boolean;
+  readonly soft: boolean;
+}
+
+function skipParens(text: string, at: number): number {
+  let pos = at;
+  for (;;) {
+    AGENCY_PAREN_RE.lastIndex = pos;
+    const paren = AGENCY_PAREN_RE.exec(text);
+    if (paren === null) return pos;
+    pos = paren.index + paren[0].length;
+  }
+}
+
+function gapAt(text: string, at: number): string {
+  AGENCY_GAP_RE.lastIndex = at;
+  return AGENCY_GAP_RE.exec(text)?.[0] ?? '';
+}
+
+function agencyItemStart(text: string, at: number, allowSeparator: boolean): number {
+  let pos = at;
+  for (;;) {
+    pos = skipParens(text, pos + gapAt(text, pos).length);
+    pos += gapAt(text, pos).length;
+    AGENCY_BULLET_RE.lastIndex = pos;
+    pos += AGENCY_BULLET_RE.exec(text)?.[0].length ?? 0;
+    AGENCY_SEPARATOR_RE.lastIndex = pos;
+    const separator = AGENCY_SEPARATOR_RE.exec(text);
+    // A separator straight after the name means the name owns no number.
+    if (separator === null || (!allowSeparator && pos === at)) return pos;
+    pos = separator.index + separator[0].length;
+  }
+}
+
+function readAgencyItem(text: string, at: number, first: boolean, soft: boolean): AgencyNum | null {
+  const start = agencyItemStart(text, at, !first);
+  AGENCY_NUMBER_RE.lastIndex = start;
+  const numberMatch = AGENCY_NUMBER_RE.exec(text);
+  if (numberMatch === null) return null;
+  let number = numberMatch[0];
+  let pos = numberMatch.index + number.length;
+  for (;;) {
+    AGENCY_NUMBER_TAIL_RE.lastIndex = pos;
+    const tail = AGENCY_NUMBER_TAIL_RE.exec(text);
+    if (tail === null) break;
+    number += tail[0].replace(/\u2011/g, '-');
+    pos = tail.index + tail[0].length;
+  }
+  if (/^(?:[a-z0-9]|\.\d)/i.test(text.slice(pos, pos + 2))) return null;
+  const strong = /-|\.\d{3}/.test(number);
+  // The number ends BEFORE its parentheticals: a bare `§ X.Y` inside one is its own citation.
+  const parensEnd = skipParens(text, pos);
+  const gap = gapAt(text, parensEnd);
+  const after = parensEnd + gap.length;
+  AGENCY_SEPARATOR_RE.lastIndex = after;
+  const separator = AGENCY_SEPARATOR_RE.exec(text);
+  const followed = separator !== null;
+  const accepted =
+    followed ||
+    strong ||
+    gap.includes('\n') ||
+    after >= text.length ||
+    SENTENCE_END_CHARS.includes(text.charAt(after));
+  if (first && !accepted) return null;
+  if (soft && !strong) return null;
+  return { number, numberEnd: pos, followed, soft: !followed && gap.includes('\n') };
+}
+
+function agencyItem(name: string, number: string): ExtractedItem | null {
+  const parsed = parseAgencyCitation(`${name} ${number}`);
+  if (parsed === null) return null;
+  const raw = `${name} ${number}`;
+  if (parsed.kind === 'section') return { raw, title: parsed.title, citation: parsed.citation };
+  if (parsed.kind === 'mismatch') {
+    return { raw, title: null, citation: number.toLowerCase(), mismatch: parsed.message };
+  }
+  return { raw, title: parsed.title, citation: parsed.body };
+}
+
+function collectAgencyCitations(text: string): {
+  readonly spans: Array<{ start: number; end: number }>;
+  readonly matches: PositionedItem[];
+} {
+  const spans: Array<{ start: number; end: number }> = [];
+  const matches: PositionedItem[] = [];
+  AGENCY_NAME_RE.lastIndex = 0;
+  let nameMatch: RegExpExecArray | null;
+  while ((nameMatch = AGENCY_NAME_RE.exec(text)) !== null) {
+    const name = nameMatch[1] ?? nameMatch[2] ?? '';
+    let pos = nameMatch.index + nameMatch[0].length;
+    AGENCY_CLAUSE_RE.lastIndex = pos;
+    const clause = AGENCY_CLAUSE_RE.exec(text);
+    if (clause !== null) pos = clause.index + clause[0].length;
+    AGENCY_SIGN_RE.lastIndex = pos;
+    const sign = AGENCY_SIGN_RE.exec(text);
+    if (sign !== null) pos = sign.index + sign[0].length;
+    let end = -1;
+    let soft = false;
+    for (;;) {
+      const item = readAgencyItem(text, pos, end < 0, soft);
+      if (item === null) break;
+      soft = item.soft;
+      const parsed = agencyItem(name, item.number);
+      if (parsed !== null) matches.push({ pos: item.numberEnd - item.number.length, item: parsed });
+      if (end < 0) end = item.numberEnd;
+      if (!item.followed && !item.soft) break;
+      pos = skipParens(text, item.numberEnd);
+    }
+    if (end >= 0) spans.push({ start: sign?.index ?? end - 1, end });
+  }
+  return { spans, matches };
+}
+
 /**
- * Extract explicit (`N CFR X.Y`) and bare (`§ X.Y`) CFR citations from text,
- * deduplicated in first-seen order without double-counting `N CFR § X.Y`.
+ * Extract explicit (`N CFR X.Y`), bare (`§ X.Y`) and named (FAR/DFARS)
+ * citations from text, deduplicated in first-seen order.
  */
 export function extractAllCitations(text: string): {
   readonly items: ExtractedItem[];
   readonly truncated: boolean;
 } {
-  const { spans, matches: titled } = collectTitledCitations(text);
-  const bare = collectBareCitations(text, spans);
-  const combined = [...titled, ...bare].sort((a, b) => a.pos - b.pos);
+  const titled = collectTitledCitations(text);
+  const agency = collectAgencyCitations(text);
+  const covered = [...titled.spans, ...agency.spans].sort((a, b) => a.start - b.start);
+  const bare = collectBareCitations(text, covered);
+  const combined = [...titled.matches, ...agency.matches, ...bare].sort((a, b) => a.pos - b.pos);
   const seen = new Set<string>();
   const items: ExtractedItem[] = [];
   let truncated = false;
-  for (const entry of combined) {
-    const key = `${entry.item.title ?? 'any'}:${entry.item.citation}`;
+  for (const { item } of combined) {
+    const scope = item.mismatch === undefined ? (item.title ?? 'any') : item.raw.toLowerCase();
+    const key = `${scope}:${item.citation}`;
     if (seen.has(key)) continue;
     seen.add(key);
     if (items.length >= MAX_CITE_CHECK_ITEMS) {
       truncated = true;
       break;
     }
-    items.push(entry.item);
+    items.push(item);
   }
   return { items, truncated };
 }
@@ -243,7 +381,21 @@ export function verifyCitationsInStore(
 
   const indexedTitles = new Set(store.indexedTitles());
   const { items, truncated } = extractAllCitations(text);
-  const citations = items.map((item) => {
+  const citations = items.map((item): VerifiedCitation => {
+    // A name whose part disagrees with it is REPORTED, never looked up.
+    if (item.mismatch !== undefined) {
+      return {
+        raw: item.raw,
+        title: null,
+        citation: item.citation,
+        status: 'mismatch',
+        reason: item.mismatch,
+        heading: null,
+        issueDate: null,
+        sourceUrl: null,
+        sourceUrlAtIndexDate: null,
+      };
+    }
     const targetTitle = item.title ?? defaultTitle ?? null;
     return targetTitle !== null
       ? verifyTitledItem(store, indexedTitles, item, targetTitle)
