@@ -60,7 +60,9 @@ describe('MCP server while the index is being prepared', () => {
       now: () => clock,
       ...overrides,
     });
-    const service = new CFRService(temp.store, 7, undefined, logger, { configuredTitles: TITLES });
+    const service = new CFRService(temp.store, 7, undefined, logger, {
+      expectedTitles: () => TITLES,
+    });
     const server = buildMcpServer(service, logger, { availability });
     client = new Client({ name: 'test-client', version: '1.0.0' });
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
@@ -128,7 +130,7 @@ describe('MCP server while the index is being prepared', () => {
       const partial = await search();
       expect(partial.isError).toBe(false);
       expect(partial.text).toMatch(
-        /1 of 2 .*not be downloaded; run `[^`]* --title 38`.*not covered: 38\./,
+        /1 of 2 .*not in this index; run `[^`]* --title 38`.*not covered: 38\./,
       );
     });
   });

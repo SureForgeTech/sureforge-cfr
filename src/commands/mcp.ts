@@ -1,11 +1,17 @@
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
-import { servingTitle, type AppConfig } from '../config.js';
+import type { AppConfig } from '../config.js';
 import type { Logger } from '../logger.js';
 import { CFRService } from '../core/service.js';
 import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { buildMcpServer } from '../mcp/server.js';
-import { ensureIndex, createEcfrApi, indexCoverage, syncInWorker } from './ensure-index.js';
+import {
+  createEcfrApi,
+  currentTitles,
+  ensureIndex,
+  indexCoverage,
+  syncInWorker,
+} from './ensure-index.js';
 import { prepareIndex, tryBuildLock } from './index-preparation.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
 
@@ -60,9 +66,7 @@ export async function runMcpCommand(
         })
       : undefined;
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
-      statusTitle: servingTitle(config.titles),
-      configuredTitles: config.titles,
-      followActiveCatalog: config.syncAllTitles === true,
+      expectedTitles: () => currentTitles(store, config),
     });
     const server = buildMcpServer(service, logger, {
       ecfr,

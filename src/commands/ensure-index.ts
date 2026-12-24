@@ -344,19 +344,30 @@ export function syncInWorker(
   });
 }
 
+/**
+ * The titles the index should hold now. A server keeps only the user's
+ * settings and asks this at each use, because another process may change
+ * what the index records while it runs. An explicit `CFR_TITLES` never moves.
+ */
+export function currentTitles(store: Store, config: AppConfig): readonly number[] {
+  return config.syncAllTitles === true
+    ? (store.activeTitleCatalog() ?? config.titles)
+    : config.titles;
+}
+
 /** One configured title's startup readiness facts. */
 interface TitleReadiness {
   /** The configured title number. */
   readonly title: number;
-  /** Rows this title holds locally; 0 means the title was never indexed. */
-  readonly rows: number;
+  /** True when the title has rows; false means it was never indexed. */
+  readonly held: boolean;
   /** True when the title has no rows, or its freshness record is missing or aged past `maxAgeDays`. */
   readonly needsSync: boolean;
 }
 
 /**
  * Readiness facts for every CONFIGURED title, from the per-title metadata
- * and row counts the sync already maintains — no new schema (issue #314).
+ * and rows the sync already maintains — no new schema (issue #314).
  *
  * The freshness record read is `title.<N>.synced_at`, or the legacy
  * unprefixed `synced_at` for Title 38 — the exact key rule
@@ -366,16 +377,14 @@ interface TitleReadiness {
  */
 function titleReadiness(store: Store, config: AppConfig, now = Date.now()): TitleReadiness[] {
   const maxAgeMs = config.maxAgeDays * 24 * 60 * 60 * 1000;
-  const titles =
-    config.syncAllTitles === true ? (store.activeTitleCatalog() ?? config.titles) : config.titles;
-  return titles.map((title) => {
-    const rows = store.countSections(title);
+  return currentTitles(store, config).map((title) => {
+    const held = store.holdsTitle(title);
     const syncedAt = store.getMeta(
       (title === DEFAULT_TITLE ? '' : `title.${title}.`) + 'synced_at',
     );
     const ageMs = syncedAt === null ? Number.NaN : now - Date.parse(syncedAt);
     const stale = syncedAt === null || !Number.isFinite(ageMs) || ageMs > maxAgeMs;
-    return { title, rows, needsSync: rows === 0 || stale };
+    return { title, held, needsSync: !held || stale };
   });
 }
 
@@ -390,7 +399,7 @@ export function indexCoverage(store: Store, config: AppConfig, asOf?: number): I
   const readiness = titleReadiness(store, config, asOf);
   return {
     expected: readiness.map((entry) => entry.title),
-    missing: readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title),
+    missing: readiness.filter((entry) => !entry.held).map((entry) => entry.title),
     needsSync: readiness.some((entry) => entry.needsSync),
     allTitles: config.syncAllTitles === true,
   };
@@ -451,7 +460,7 @@ export async function ensureIndex(
   // record — and was never prepared. The facts come from the per-title
   // metadata the sync already writes and the per-title row counts.
   const readiness = titleReadiness(store, config, deps.asOf);
-  const missing = readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title);
+  const missing = readiness.filter((entry) => !entry.held).map((entry) => entry.title);
   const needsSync = readiness.filter((entry) => entry.needsSync).map((entry) => entry.title);
 
   if (config.autoSync && needsSync.length > 0) {

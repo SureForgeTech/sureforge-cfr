@@ -92,6 +92,8 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
   const waitForOther =
     deps.waitForOther ?? (() => sleep(OTHER_BUILD_POLL_MS, undefined, { ref: false }));
   let running = false;
+  // Set once nothing is owed. It only stops further builds: another process may
+  // add titles later, and downloads them itself, but they are still reported.
   let complete = false;
   // True while another process holds the build.
   let waiting = false;
@@ -122,7 +124,10 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
     heldRows = missing.length < expected.length;
     startedAt = now();
     void run()
-      .then(() => deps.logger.info('index preparation ended', { elapsedMs: now() - startedAt }))
+      .then(() => {
+        complete = !deps.coverage().needsSync;
+        deps.logger.info('index preparation ended', { elapsedMs: now() - startedAt });
+      })
       .catch((error: unknown) => {
         deps.logger.warn('index preparation failed', {
           message: error instanceof Error ? error.message : String(error),
@@ -167,7 +172,7 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
         `INCOMPLETE INDEX: ${progress}. ` +
         (running
           ? `The rest are still being prepared. ${other}`
-          : `The rest could not be downloaded; run ${updateCommand(missing, allTitles)} in a ` +
+          : `The rest are not in this index; run ${updateCommand(missing, allTitles)} in a ` +
             'terminal, with CFR_INDEX_PATH set if the app sets it. ') +
         'A provision not found here may still exist. ' +
         `Titles not covered: ${missing.join(', ')}.`,
@@ -179,13 +184,9 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
   else complete = true;
 
   return () => {
-    if (complete) return { kind: 'ready' };
     const coverage = deps.coverage();
-    if (!running && !coverage.needsSync) {
-      complete = true;
-      return { kind: 'ready' };
-    }
-    if (!running && now() - endedAt >= retryMs) {
+    if (!running && !coverage.needsSync) complete = true;
+    if (!running && !complete && now() - endedAt >= retryMs) {
       retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
       start(coverage);
     }
