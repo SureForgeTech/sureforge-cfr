@@ -149,6 +149,61 @@ describe('MCP server while the index is being prepared', () => {
     expect((await search()).text).toContain('still preparing');
   });
 
+  it('serves a complete but stale index, and retries its refresh until that succeeds', async () => {
+    const age = (title: number): void =>
+      temp.store.setMeta(
+        title === 38 ? 'synced_at' : `title.${title}.synced_at`,
+        '2020-01-01T00:00:00.000Z',
+      );
+    void download.build();
+    await download.next('commit');
+    await download.next('commit');
+    await vi.waitFor(() => expect(temp.store.countSections(38)).toBe(1));
+    TITLES.forEach(age);
+    // The worker exits 0 when a refresh fails but rows are held, so a failure
+    // here is a build that resolves and leaves the index stale.
+    let online = false;
+    const build = vi.fn(async () => {
+      const now = new Date().toISOString();
+      if (online) temp.store.setMeta('title.4.synced_at', now);
+      if (online) temp.store.setMeta('synced_at', now);
+    });
+    await connect({ build });
+    const stale = await search();
+    expect(stale).toMatchObject({ isError: false, notice: expect.stringContaining('stale') });
+    clock += 59_000;
+    await search();
+    expect(build).toHaveBeenCalledTimes(1);
+
+    online = true;
+    clock += 1_000;
+    await search();
+    await vi.waitFor(() => expect(build).toHaveBeenCalledTimes(2));
+    expect(await search()).toMatchObject({ isError: false, notice: null });
+    // Finished: titles that age later belong to the periodic refresh.
+    TITLES.forEach(age);
+    clock += 10 * 60 * 60_000;
+    await search();
+    expect(build).toHaveBeenCalledTimes(2);
+  });
+
+  it('never rebuilds a fresh index, and judges ages at the moment it started', async () => {
+    void download.build();
+    await download.next('commit');
+    await download.next('commit');
+    await vi.waitFor(() => expect(temp.store.countSections(38)).toBe(1));
+    const build = vi.fn(async () => undefined);
+    await connect({ build });
+    clock += 10 * 60 * 60_000;
+    expect((await search()).isError).toBe(false);
+    expect(build).not.toHaveBeenCalled();
+
+    const daily = loadConfig({ CFR_TITLES: TITLES.join(','), CFR_MAX_AGE_DAYS: '0' });
+    const synced = Date.parse(temp.store.getMeta('title.4.synced_at') ?? '');
+    expect(indexCoverage(temp.store, daily, synced + 60_000).needsSync).toBe(true);
+    expect(indexCoverage(temp.store, daily, synced - 60_000).needsSync).toBe(false);
+  });
+
   it('waits for a build another process is running instead of repeating it', async () => {
     let otherIsBuilding = true;
     const build = vi.fn(download.build);

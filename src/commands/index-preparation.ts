@@ -181,14 +181,16 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
   return () => {
     if (complete) return { kind: 'ready' };
     const coverage = deps.coverage();
-    if (coverage.missing.length === 0) {
-      if (!running) complete = true;
+    if (!running && !coverage.needsSync) {
+      complete = true;
       return { kind: 'ready' };
     }
     if (!running && now() - endedAt >= retryMs) {
       retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
       start(coverage);
     }
-    return describe(coverage);
+    // Stale rows are served while a refresh is owed: answers carry their own
+    // staleness flags.
+    return coverage.missing.length === 0 ? { kind: 'ready' } : describe(coverage);
   };
 }
