@@ -2,7 +2,9 @@ import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import {
   agencyRefusal,
+  agencyTitle,
   normalizeCitation,
+  normalizeProvisionCitation,
   normalizeTitledCitation,
   parseAgencyCitation,
   upstreamCitation,
@@ -657,22 +659,15 @@ function stripParagraphSuffix(query: string): string {
 /**
  * A citation, with the CFR title it NAMES when it names one.
  *
- * `32 CFR § 70.1` names Title 32; `4.125` uses the request's scope.
- *
  * `part` is the third kind: an agency supplement's part (`FAR Part 15`)
- * names a PART of a title — a scope, not a provision. It is carried here
- * so that no consumer can mistake it for a section.
+ * names a PART of a title — a scope, not a provision.
  */
 type ResolvedCitation =
   | { readonly kind: 'section'; readonly citation: string; readonly title: number | undefined }
   | { readonly kind: 'appendix'; readonly citation: string; readonly title: number | undefined }
   | { readonly kind: 'part'; readonly citation: string; readonly title: number };
 
-/**
- * A citation that names a PROVISION — a section or an appendix.
- *
- * The pin machinery works on provisions only: a part has no row to pin.
- */
+/** A citation that names a PROVISION — a section or an appendix. */
 interface ProvisionCitation {
   readonly kind: 'section' | 'appendix';
   readonly citation: string;
@@ -680,16 +675,28 @@ interface ProvisionCitation {
 }
 
 /**
- * The provision a citation names, and the authority it names with it.
- *
- * The title-named parser runs FIRST: a citation that names its title is
- * the form the product prints, and it settles the authority on its own.
+ * The bare citation a query names, with no title of its own.
  */
-function parseCitation(input: string): ResolvedCitation | null {
-  const titled = normalizeTitledCitation(input);
-  if (titled !== null) return titled;
+function parseBare(input: string): ProvisionCitation | null {
   const plain = normalizeCitation(input);
   return plain === null ? null : { ...plain, title: undefined };
+}
+
+/**
+ * The provision a citation names, and the authority it names with it.
+ *
+ * The title-named parser runs FIRST: it settles the authority on its own.
+ */
+function parseCitation(input: string): ResolvedCitation | null {
+  return normalizeTitledCitation(input) ?? parseBare(input);
+}
+
+/**
+ * The provision a citation names, with no agency form in it: the agency
+ * read takes those first, and a PART is a scope, not a provision.
+ */
+function parseProvision(input: string): ProvisionCitation | null {
+  return normalizeProvisionCitation(input) ?? parseBare(input);
 }
 
 /** What a search runs in: the whole scope, or ONE part of one title. */
@@ -702,10 +709,8 @@ type SearchTarget =
  *
  * A PART citation names the part the search runs in: `FAR Part 15` searches
  * Title 48 part 15. The part's OWN title wins over `all` — a part number
- * names a part of ONE title, and searching every title for "part 15" would
- * blend two authorities into one unlabeled list. An explicit title wins over
- * the citation's own, and the conflict between the two is reported in
- * `notice`.
+ * names a part of ONE title. An explicit title wins over the citation's own,
+ * and the conflict between the two is reported in `notice`.
  */
 function searchTarget(
   title: number | 'all' | undefined,
@@ -722,10 +727,8 @@ function searchTarget(
 }
 
 /**
- * The notice for a citation whose title is outside the search scope.
- *
- * The scope the caller asked for wins; the notice says which title the
- * citation names.
+ * The notice for a citation whose title is outside the search scope: the
+ * scope the caller asked for wins, and the notice names the title.
  */
 function scopeNoticeFor(scope: TitleScope, citedTitle: number | undefined): string | null {
   if (scope === 'all' || citedTitle === undefined || citedTitle === scope) return null;
@@ -733,12 +736,9 @@ function scopeNoticeFor(scope: TitleScope, citedTitle: number | undefined): stri
 }
 
 /**
- * The notice for a query the supplement layer REFUSES.
- *
- * A query that names a supplement whose prefix disagrees with the part it
- * cites (`FAR 252.204-7012`), or a supplement this reader does not support,
- * cannot be answered by the index. The refusal is REPORTED — in the same
- * `notice` channel as every other thing the reader must know.
+ * The notice for a query the supplement layer REFUSES: it cannot be
+ * answered by the index, so the refusal is REPORTED in the same `notice`
+ * channel as every other thing the reader must know.
  */
 function refusalNotice(query: string): string | null {
   const refusal = agencyRefusal(query);
@@ -746,10 +746,8 @@ function refusalNotice(query: string): string | null {
 }
 
 /**
- * The notice for a part citation whose part is outside the search scope.
- *
- * The part the caller asked for wins; the notice says which part the
- * citation names.
+ * The notice for a part citation whose part is outside the search scope:
+ * the part the caller asked for wins, and the notice names the part.
  */
 function partScopeNotice(
   requested: string | undefined,
@@ -865,15 +863,11 @@ export class CFRService {
     const stripped = stripParagraphSuffix(query);
     const citation = parseCitation(stripped);
     const citedTitle = citation?.title;
-    // A REFUSAL is reported, never dropped: a query that names a supplement
-    // whose prefix disagrees with the part it cites (`FAR 252.204-7012`)
-    // cannot be answered by the index, so the search says so. The keyword
-    // search still runs (a search must never crash on a query that carries
-    // citation text), but the refusal is visible.
+    // A REFUSAL is reported, never dropped: the keyword search still runs
+    // (a search must never crash on a query that carries citation text),
+    // but the refusal is visible.
     const refusedNotice = refusalNotice(stripped);
-    // A PART citation names the part the search runs in: `FAR Part 15`
-    // searches Title 48 part 15. An explicit scope wins over the citation's
-    // own, and a conflict between the two is reported in the notice.
+    // A PART citation names the part the search runs in.
     const partCitation = citation?.kind === 'part' ? citation : null;
     const target = searchTarget(title, part, partCitation ?? undefined);
     const effectivePart = part ?? partCitation?.citation;
@@ -939,11 +933,8 @@ export class CFRService {
   }
 
   /**
-   * The candidate set for a search that NAMES A PART.
-   *
-   * A part is a SCOPE, not a keyword: the words "FAR Part 15" match
-   * whichever provisions happen to spell them, so the part's own provisions
-   * are the candidate set.
+   * The candidate set for a search that NAMES A PART: a part is a SCOPE, not
+   * a keyword, so the part's own provisions are the candidate set.
    */
   private partCandidates(
     query: string,
@@ -1208,12 +1199,13 @@ export class CFRService {
   ): SectionDetail {
     const parsed = citationInputSchema.safeParse(citationInput);
     if (!parsed.success) toServiceError(parsed.error, CITATION_HINTS);
-    // An agency supplement is read FIRST: `FAR 52.204-21` names a Title 48
-    // provision, and the supplement layer is the only reader that knows
-    // which title the name stands for.
+    // An agency supplement is read FIRST: the supplement layer is the only
+    // reader that knows which title the name stands for.
     const agency = parseAgencyCitation(parsed.data);
     if (agency !== null) return this.readAgencySection(agency, titleInput);
-    const normalized = parseCitation(parsed.data);
+    // The agency read took every part form, so what is left names a
+    // PROVISION.
+    const normalized = parseProvision(parsed.data);
     if (normalized === null) {
       // The strict grammar exists to keep search-pin heuristics honest. A
       // READ, though, should serve every stored provision: part-scoped
@@ -1239,15 +1231,6 @@ export class CFRService {
       );
     }
     const scope = requested === undefined ? normalized.title : requested;
-    if (normalized.kind === 'part') {
-      // A part is not a provision: the agency read above takes those, so
-      // this branch is unreachable — but the type allows it, and a part must
-      // never reach the store as a section.
-      throw new ServiceError(
-        `Title ${normalized.title} part ${normalized.citation} is not a section — search that part instead`,
-        'invalid_input',
-      );
-    }
     const row = this.resolveSection(normalized.citation, normalized.kind, scope);
     return this.sectionDetail(row);
   }
@@ -1255,13 +1238,11 @@ export class CFRService {
   /**
    * Read a provision an agency supplement names.
    *
-   * The supplement's name stands for a TITLE (`FAR` is Title 48 chapter 1),
-   * so the read settles the authority itself; the caller's `title` still
-   * wins, and a conflict between the two is the same error every other
-   * titled citation raises.
-   *
+   * The supplement's name stands for a TITLE, so the read settles the
+   * authority itself; the caller's `title` still wins, and a conflict
+   * between the two is the same error every other titled citation raises.
    * A REFUSAL is reported with the supplement's own message, never as
-   * "unrecognized citation" — that would hide a form the reader refused.
+   * "unrecognized citation".
    */
   private readAgencySection(
     agency: AgencyCitation,
@@ -1539,7 +1520,10 @@ export class CFRService {
   /** Resolve a single-title operation without silently preferring one authority. */
   singleIndexedTitle(title?: number, citation?: string): number {
     if (title !== undefined) return title;
-    const named = citation === undefined ? undefined : parseCitation(citation)?.title;
+    const named =
+      citation === undefined
+        ? undefined
+        : (parseCitation(citation)?.title ?? agencyTitle(citation));
     if (named !== undefined) return named;
     const [only, second] = this.store.storeSummary().titles;
     if (only !== undefined && second === undefined) return only;

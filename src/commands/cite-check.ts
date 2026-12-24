@@ -59,12 +59,10 @@ export async function runCiteCheckCommand(
 /**
  * Whether a citation names a PART rather than a provision.
  *
- * A part is a bare number (`15`); a section always carries the dot that
- * separates its part from its own number (`52.204-21`). The report prints
- * `48 CFR part 15` for a part, because `48 CFR 15` reads like a section —
- * and a reader who takes it for one looks for a provision that does not
- * exist. The shape of a part number is the shared one
- * (`core/part-number.ts`), not a second copy of it.
+ * A part is a bare number (`15`); a section always carries the dot. The
+ * report prints `48 CFR part 15` for a part, because `48 CFR 15` reads
+ * like a section. The shape of a part number is the shared one
+ * (`core/part-number.ts`).
  */
 function isPartCitation(citation: string): boolean {
   return PART_NUMBER_PATTERN.test(citation);
@@ -76,20 +74,15 @@ export function formatCiteCheckReport(report: CitationVerificationReport): strin
   const lines: string[] = [
     `Checked ${summary.total} citation(s): ${summary.verified} verified, ${summary.missing} missing, ${summary.unindexedTitle} unindexed title, ${summary.ambiguous} ambiguous${summary.truncated ? ' (truncated at limit)' : ''}`,
   ];
-  // The REFUSALS come before the citations: a form whose prefix and part
-  // disagree is the document's own defect, and it is the one thing in the
-  // report that no index can settle. The label says WHICH defect: a
-  // mismatch between the prefix and the part it cites, or a supplement this
-  // reader does not resolve.
+  // The REFUSALS come before the citations: a refused form is the
+  // document's own defect, and the label says WHICH one.
   for (const warning of report.warnings ?? []) {
     const label = warning.kind === 'unsupported' ? 'UNSUPPORTED' : 'MISMATCH';
     lines.push(`  [${label}] ${warning.raw} — ${warning.message}`);
   }
   for (const item of citations) {
     if (item.status === 'verified') {
-      // A PART carries no heading here (the part list holds counts, not
-      // titles), so the line says what it knows — the part and its issue
-      // date — instead of leaving a dangling dash.
+      // A PART carries no heading here, so the line says what it knows.
       const heading = item.heading === null ? '' : ` — ${item.heading}`;
       const label = isPartCitation(item.citation)
         ? `${item.title} CFR part ${item.citation}`

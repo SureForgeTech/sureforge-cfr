@@ -47,21 +47,14 @@ const SECTION_SIGN_RE = new RegExp(
  * THE LIST GRAMMAR: items are separated by `,`, `and` or `, and`, and an
  * item may carry the date it was read at (`(MAY 2024)`) without ending the
  * list. A PLURAL `Parts` carries the whole list; a SINGULAR `Part` carries
- * one item, because a part is one number: `FAR part 15, 2024 edition` names
- * part 15 and nothing else.
+ * one item, because a part is one number.
  *
- * THE PATTERN IS FLAT AND BOUNDED: a fixed alternation, one optional
- * keyword, and a bounded list of items — so it cannot backtrack into a
- * pathological shape.
- *
- * THE NAME BOUNDARY: the name may not be preceded by a word character or a
- * hyphen, so `X-FAR 52.204-21` is not a FAR form. It is the same guard the
- * read path uses: a name is a supplement or it is not.
+ * THE PATTERN IS FLAT AND BOUNDED, and the NAME BOUNDARY is the read path's:
+ * `X-FAR 52.204-21` is not a FAR form.
  */
 /**
- * A word written in any case: `part` matches `Part`, `PART` and `part`.
- *
- * The caps rule is about the agency's NAME, not about the words around it.
+ * A word written in any case: `part` matches `Part`, `PART` and `part` — the
+ * caps rule is about the agency's NAME, not about the words around it.
  */
 function anyCase(word: string): string {
   return [...word].map((letter) => `[${letter.toUpperCase()}${letter.toLowerCase()}]`).join('');
@@ -109,10 +102,8 @@ export interface VerifiedCitation {
  * A form the scan REFUSED — a prefix that disagrees with the part it
  * cites, or a real supplement this reader does not resolve.
  *
- * A refusal is not a citation and not a status: `FAR 252.204-7012` names a
- * part that lives in DFARS' chapter, so it is neither verified nor
- * missing — it is WRONG, and it is reported as such. Silently correcting
- * it to the DFARS form would answer a question nobody asked.
+ * A refusal is not a citation and not a status: `FAR 252.204-7012` is WRONG,
+ * and it is reported as such.
  */
 export interface CitationWarning {
   /** The form as the text wrote it. */
@@ -122,16 +113,14 @@ export interface CitationWarning {
   /**
    * WHY the form was refused: `'mismatch'` when the prefix and the part it
    * cites disagree, `'unsupported'` when the name is a real supplement this
-   * reader does not resolve. Absent on a warning that carries no kind.
+   * reader does not resolve.
    */
   readonly kind?: 'mismatch' | 'unsupported';
 }
 
 /**
- * A warning and WHERE the text wrote it.
- *
- * The position is what lets the report put its refusals in the order the
- * document wrote them, whichever producer found them.
+ * A warning and WHERE the text wrote it: the position puts the refusals in
+ * the order the document wrote them.
  */
 interface PositionedWarning {
   readonly pos: number;
@@ -151,9 +140,8 @@ export interface CitationVerificationReport {
   /**
    * The forms the scan refused.
    *
-   * Present ONLY when there is one: a report with no refusal carries no
-   * `warnings` key at all, so a caller can tell "nothing was refused" from
-   * "nothing was checked" without reading an empty list.
+   * Present ONLY when there is one, so a caller can tell "nothing was
+   * refused" from "nothing was checked" without reading an empty list.
    */
   readonly warnings?: ReadonlyArray<CitationWarning>;
 }
@@ -228,27 +216,18 @@ function scannedItems(match: RegExpExecArray): {
   readonly items: string[];
 } {
   const plural = match[3];
-  if (plural !== undefined) return { kind: 'part', items: partItems(plural) };
+  if (plural !== undefined) return { kind: 'part', items: itemsOf(plural, SCANNED_PART_ITEM_RE) };
   const singular = match[5];
   if (singular !== undefined) return { kind: 'part', items: [singular] };
-  return { kind: 'section', items: sectionItems(match[6] ?? '') };
+  return { kind: 'section', items: itemsOf(match[6] ?? '', SCANNED_SECTION_ITEM_RE) };
 }
 
-/** The section items of a body, in the order the text wrote them. */
-function sectionItems(body: string): string[] {
+/** The items of a body, in the order the text wrote them. */
+function itemsOf(body: string, pattern: RegExp): string[] {
   const items: string[] = [];
-  SCANNED_SECTION_ITEM_RE.lastIndex = 0;
+  pattern.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = SCANNED_SECTION_ITEM_RE.exec(body)) !== null) items.push(match[1] ?? '');
-  return items;
-}
-
-/** The part items of a body, in the order the text wrote them. */
-function partItems(body: string): string[] {
-  const items: string[] = [];
-  SCANNED_PART_ITEM_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = SCANNED_PART_ITEM_RE.exec(body)) !== null) items.push(match[1] ?? '');
+  while ((match = pattern.exec(body)) !== null) items.push(match[1] ?? '');
   return items;
 }
 
@@ -256,10 +235,8 @@ function partItems(body: string): string[] {
  * The agency-supplement forms in a text: `FAR 52.204-21`,
  * `DFARS clause 252.204-7012`, `FAR Part 15`.
  *
- * ONE PASS, THREE ANSWERS. A prefix that disagrees with the part it cites
- * is a REFUSAL — reported, never verified and never corrected. A name the
- * reader refuses by name is a refusal too. A name the reader does not know
- * is ordinary text.
+ * ONE PASS, THREE ANSWERS: a citation, a refusal by name, or ordinary
+ * text.
  */
 function collectAgencyCitations(text: string): {
   readonly spans: Array<{ start: number; end: number }>;
@@ -291,13 +268,10 @@ function collectAgencyCitations(text: string): {
       continue;
     }
     for (const item of items) {
-      // The CANONICAL spelling of the part (`part-number.ts`): the index
-      // holds the part without leading zeros, so `FAR Part 015` names the
-      // same part as `FAR Part 15`.
+      // The CANONICAL spelling of the part (`part-number.ts`).
       const cite = kind === 'part' ? normalizePartNumber(item) : item.toLowerCase();
       const raw = kind === 'part' ? `${name} Part ${item}` : `${name} ${cite}`;
-      // The rule is asked about the PART the item names: the chapter a
-      // provision belongs to is decided by its part.
+      // The rule is asked about the PART the item names.
       const answer = agencyChapter(entry, Number.parseInt(cite, 10), raw);
       if (!answer.ok) {
         warnings.push({
@@ -322,9 +296,7 @@ function collectAgencyCitations(text: string): {
 
 /**
  * The report's refusals: one warning per form, in the order the document
- * wrote them.
- *
- * A repeated citation warns ONCE — the document has one defect, not two.
+ * wrote them. A repeated citation warns ONCE.
  */
 function mergeWarnings(warnings: readonly PositionedWarning[]): CitationWarning[] {
   const seen = new Set<string>();
@@ -369,10 +341,6 @@ function extractCitations(text: string): {
  * Extract explicit (`N CFR X.Y`), bare (`§ X.Y`) and agency-supplement
  * (`FAR 52.204-21`) citations from text, deduplicated in first-seen order
  * without double-counting `N CFR § X.Y`.
- *
- * The refusals this extraction reports are the ones it RECOGNIZED: a
- * tabled supplement whose prefix disagrees with the part it cites, and a
- * real acquisition regulation this reader does not resolve.
  */
 export function extractAllCitations(text: string): {
   readonly items: ExtractedItem[];
@@ -477,11 +445,8 @@ function verifyBareItem(store: Store, item: ExtractedItem): VerifiedCitation {
 }
 
 /**
- * The issue date the index holds for the title a part belongs to.
- *
- * A part belongs to a supplement's title — Title 48 — whose issue date
- * lives under the per-title key `title.<N>.issue_date` (the service reads
- * the same key, beside Title 38's legacy unprefixed one).
+ * The issue date the index holds for the title a part belongs to: the
+ * per-title key `title.<N>.issue_date`.
  */
 function titleIssueDate(store: Store, title: number): string | null {
   return store.getMeta(`title.${title}.issue_date`);
@@ -491,15 +456,9 @@ function titleIssueDate(store: Store, title: number): string | null {
  * Verify a citation that names a PART.
  *
  * A part is verified against the index's PARTS — the store's part list —
- * because a part has no row of its own: the index stores provisions, and
- * the part is the scope they sit in.
- *
- * The permalink is the part's own page (`/current/title-48/part-15`), never
- * a section-shaped URL: a `section-` URL for a part would answer 404, or
- * worse, name a different provision than the one being discussed. The
- * heading is null because the part list carries COUNTS, not titles — the
- * structure tree holds the titles, and a null heading says "not known here"
- * rather than inventing one.
+ * because a part has no row of its own. The permalink is the part's own
+ * page (`/current/title-48/part-15`), never a section-shaped URL, and the
+ * heading is null because the part list carries COUNTS, not titles.
  */
 function verifyPartItem(
   store: Store,
@@ -555,11 +514,8 @@ export function verifyCitationsInStore(
 
   const indexedTitles = new Set(store.indexedTitles());
   const { items, truncated, warnings } = extractCitations(text);
-  // A real acquisition regulation this reader does not resolve is a refusal
-  // too, and it is reported beside the citations the scan did check: a
-  // document that names a supplement this reader cannot resolve is a
-  // document with a defect in it. The refusals are deduplicated by the form
-  // the text wrote, so a repeated citation warns once.
+  // A refusal is reported beside the citations the scan did check, and
+  // deduplicated by the form the text wrote: a repeated citation warns once.
   const refused = mergeWarnings(warnings);
   const citations = items.map((item) => {
     if (item.kind === 'part') return verifyPartItem(store, indexedTitles, item);
@@ -582,8 +538,7 @@ export function verifyCitationsInStore(
       truncated,
     },
     citations,
-    // The refusals are not citations, so they are not counted as ones —
-    // they are reported beside them.
+    // The refusals are not citations, so they are not counted as ones.
     ...(refused.length > 0 ? { warnings: refused } : {}),
   };
 }

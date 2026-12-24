@@ -712,11 +712,9 @@
 
   /**
    * Whether a citation field already carries its own title authority, in
-   * any form the core parser accepts (`38 CFR 4.130`, `38 C.F.R. § 4.130`,
-   * `FAR 52.204-21`, `DFARS clause 252.204-7012`; manual scan mirroring
-   * src/core/citations.ts, since the browser file's linter rejects the
-   * nested-quantifier regex). Used to decide whether a preserved route title
-   * may ride along on submit.
+   * any form the core parser accepts (`38 CFR 4.130`, `FAR 52.204-21`;
+   * manual scan mirroring src/core/citations.ts, since the browser file's
+   * linter rejects the nested-quantifier regex).
    */
   function hasTitledCitationPrefix(citation) {
     const head = /^(\d{1,2})\s+/.exec(citation);
@@ -733,9 +731,7 @@
     }
     // The agency supplements name their OWN authority (FAR and DFARS are
     // Title 48): a preserved route title must not ride along on one, or the
-    // request asks for a title the citation contradicts ("citation names
-    // Title 48 but title=38 was requested"). The `clause` and `Part`
-    // keywords come after the name, so the name alone settles it.
+    // request asks for a title the citation contradicts.
     return /^(?:FAR|DFARS)\b/i.test(String(citation).trim());
   }
 

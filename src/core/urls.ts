@@ -88,25 +88,16 @@ export function datedSourceUrlFor(
  * WHY A SEPARATE BUILDER. A part is not a provision: the `section-` shape
  * names one section, so a part permalink built with it would answer 404 —
  * or worse, a reader would be handed a link to a different provision than
- * the one being discussed. The part's own shape is `part-<number>`.
- *
- * The shape is verified against the live site: `…/current/title-48/part-15`
- * serves the part's own page, headed "48 CFR Part 15 — Contracting by
- * Negotiation (FAR Part 15)" (checked on ecfr.gov on 2026-12-23; the page
- * was current as of 2026-12-22).
- *
- * The part number is bound as a value, never as text the caller controls:
- * it is a number the index holds.
+ * the one being discussed. The part's own shape is `part-<number>`, the
+ * shape the live site serves (checked on ecfr.gov on 2026-12-23).
  */
 export function partSourceUrlFor(part: string, title: number = DEFAULT_TITLE): string {
   return `https://www.ecfr.gov/current/title-${title}/part-${encodeURIComponent(part)}`;
 }
 
 /**
- * The same part as it stood at a given issue date.
- *
- * eCFR serves every issue date of every title under `/on/<date>/title-N/…`,
- * so the part keeps the same shape it has today.
+ * The same part as it stood at a given issue date: eCFR serves every issue
+ * date under `/on/<date>/title-N/…`, so the part keeps its shape.
  */
 export function datedPartSourceUrlFor(
   part: string,

@@ -2,6 +2,7 @@ import type { Logger } from '../logger.js';
 import { fetchFullTitleXml } from './archive.js';
 import { hashText } from './changes.js';
 import {
+  agencyRefusal,
   findProvision,
   normalizeCitation,
   normalizeTitledCitation,
@@ -346,6 +347,12 @@ export async function redlineSection(
   citation: string,
   title?: number,
 ): Promise<SectionRedline> {
+  // A REFUSAL is the citation's own answer: the prefix and the cited part
+  // disagree, or the supplement is not one this reader supports. It is
+  // reported HERE — the path the CLI and the MCP tools share — so every
+  // surface says the same thing.
+  const refusal = agencyRefusal(citation);
+  if (refusal !== null) throw new ServiceError(refusal.message, 'invalid_input');
   assertIssueDate(fromDate, 'from date');
   assertIssueDate(toDate, 'to date');
   if (fromDate === toDate) {

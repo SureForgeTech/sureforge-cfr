@@ -1,6 +1,7 @@
 import { fetchFullTitleXml } from './archive.js';
 import { assertIssueDate } from './diff.js';
 import {
+  agencyRefusal,
   normalizeCitation,
   normalizeTitledCitation,
   findProvision,
@@ -128,6 +129,12 @@ export async function historicalSection(
   rawCitation: string,
   title?: number,
 ): Promise<HistoricalSection> {
+  // A REFUSAL is the citation's own answer: the prefix and the cited part
+  // disagree, or the supplement is not one this reader supports. It is
+  // reported HERE — the path the CLI and the MCP tools share — so every
+  // surface says the same thing.
+  const refusal = agencyRefusal(rawCitation);
+  if (refusal !== null) throw new ServiceError(refusal.message, 'invalid_input');
   // Validation first: a bad date or citation must not cost a 2-3 MB fetch.
   const date = assertIssueDate(requestedDate, 'requested date');
   if (title !== undefined && (!Number.isInteger(title) || title < 1 || title > 50)) {

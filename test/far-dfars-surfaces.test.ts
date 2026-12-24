@@ -321,6 +321,40 @@ describe('the MCP tools', () => {
   });
 });
 
+describe('the MCP point-in-time tools', () => {
+  it('report the agency refusal, not "not a citation"', async () => {
+    // The refusal is the citation's own answer, and it is reported in the
+    // shared core path — so the MCP tool says what the CLI says.
+    const ecfr = {
+      getFullTitleXml: async () => {
+        throw new Error('the refusal must come before any fetch');
+      },
+    } as unknown as EcfrApi;
+    const server = buildMcpServer(new CFRService(temp.store, 7), createTestLogger(), { ecfr });
+    const client = new Client({ name: 'far-dfars-point-in-time', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    const cases: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
+      ['get_section_at', { at_date: '2024-03-10', citation: 'FAR 252.204-7012' }],
+      ['redline', { from_date: '2024-03-10', to_date: '2024-06-10', citation: 'FAR 252.204-7012' }],
+    ];
+    try {
+      for (const [name, args] of cases) {
+        const result = (await client.callTool({ name, arguments: args })) as {
+          isError?: boolean;
+          content: Array<{ text?: string }>;
+        };
+        expect(result.isError, name).toBe(true);
+        expect(result.content[0]?.text ?? '', name).toContain('chapter 2 (DFARS)');
+        expect(result.content[0]?.text ?? '', name).not.toContain('not a citation');
+      }
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
 describe('the web redline form', () => {
   /** The DOM the served script needs: an element per id, and the calls it made. */
   interface StubElement {

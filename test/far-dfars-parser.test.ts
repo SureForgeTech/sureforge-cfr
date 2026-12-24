@@ -152,7 +152,14 @@ describe('the agency-supplement parser', () => {
     // `PART 3.2`, `NOTE 3.2` and `SEE 4.1` are contract prose, and a real
     // regulation this reader has not heard of is left alone exactly as prose
     // is.
-    for (const input of ['PART 3.2', 'NOTE 3.2', 'SEE 4.1', 'Section 4.1', 'WIDAR 970.1']) {
+    for (const input of [
+      'PART 3.2',
+      'NOTE 3.2',
+      'SEE 4.1',
+      'Section 4.1',
+      'WIDAR 970.1',
+      'NSF 2501.1',
+    ]) {
       expect(parseAgencyCitation(input), input).toBeNull();
       expect(agencyRefusal(input), input).toBeNull();
       expect(normalizeTitledCitation(input), input).toBeNull();
@@ -187,7 +194,7 @@ describe('the table of acquisition regulations', () => {
     expect(entry('EPAAR')).toMatchObject({ chapter: 15, firstPart: 1500, lastPart: 1599 });
     expect(entry('FEHBAR')).toMatchObject({ chapter: 16, firstPart: 1600, lastPart: 1699 });
     expect(entry('NFS')).toMatchObject({ chapter: 18, firstPart: 1800, lastPart: 1899 });
-    expect(entry('NSF')).toMatchObject({ chapter: 25, firstPart: 2500, lastPart: 2599 });
+    expect(entry('NSFAR')).toMatchObject({ chapter: 25, firstPart: 2500, lastPart: 2599 });
     expect(entry('HSAR')).toMatchObject({ chapter: 30, firstPart: 3000, lastPart: 3099 });
   });
 
@@ -195,7 +202,17 @@ describe('the table of acquisition regulations', () => {
     expect(
       TITLE_48_SUPPLEMENTS.filter((entry) => entry.resolved).map((entry) => entry.name),
     ).toEqual(['FAR', 'DFARS']);
-    for (const name of ['GSAR', 'HHSAR', 'DOSAR', 'VAAR', 'DEAR', 'AGAR', 'AIDAR', 'NFS', 'NSF']) {
+    for (const name of [
+      'GSAR',
+      'HHSAR',
+      'DOSAR',
+      'VAAR',
+      'DEAR',
+      'AGAR',
+      'AIDAR',
+      'NFS',
+      'NSFAR',
+    ]) {
       expect(UNSUPPORTED_AGENCY_SUPPLEMENTS, name).toContain(name);
     }
     // No name may be a word a contract uses in front of a number: those are
