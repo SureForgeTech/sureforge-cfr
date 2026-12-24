@@ -3,7 +3,9 @@ import { z } from 'zod';
 import type { Logger } from '../logger.js';
 import { CHANGE_LIST_CAP, CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
 import { diffIssues } from '../core/diff.js';
+import { normalizeTitledCitation } from '../core/citations.js';
 import type { EcfrApi } from '../core/ecfr.js';
+import { ServiceError } from '../core/errors.js';
 import { redlineSection } from '../core/redline.js';
 import { ARCHIVE_FLOOR } from '../core/archive.js';
 import { historicalSection } from '../core/historical.js';
@@ -19,7 +21,7 @@ import {
   type CFRService,
 } from '../core/service.js';
 import { UNTRUSTED_DATA_NOTE } from './posture.js';
-import { renderToolText, runTool } from './tool-result.js';
+import { renderToolText, runTool, type IndexAvailability, type ToolResult } from './tool-result.js';
 
 /**
  * MCP tool registrations. Every tool is read-only (never destructive,
@@ -74,6 +76,17 @@ function capProvision(body: string): { body: string; truncated: boolean } {
   if (last >= 0xd800 && last <= 0xdbff) cut = cut.slice(0, -1);
   return { body: cut, truncated: true };
 }
+
+/** On every tool that reads the index: set while configured titles are absent. */
+const indexNoticeField = {
+  indexNotice: z
+    .string()
+    .optional()
+    .describe(
+      'present only while the index lacks some configured titles: which ones, and why a miss ' +
+        'or a single match for a citation without its title is not final',
+    ),
+};
 
 const searchOutputSchema = z.object({
   query: z.string(),
@@ -527,8 +540,29 @@ export function registerTools(
   server: McpServer,
   service: CFRService,
   logger: Logger,
-  deps?: { readonly ecfr?: EcfrApi },
+  deps?: { readonly ecfr?: EcfrApi; readonly availability?: () => IndexAvailability },
 ): void {
+  const run = (name: string, work: () => Promise<ToolResult>): Promise<ToolResult> =>
+    runTool(logger, name, work, deps?.availability);
+  // These read eCFR, so a build does not hold them back. Only an unnamed
+  // title is worked out from the index, and half an index could give the
+  // wrong one.
+  const runOnDemand = (
+    name: string,
+    named: { readonly title?: number | undefined; readonly citation?: string },
+    work: () => Promise<ToolResult>,
+  ): Promise<ToolResult> =>
+    runTool(logger, name, async () => {
+      const complete = (deps?.availability?.().kind ?? 'ready') === 'ready';
+      const title = named.title ?? normalizeTitledCitation(named.citation ?? '')?.title;
+      if (!complete && title === undefined) {
+        throw new ServiceError(
+          'the index is not complete yet, so name the CFR title for this call',
+          'invalid_input',
+        );
+      }
+      return work();
+    });
   server.registerTool(
     'search_regulations',
     {
@@ -606,11 +640,11 @@ export function registerTools(
               'searches every stored title and labels every hit with its own title',
           ),
       },
-      outputSchema: searchOutputSchema,
+      outputSchema: searchOutputSchema.extend(indexNoticeField),
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'search_regulations', async () => {
+      run('search_regulations', async () => {
         const response = service.search({
           query: args.query,
           page: args.page,
@@ -664,11 +698,11 @@ export function registerTools(
               'An untitled citation must identify a unique provision.',
           ),
       },
-      outputSchema: sectionOutputSchema,
+      outputSchema: sectionOutputSchema.extend(indexNoticeField),
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'get_section', async () => {
+      run('get_section', async () => {
         const section = service.getSection(args.citation, args.title);
         const text = capProvision(section.text);
         const markdown = capProvision(section.markdown);
@@ -733,7 +767,7 @@ export function registerTools(
         .optional()
         .describe('subject-group identifier, e.g. "ECFRd158704dcab040e" (requires part)'),
     },
-    outputSchema: browseOutputSchema,
+    outputSchema: browseOutputSchema.extend(indexNoticeField),
     annotations: READ_ONLY_ANNOTATIONS,
   } as const;
 
@@ -749,7 +783,7 @@ export function registerTools(
       subject_group?: string | undefined;
     },
   ) =>
-    runTool(logger, name, async () => {
+    run(name, async () => {
       const response = service.browse({
         title: args.title ?? (name === 'browse_title38' ? 38 : undefined),
         ...(args.subtitle === undefined ? {} : { subtitle: args.subtitle }),
@@ -790,11 +824,11 @@ export function registerTools(
         CORPUS_RECEIPT_LIMIT +
         ') and ' +
         'whether the index is stale relative to CFR_MAX_AGE_DAYS. Check this before relying on search results.',
-      outputSchema: statusOutputSchema,
+      outputSchema: statusOutputSchema.extend(indexNoticeField),
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async () =>
-      runTool(logger, 'index_status', async () => {
+      run('index_status', async () => {
         const status = service.status();
         const result: StatusOutput = {
           ...status,
@@ -833,11 +867,11 @@ export function registerTools(
           .optional()
           .describe('CFR title number (1-50). Select a title if the index has more than one.'),
       },
-      outputSchema: listPartsOutputSchema,
+      outputSchema: listPartsOutputSchema.extend(indexNoticeField),
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'list_parts', async () => {
+      run('list_parts', async () => {
         const parts = service.listParts(args.title);
         const structuredContent: ListPartsOutput = {
           parts: parts.map((row) => ({ ...row })),
@@ -858,11 +892,11 @@ export function registerTools(
         'CFR_MAX_AGE_DAYS — verify results against the current eCFR), "degraded" (structure drift — ' +
         'provisions may be missing; verify against the current eCFR), or "empty" (no index yet — ' +
         'run `cfr-free update`). Clients should gate queries on this before spending tool calls.',
-      outputSchema: healthOutputSchema,
+      outputSchema: healthOutputSchema.extend(indexNoticeField),
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async () =>
-      runTool(logger, 'health', async () => {
+      run('health', async () => {
         const health = service.health();
         const structuredContent: HealthOutput = {
           ...health,
@@ -985,11 +1019,11 @@ export function registerTools(
           .optional()
           .describe('Optional default CFR title (1–50) for bare citations'),
       },
-      outputSchema: batchSectionsOutputSchema,
+      outputSchema: batchSectionsOutputSchema.extend(indexNoticeField),
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'get_sections', async () => {
+      run('get_sections', async () => {
         const batch = service.getSectionsBatch(args.citations, args.title);
         const structuredContent: BatchSectionsOutput = {
           requested: batch.requested,
@@ -1055,11 +1089,11 @@ export function registerTools(
           .optional()
           .describe('Optional default CFR title (1–50) for bare § citations'),
       },
-      outputSchema: verifyCitationsOutputSchema,
+      outputSchema: verifyCitationsOutputSchema.extend(indexNoticeField),
       annotations: READ_ONLY_ANNOTATIONS,
     },
     async (args) =>
-      runTool(logger, 'verify_citations', async () => {
+      run('verify_citations', async () => {
         const report = service.verifyCitations(args.text, args.default_title);
         const structuredContent: VerifyCitationsOutput = {
           summary: { ...report.summary },
@@ -1134,7 +1168,7 @@ export function registerTools(
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
-        runTool(logger, 'get_section_at', async () => {
+        runOnDemand('get_section_at', args, async () => {
           const section = await historicalSection(
             { ecfr, logger },
             args.at_date,
@@ -1201,7 +1235,7 @@ export function registerTools(
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
-        runTool(logger, 'diff_issues', async () => {
+        runOnDemand('diff_issues', args, async () => {
           const diff = await diffIssues(
             { ecfr, logger },
             args.from_date,
@@ -1269,7 +1303,7 @@ export function registerTools(
         annotations: DIFF_ANNOTATIONS,
       },
       async (args) =>
-        runTool(logger, 'redline', async () => {
+        runOnDemand('redline', args, async () => {
           const redline = await redlineSection(
             { ecfr, logger },
             args.from_date,
