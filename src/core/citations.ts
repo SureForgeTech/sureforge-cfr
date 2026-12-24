@@ -175,7 +175,7 @@ export function parseAgencyCitation(input: string): AgencyCitation | null {
   // An appendix name is not a section number: the loose lookup is for sections.
   if (body !== null && body.kind !== 'section') return null;
   // The part the name claims: the leading digits are the part; a bare fragment claims none.
-  const citation = body === null ? stripped : body.citation;
+  const citation = body === null ? stripped.replace(/^§\s*/, '') : body.citation;
   const part = Number.parseInt(citation, 10);
   if (citation.includes('.') && (part < range.firstPart || part > range.lastPart)) {
     const message =

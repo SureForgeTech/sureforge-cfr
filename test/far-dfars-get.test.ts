@@ -64,6 +64,7 @@ describe('agency names a contractor writes', () => {
     ['DFARS 252.204-7012 (JUNE 2020)', '252.204-7012'],
     ['DFARS 252.204-7012 (SEPT 2023)', '252.204-7012'],
     ['FAR 52.204-21 (Nov. 2024)', '52.204-21'],
+    ['DFARS § 252.204-7012', '252.204-7012'],
   ])('reads %s as the Title 48 section %s', (input, citation) => {
     const section = service.getSection(input);
     expect(section.citation).toBe(citation);
@@ -77,6 +78,7 @@ describe('a prefix that disagrees with the part it names', () => {
     ['DFARS 52.204-21', 'DFARS covers Title 48 parts 200-299', 'part 52'],
     ['FAR 150.1', 'FAR covers Title 48 parts 1-99', 'part 150'],
     ['FAR 215.404-71-1', 'FAR covers Title 48 parts 1-99', 'part 215'],
+    ['FAR § 215.404-71-1', 'FAR covers Title 48 parts 1-99', 'part 215'],
   ])('reports %s instead of reading it', (input, range, part) => {
     const error = refusal(input);
     expect(error.code).toBe('invalid_input');
@@ -91,6 +93,7 @@ describe('the whole input has to be the citation', () => {
     'DFARS 252.204-7012 (see note)',
     'DFARS 252.204-7012 (XYZ 2024)',
     'FAR 52.204-21 (note)',
+    'FAR 52.204-21 (b) junk',
     'Offerors shall comply with FAR 52.204-21 and DFARS 252.204-7012 (MAY 2024).',
   ])('refuses %s as an unrecognized citation', (input) => {
     const error = refusal(input);
