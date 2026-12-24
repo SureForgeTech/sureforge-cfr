@@ -45,7 +45,11 @@ export async function syncWithGuidance(
   logger: Logger,
   nextStep: string,
 ): Promise<SyncReport> {
-  return await withUpstreamGuidance(() => syncIndex(deps), logger, nextStep);
+  const report = await withUpstreamGuidance(() => syncIndex(deps), logger, nextStep);
+  // Not before: a title that cannot be synced must not become part of the
+  // choice. A full sync has saved its catalog by now, so this changes nothing.
+  deps.store.markTitlesChosen();
+  return report;
 }
 
 /** Run one eCFR-backed step of a sync with the {@link syncWithGuidance} error contract. */
@@ -156,6 +160,34 @@ export interface EnsureIndexDeps {
   readonly asOf?: number;
 }
 
+/**
+ * Keep an index built for chosen titles at those titles while `CFR_TITLES`
+ * is not set. Without this, one plain search would download all the others.
+ */
+export function withChosenTitles(store: Store, config: AppConfig): AppConfig {
+  const chosen = config.titlesUnset === true ? store.chosenTitles() : undefined;
+  return chosen === undefined ? config : { ...config, titles: chosen, syncAllTitles: false };
+}
+
+/**
+ * Say what a failed title means for later commands: only titles that were
+ * synced become part of the remembered choice. It names the arguments, not a
+ * whole command: the index may be in a container or at a `CFR_INDEX_PATH`.
+ */
+export function warnUnsavedTitles(store: Store, logger: Logger, failed: readonly number[]): void {
+  const unsaved = failed.filter((title) => store.countSections(title) === 0);
+  if (unsaved.length === 0 || store.activeTitleCatalog() !== undefined) return;
+  const effect =
+    store.chosenTitles() === undefined
+      ? 'no choice of titles is saved, so commands without CFR_TITLES cover all titles (about 2 GB)'
+      : `commands without CFR_TITLES leave out Title ${unsaved.join(', ')}, which did not download`;
+  const updates = unsaved.map((title) => `\`update --title ${title}\``).join(', then ');
+  logger.warn(
+    `${effect}. To add what is missing, run cfr-free again the same way with ${updates}, ` +
+      'and the same CFR_INDEX_PATH or container',
+  );
+}
+
 /** The titles one startup sync covers, in sync order; see {@link syncAllTitles}. */
 async function titlesToSync(
   store: Store,
@@ -226,7 +258,9 @@ async function syncAllTitles(
       }
     }
   } finally {
-    logger.syncProgress?.end(failures.map((failure) => failure.title));
+    const failed = failures.map((failure) => failure.title);
+    logger.syncProgress?.end(failed);
+    warnUnsavedTitles(store, logger, failed);
   }
   if (failures.length > 0) throw new StartupSyncError(failures, titles.length);
 }
@@ -350,9 +384,8 @@ export function syncInWorker(
  * what the index records while it runs. An explicit `CFR_TITLES` never moves.
  */
 export function currentTitles(store: Store, config: AppConfig): readonly number[] {
-  return config.syncAllTitles === true
-    ? (store.activeTitleCatalog() ?? config.titles)
-    : config.titles;
+  const { titles, syncAllTitles } = withChosenTitles(store, config);
+  return syncAllTitles === true ? (store.activeTitleCatalog() ?? titles) : titles;
 }
 
 /** One configured title's startup readiness facts. */
@@ -401,7 +434,7 @@ export function indexCoverage(store: Store, config: AppConfig, asOf?: number): I
     expected: readiness.map((entry) => entry.title),
     missing: readiness.filter((entry) => !entry.held).map((entry) => entry.title),
     needsSync: readiness.some((entry) => entry.needsSync),
-    allTitles: config.syncAllTitles === true,
+    allTitles: withChosenTitles(store, config).syncAllTitles === true,
   };
 }
 
@@ -426,10 +459,11 @@ export function indexCoverage(store: Store, config: AppConfig, asOf?: number): I
  */
 export async function ensureIndex(
   store: Store,
-  config: AppConfig,
+  configured: AppConfig,
   logger: Logger,
   deps: EnsureIndexDeps = {},
 ): Promise<Freshness> {
+  const config = withChosenTitles(store, configured);
   // Whole-store emptiness, one statement: a title-scoped count would call a
   // store indexed for a CFR_TITLES list without 38 empty and either
   // re-sync every boot or refuse to start (review finding F3).

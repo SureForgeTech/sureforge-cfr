@@ -4,7 +4,9 @@ import { HttpClient, type FetchLike } from '../src/core/http-client.js';
 import { EcfrApi } from '../src/core/ecfr.js';
 import { CommandError } from '../src/exit-codes.js';
 import { CFRService } from '../src/core/service.js';
+import { formatCiteCheckReport } from '../src/commands/cite-check.js';
 import { createEcfrApi, currentTitles, ensureIndex } from '../src/commands/ensure-index.js';
+import { runSyncCommand } from '../src/commands/sync.js';
 import { runSyncWorker, syncFor } from '../src/commands/sync-worker.js';
 import { createTestLogger, FIXTURE_SECTIONS, makeSection, openTempStore } from './helpers.js';
 
@@ -560,6 +562,131 @@ describe('ensureIndex', () => {
       expect(freshness).toBe('synced');
       expect(temp.store.countSections()).toBe(1);
       expect(temp.store.getMeta('issue_date')).toBe('2026-10-09');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('keeps an index built for chosen titles at those titles, until all are asked for', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const fetched: string[] = [];
+      const deps = { createEcfr: () => multiTitleEcfr({ fetched }) };
+      const env = { CFR_INDEX_PATH: temp.indexPath };
+      await runSyncCommand(loadConfig(env), createTestLogger(), deps, 38);
+      fetched.length = 0;
+      // A plain search: CFR_TITLES is not set.
+      expect(await ensureIndex(temp.store, loadConfig(env), createTestLogger(), deps)).toBe(
+        'fresh',
+      );
+      expect(fetched).toEqual([]);
+      const updated = await runSyncCommand(loadConfig(env), createTestLogger(), deps);
+      expect(updated.map(({ title }) => title)).toEqual([38]);
+      const all = loadConfig({ ...env, CFR_TITLES: 'all' });
+      expect(await ensureIndex(temp.store, all, createTestLogger(), deps)).toBe('synced');
+      expect(temp.store.storeSummary().titles).toEqual([32, 38]);
+      expect(temp.store.chosenTitles()).toBeUndefined();
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('adds a chosen title to the ones an older index holds, but not one that fails', async () => {
+    const temp = openTempStore();
+    try {
+      const deps = { createEcfr: () => multiTitleEcfr() };
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
+      // Title 35 is reserved: eCFR does not list it, so it can never sync.
+      const logger = createTestLogger();
+      const warned = (): string => logger.records.map(({ message }) => message).join('\n');
+      await expect(runSyncCommand(config, logger, deps, 35)).rejects.toThrow();
+      expect(temp.store.chosenTitles()).toBeUndefined();
+      expect(warned()).toMatch(
+        /no choice of titles is saved.*`update --title 35`.*CFR_INDEX_PATH or container/,
+      );
+      await runSyncCommand(config, createTestLogger(), deps, 32);
+      await expect(runSyncCommand(config, logger, deps, 35)).rejects.toThrow();
+      expect(temp.store.chosenTitles()).toEqual([32, 38]);
+      expect(warned()).toContain('leave out Title 35');
+      const updated = await runSyncCommand(config, createTestLogger(), deps);
+      expect(updated.map(({ title }) => title)).toEqual([38, 32]);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('names the chosen titles when a search or an untitled citation finds no more', () => {
+    const temp = openTempStore();
+    try {
+      const service = new CFRService(temp.store, 7);
+      const held = /holds only CFR Title 38\b.*No other title was checked/;
+      expect(service.search({ query: 'zebrafish' }).notice).toBeNull();
+      temp.store.markTitlesChosen();
+      expect(service.search({ query: 'zebrafish' }).notice).toMatch(held);
+      expect(service.search({ query: 'zebrafish', title: 38 }).notice).toBeNull();
+      expect(service.search({ query: 'mental disorder' }).notice).toBeNull();
+      expect(service.verifyCitations('See § 4.125.').indexNotice).toMatch(held);
+      expect(formatCiteCheckReport(service.verifyCitations('See § 99.999.'))).toMatch(held);
+      expect(service.verifyCitations('See 38 CFR 4.125.')).not.toHaveProperty('indexNotice');
+      expect(service.getSection('4.125').notice).toMatch(held);
+      expect(service.getSection('38 CFR 4.125').notice).toBeNull();
+      expect(() => service.getSection('99.999')).toThrow(held);
+      const [miss] = service.getSectionsBatch(['99.999']).results;
+      expect(JSON.stringify(miss)).toMatch(held);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('says that a title a request names is not in the index, whatever else matches', () => {
+    const temp = openTempStore();
+    try {
+      temp.store.markTitlesChosen();
+      const service = new CFRService(temp.store, 7);
+      const lacks = /CFR Title 32 is not in this index/;
+      expect(service.search({ query: '32 CFR 4.125' }).total).toBeGreaterThan(0);
+      for (const query of ['32 CFR 4.125', '32 CFR4.125', 'what does 32 CFR 4.125 say']) {
+        expect(service.search({ query }).notice).toMatch(lacks);
+      }
+      expect(service.search({ query: 'mental disorder', title: 32 }).notice).toMatch(lacks);
+      for (const query of ['38 CFR 4.125', '38 CFR 99.999', 'the 38 CFR 4.125-32 CFR clause']) {
+        expect(service.search({ query }).notice).toBeNull();
+      }
+      expect(service.search({ query: '4.125' }).notice).toMatch(/holds only CFR Title 38/);
+      expect(() => service.getSection('32 CFR 4.125')).toThrow(lacks);
+      expect(() => service.getSection('9.9 (part 9)')).toThrow(/holds only CFR Title 38/);
+      expect(() => service.getSection('99 CFR 9.9 (part 9)')).toThrow(/"38 CFR 4\.125"\)$/);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('gives no notice when the chosen titles are all the active ones', () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      temp.store.markTitlesChosen();
+      const { titles } = loadConfig({});
+      temp.store.holdsTitle = (title) => titles.includes(title);
+      expect(new CFRService(temp.store, 7).search({ query: 'zebrafish' }).notice).toBeNull();
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('names a title an index of every title still lacks', () => {
+    const temp = openTempStore();
+    try {
+      temp.store.markTitlesChosen();
+      temp.store.saveActiveTitleCatalog([3, 38]);
+      const service = new CFRService(temp.store, 7);
+      const lacks = /does not hold CFR Title 3\. That was not checked/;
+      expect(service.search({ query: 'zebrafish' }).notice).toMatch(lacks);
+      expect(service.getSection('4.125').notice).toMatch(lacks);
+      expect(() => service.getSection('99.999')).toThrow(lacks);
+      expect(service.verifyCitations('See § 4.125.').indexNotice).toMatch(lacks);
+      expect(service.getSection('38 CFR 4.125').notice).toBeNull();
+      temp.store.saveActiveTitleCatalog([38]);
+      expect(service.search({ query: 'zebrafish' }).notice).toBeNull();
     } finally {
       temp.cleanup();
     }

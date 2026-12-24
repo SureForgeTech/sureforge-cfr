@@ -7,7 +7,9 @@ import { tryBuildLock } from '../src/commands/index-preparation.js';
 import { runMcpCommand } from '../src/commands/mcp.js';
 import { startRefreshScheduler } from '../src/commands/refresh-scheduler.js';
 import { runServeCommand } from '../src/commands/serve.js';
+import { runSyncCommand } from '../src/commands/sync.js';
 import { loadConfig, type AppConfig } from '../src/config.js';
+import type { EcfrApi } from '../src/core/ecfr.js';
 import { createTestLogger, makeSection, openTempStore, type TempStore } from './helpers.js';
 
 /** The transport the command connects to in place of the process's own stdio. */
@@ -166,6 +168,35 @@ describe.each(['mcp', 'serve'])('%s, when another process changes the titles', (
       const whole = await server.status();
       expect(whole).toContain('"missingTitles":[]');
       expect(whole).not.toContain('INCOMPLETE');
+    } finally {
+      await server.stop();
+    }
+  });
+
+  it('follows the remembered titles, then every title once that is asked for', async () => {
+    temp.cleanup();
+    temp = openTempStore();
+    temp.store.markTitlesChosen();
+    const server = await start('');
+    try {
+      addTitle(temp, 4);
+      expect(await server.status()).toContain('"missingTitles":[]');
+      expect((await refresh())?.titles).toEqual([4, 38]);
+
+      // `update --title all`, which saves the list first; no download succeeds.
+      const offline = {
+        getSyncTitles: () => Promise.resolve({ active: [4, 32, 38], reserved: [] }),
+        getTitleSchedule: () => Promise.reject(new Error('offline')),
+      } as unknown as EcfrApi;
+      const deps = { createEcfr: () => offline };
+      const other = loadConfig({ CFR_INDEX_PATH: temp.indexPath });
+      await expect(runSyncCommand(other, createTestLogger(), deps, 'all')).rejects.toThrow();
+      const status = await server.status();
+      expect(status).toContain('"missingTitles":[32]');
+      if (command === 'mcp') expect(status).toMatch(/INCOMPLETE INDEX: 2 of 3 .*--title all/);
+      expect(await refresh()).toMatchObject({ syncAllTitles: true });
+      // The two refreshes: the server started no build of its own.
+      expect(syncInWorker).toHaveBeenCalledTimes(2);
     } finally {
       await server.stop();
     }

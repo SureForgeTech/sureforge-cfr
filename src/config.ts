@@ -2,7 +2,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { DEFAULT_TITLE } from './core/titles.js';
+import { ACTIVE_TITLES, DEFAULT_TITLE } from './core/titles.js';
 import type { LogLevel } from './logger.js';
 
 /** Raised when the process environment fails validation. */
@@ -31,6 +31,8 @@ export interface AppConfig {
   readonly titles: readonly number[];
   /** Expand the catalog on an explicit sync. */
   readonly syncAllTitles?: boolean;
+  /** `CFR_TITLES` names nothing, so an index built for chosen titles keeps them. */
+  readonly titlesUnset?: boolean;
   /** Bind address for the HTTP API. */
   readonly host: string;
   /** Bind port for the HTTP API. */
@@ -123,12 +125,6 @@ function hostNames(list: string): string[] {
  * ascending. A variable that names no titles — unset or blank — means the
  * active eCFR catalog; a title number outside 1-50 is a startup failure.
  */
-// Offline startup uses the published catalog set. Explicit and background sync
-// refresh their selection from eCFR. Title 35 is currently reserved.
-const ACTIVE_TITLES = Array.from({ length: 50 }, (_, index) => index + 1).filter(
-  (title) => title !== 35,
-);
-
 function parseTitles(raw: string | undefined): readonly number[] {
   if (raw === undefined || raw.trim() === 'all') return ACTIVE_TITLES;
   const titles = raw
@@ -222,6 +218,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     refreshHours: parseBoundedInt(e.CFR_REFRESH_HOURS, 0, 0, 168, 'CFR_REFRESH_HOURS'),
     titles,
     ...(titles === ACTIVE_TITLES ? { syncAllTitles: true } : {}),
+    ...(titles === ACTIVE_TITLES && e.CFR_TITLES?.trim() !== 'all' ? { titlesUnset: true } : {}),
     host,
     port: parseBoundedInt(e.CFR_PORT, DEFAULT_PORT, 1, 65_535, 'CFR_PORT'),
     allowedHosts: hostNames(e.CFR_ALLOWED_HOSTS ?? '').map((name) => name.toLowerCase()),

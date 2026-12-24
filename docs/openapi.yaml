@@ -1019,7 +1019,7 @@ components:
         notice:
           {
             type: [string, 'null'],
-            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. Null when neither applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
+            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. If the search names a title the index does not hold, it says so. If an all-titles search finds nothing, or its query is a citation without a title, and the index lacks titles, it names the titles held or absent. Null when none of these applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search, and the titles held or absent), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
           }
         demo:
           {

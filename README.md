@@ -30,12 +30,16 @@ The first result is `4 CFR § 21.2 — Time for filing.`, with a dated link to t
 official text. Name other titles with commas, for example `CFR_TITLES=4,38`.
 
 **Keep `CFR_TITLES` set in every later command and in your AI app's settings.**
-Without it cfr-free uses all titles, and the next search starts downloading the
-missing ones.
+Version 0.2.6 uses all titles without it, and the next search starts downloading
+the missing ones. From 0.2.7 on, cfr-free keeps to the titles it holds once one
+you chose has downloaded with that version, unless all titles were ever asked
+for. An index from 0.2.6 has no saved choice, so after an upgrade run
+`npx -y cfr-free update --title 4` once before a plain `update`.
 
 ### Using all titles
 
-Without `CFR_TITLES`, `npx -y cfr-free update` downloads all 49 active titles.
+`npx -y cfr-free update --title all` downloads all 49 active titles. So does a
+plain `update` without `CFR_TITLES`, unless the index keeps to titles you chose.
 One measured run (version 0.2.6, December 2026) took about 4 minutes and used
 1.8 GB of disk; yours depends on your connection. **Do this before you connect
 an AI app:** 0.2.6 does not answer the app until the first download has
@@ -51,8 +55,8 @@ Next: [connect an AI app](#use-with-claude-mcp), or follow
 - **Your copy ages.** Each answer shows the date of its text. Titles older than
   7 days (`CFR_MAX_AGE_DAYS`) are refreshed when a command or server starts,
   unless `CFR_AUTO_SYNC=0`, which the Docker Compose setup uses: there you run
-  the update yourself. If a refresh fails, the old copy stays in use and its
-  answers are marked as stale.
+  the update yourself. If a refresh fails, the old copy stays in use: search
+  results and sections then carry a warning, but citation checks do not.
 - **Some tables are pictures.** Where eCFR publishes an image, the text says so
   and the content is missing.
 - **It covers the CFR only**: no statutes, court decisions or Federal Register
@@ -646,7 +650,7 @@ MCP client configs stay uniform):
 | Variable              | Default                    | Meaning                                                                                           |
 | --------------------- | -------------------------- | ------------------------------------------------------------------------------------------------- |
 | `CFR_INDEX_PATH`      | `~/.cfr-free/index.sqlite` | SQLite index location                                                                             |
-| `CFR_TITLES`          | `all`                      | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
+| `CFR_TITLES`          | titles chosen, else `all`  | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
 | `CFR_MAX_AGE_DAYS`    | `7`                        | Index older than this is reported stale                                                           |
 | `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when the index is empty, stale or missing a configured title                      |
 | `CFR_REFRESH_HOURS`   | `0`                        | Hours between background refreshes while serving (0 = off)                                        |

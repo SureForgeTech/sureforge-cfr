@@ -11,6 +11,7 @@ import {
   ensureIndex,
   indexCoverage,
   syncInWorker,
+  withChosenTitles,
 } from './ensure-index.js';
 import { prepareIndex, tryBuildLock } from './index-preparation.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
@@ -60,7 +61,10 @@ export async function runMcpCommand(
       ? prepareIndex({
           coverage: () => indexCoverage(store, config, startedAt),
           build: () =>
-            syncInWorker(config, logger, { startupAt: startedAt, stop: clientGone.signal }),
+            syncInWorker(withChosenTitles(store, config), logger, {
+              startupAt: startedAt,
+              stop: clientGone.signal,
+            }),
           tryLock: () => tryBuildLock(config.indexPath),
           logger,
         })
@@ -84,7 +88,7 @@ export async function runMcpCommand(
           // a refresh that covered only Title 38 would leave the other
           // titles stale. Runs in a worker thread: the sync is synchronous
           // and would stall the stdio loop for seconds (review finding F4).
-          await syncInWorker(config, logger);
+          await syncInWorker(withChosenTitles(store, config), logger);
         },
       });
       scheduler.schedule();

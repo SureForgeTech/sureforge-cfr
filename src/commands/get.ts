@@ -3,7 +3,7 @@ import { openDemoStore } from '../core/demo-data.js';
 import { CFRService, type SectionDetail } from '../core/service.js';
 import { Store } from '../core/store.js';
 import type { Logger } from '../logger.js';
-import { createEcfrApi, ensureIndex } from './ensure-index.js';
+import { createEcfrApi, ensureIndex, withChosenTitles } from './ensure-index.js';
 
 export type GetFormat = 'md' | 'text' | 'json';
 
@@ -34,7 +34,7 @@ export async function runGetCommand(
       await ensureIndex(store, config, logger);
     }
     const service = new CFRService(store, config.maxAgeDays, createEcfrApi(), logger, {
-      statusTitle: servingTitle(config.titles),
+      statusTitle: servingTitle(withChosenTitles(store, config).titles),
       demo: options.demo === true,
     });
     return service.getSection(citation, options.title);
