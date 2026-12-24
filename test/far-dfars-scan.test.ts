@@ -37,6 +37,10 @@ describe('the name a contractor writes, and the prose that is not one', () => {
     ['DFARS 252.204-70123', ['252.204-70123']],
     ['DFARS 252.204-7012A', ['252.204-7012a']],
     ['DFARS 252.204\u20117012', ['252.204-7012']],
+    ['FAR 15.404\u20101', ['15.404-1']],
+    ['FAR 15.404\u20131', ['15.404-1']],
+    ['FAR 15.404\u201315.405', ['15.404']],
+    ['FAR 15.404-15.405', ['15.404']],
     ['(as required by the FAR) 3.101 Scope', []],
     ['as required by the FAR (§ 52.204-21), 52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 1.2.3', []],
@@ -45,6 +49,27 @@ describe('the name a contractor writes, and the prose that is not one', () => {
     ['FAR 4.5 percent more', []],
     ['far away', []],
     ['SO FAR 4.5 percent', []],
+  ])('reads %s', (input, citations) => {
+    expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
+  });
+});
+
+describe('a list that a title does not end', () => {
+  it.each([
+    [
+      'FAR\n52.204-21 Basic Safeguarding (NOV 2021)\n52.212-5 Terms (NOV 2021)\n52.219-8 Utilization',
+      ['52.204-21', '52.212-5', '52.219-8'],
+    ],
+    [
+      'FAR 52.204-21, Basic Safeguarding (NOV 2021), and 52.204-25, Prohibition (NOV 2021)',
+      ['52.204-21', '52.204-25'],
+    ],
+    ['FAR 52.212-3 Alt I, 52.219-8', ['52.212-3', '52.219-8']],
+    ['FAR 52.204-21 Terms; (a) 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 Terms\n(a) 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21 Terms\n- 52.212-5', ['52.204-21', '52.212-5']],
+    ['FAR 52.204-21, 1.2.3, 52.219-8', ['52.204-21', '52.219-8']],
+    ['FAR 52.204-21 Terms for the car\n52.212-5', ['52.204-21', '52.212-5']],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
   });
@@ -73,6 +98,12 @@ describe('a name that starts a new list', () => {
     [withInnerSection, ['FAR 52.204-21', '§ 52.212-5', 'FAR 52.219-8']],
     ['FAR § 52.204-21, 52.212-5', ['FAR 52.204-21', 'FAR 52.212-5']],
     ['FAR 52.204-21 (see DFARS) and 52.212-5', ['FAR 52.204-21', 'FAR 52.212-5']],
+    ['FAR 52.204-21 Title, DFARS 252.204-7012', ['FAR 52.204-21', 'DFARS 252.204-7012']],
+    ['FAR 52.204-21 Title, 48 CFR 52.212-5', ['FAR 52.204-21', '48 CFR 52.212-5']],
+    ['FAR 52.204-21 Title, GSAR 52.212-5', ['FAR 52.204-21']],
+    ['FAR 52.204-21 Title, AFFARS 52.212-5', ['FAR 52.204-21']],
+    ['FAR 52.204-21 (see 52.212-5, 52.219-8)', ['FAR 52.204-21']],
+    ['FAR § (see § 4.130) 52.204-21', ['§ 4.130', 'FAR 52.204-21']],
   ])('reads %s', (input, raws) => {
     expect(extractAllCitations(input).items.map((item) => item.raw)).toEqual(raws);
   });
@@ -109,6 +140,13 @@ describe('a text with many citations', () => {
     expect(verifyCitationsInStore(temp.store, hostile).citations).toHaveLength(1);
     const repeated = '(FAR) 1.1, '.repeat(16_666).padEnd(200_000, ' ');
     expect(verifyCitationsInStore(temp.store, repeated).citations).toHaveLength(1);
+    const titledUnit =
+      'FAR 52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021) ' +
+      'prose '.repeat(25) +
+      '\n(a) ';
+    const titled = titledUnit.repeat(Math.floor(200_000 / titledUnit.length)).padEnd(200_000, ' ');
+    expect(titled).toHaveLength(200_000);
+    expect(verifyCitationsInStore(temp.store, titled).citations).toHaveLength(1);
   });
 });
 
@@ -135,5 +173,29 @@ describe('the cite-check command', () => {
     expect(bad.code).toBe(1);
     expect(bad.out).toContain('[MISMATCH] FAR 252.204-7012');
     expect(bad.out).toContain('parts 1-99');
+  });
+
+  it('reads a clause list whose titles run across lines', async () => {
+    const lines = [
+      'Offerors shall comply with each of these clauses:',
+      'FAR',
+      '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)',
+      '52.212-5 Terms for Payment (FEB 2024)',
+      '52.219-8 Utilization of Small Business Concerns (OCT 2020)',
+      'The FAR 52.204-21, 52.212-5 and 52.219-8 clauses apply to every subcontract.',
+      'DFARS',
+      '252.204-7012 Safeguarding of Covered Defense Information and Cyber Incident Reporting (MAY 2024)',
+      '252.204-7012 (MAY 2024) applies to this contract.',
+      'The contractor shall flow down every clause listed above.',
+      'This solicitation is issued under the FAR and the DFARS.',
+      'End of the clause list.',
+    ];
+    const ok = await citeCheck(lines.join('\n'));
+    expect(ok.code).toBe(0);
+    expect(ok.out).toContain('[OK] 48 CFR 52.204-21');
+    expect(ok.out).toContain('[OK] 48 CFR 52.212-5');
+    expect(ok.out).toContain('[OK] 48 CFR 52.219-8');
+    expect(ok.out).toContain('[OK] 48 CFR 252.204-7012');
+    expect(ok.out).toContain('4 verified');
   });
 });
