@@ -78,6 +78,8 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
     deps.waitForOther ?? (() => sleep(OTHER_BUILD_POLL_MS, undefined, { ref: false }));
   let running = false;
   let complete = false;
+  // True while another process holds the build.
+  let waiting = false;
   // Rows held before this build are still served, with a notice.
   let heldRows = false;
   let startedAt = 0;
@@ -87,9 +89,11 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
   const run = async (): Promise<void> => {
     let release = deps.tryLock();
     while (release === null) {
+      waiting = true;
       await waitForOther();
       release = deps.tryLock();
     }
+    waiting = false;
     try {
       // The process that held the lock may have finished the work.
       if (deps.coverage().needsSync) await deps.build();
@@ -118,11 +122,16 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
   const describe = ({ expected, missing }: IndexCoverage): IndexAvailability => {
     const ready = expected.length - missing.length;
     const progress = `${ready} of ${expected.length} CFR titles ready`;
+    const other = waiting
+      ? 'Another cfr-free process is downloading them. If the number does not change for ' +
+        'several minutes, close the app that runs it. '
+      : '';
     if (running && !heldRows) {
       return {
         kind: 'preparing',
         message:
           `The regulation index is still preparing: ${progress} after ${elapsed(now() - startedAt)}. ` +
+          other +
           'This is not a search result. The first download of every title usually takes a few ' +
           'minutes. Tell the user, wait, then call this tool again.',
       };
@@ -132,9 +141,9 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
         kind: 'preparing',
         message:
           'The regulation index could not be downloaded, so there is no answer yet. Check the ' +
-          'connection to www.ecfr.gov, then call this tool again later: cfr-free retries by ' +
-          'itself, waiting longer after each failure. Running `cfr-free update` in a terminal ' +
-          'shows the reason.',
+          'connection to www.ecfr.gov and the free disk space (every title needs about 2 GB), ' +
+          'then call this tool again later: cfr-free retries by itself, waiting longer after ' +
+          'each failure. Running `cfr-free update` in a terminal shows the reason.',
       };
     }
     return {
@@ -142,7 +151,7 @@ export function prepareIndex(deps: IndexPreparationDeps): () => IndexAvailabilit
       message:
         `INCOMPLETE INDEX: ${progress}. ` +
         (running
-          ? 'The rest are still downloading. '
+          ? `The rest are still downloading. ${other}`
           : 'The rest could not be downloaded; run `cfr-free update` in a terminal. ') +
         'A provision not found here may still exist. ' +
         `Titles not covered: ${missing.join(', ')}.`,

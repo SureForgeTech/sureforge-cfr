@@ -22,14 +22,16 @@ export type IndexAvailability =
   | { readonly kind: 'preparing'; readonly message: string }
   | { readonly kind: 'partial'; readonly message: string };
 
-/** Put the coverage warning ahead of an answer, and in its `notice` field when it has one. */
+/** Said beside the coverage message: one match in part of the index is not proof of only one. */
+const BARE_CITATION_NOTE =
+  'A citation given without its title may also match a title that is not here yet.';
+
+/** Put the coverage warning ahead of an answer, and in its `indexNotice` field. */
 function withNotice(result: ToolResult, message: string): ToolResult {
   const content: ToolResult['content'] = [{ type: 'text', text: message }, ...result.content];
   const structured = result.structuredContent;
-  if (structured === undefined || !('notice' in structured)) return { ...result, content };
-  const own = structured['notice'];
-  const notice = typeof own === 'string' ? `${message} ${own}` : message;
-  return { ...result, content, structuredContent: { ...structured, notice } };
+  if (structured === undefined) return { ...result, content };
+  return { ...result, content, structuredContent: { ...structured, indexNotice: message } };
 }
 
 /**
@@ -57,7 +59,7 @@ export async function runTool(
     if (index.kind === 'preparing') {
       return { content: [{ type: 'text', text: index.message }], isError: true };
     }
-    if (index.kind === 'partial') notice = index.message;
+    if (index.kind === 'partial') notice = `${index.message} ${BARE_CITATION_NOTE}`;
     result = await work();
   } catch (error) {
     logger.error(`tool ${toolName} failed`, {

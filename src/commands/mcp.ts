@@ -22,7 +22,8 @@ import { startRefreshScheduler, type RefreshScheduler } from './refresh-schedule
  * alive on the stdin handle and shuts down cleanly on SIGINT/SIGTERM.
  *
  * The handshake never waits for a download: a missing or stale index is
- * prepared in a worker, and tools say so until it can answer.
+ * prepared in a worker, and tools say so until it can answer. It does wait
+ * for the store to open, which checks the whole file: seconds on a full index.
  */
 export async function runMcpCommand(
   configured: AppConfig,
