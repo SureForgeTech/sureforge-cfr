@@ -53,13 +53,14 @@ describe('syncInWorker', () => {
   it('marks a startup build, and ends it when told to stop', async () => {
     const endless = dataUrl(
       `import { workerData } from 'node:worker_threads';
-       if (workerData.startupMaxAgeDays !== 7) process.exit(14);
+       const { maxAgeDays, at } = workerData.startup;
+       if (maxAgeDays !== 7 || at !== 1234) process.exit(14);
        setInterval(() => undefined, 1000);`,
     );
     const stop = new AbortController();
     const build = syncInWorker(config, createTestLogger(), {
       workerUrl: endless,
-      startup: true,
+      startupAt: 1234,
       stop: stop.signal,
     });
     setTimeout(() => stop.abort(), 100);

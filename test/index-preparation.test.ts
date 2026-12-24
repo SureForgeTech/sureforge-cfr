@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { symlinkSync } from 'node:fs';
+import path from 'node:path';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { indexCoverage } from '../src/commands/ensure-index.js';
@@ -212,7 +214,7 @@ describe('MCP server while the index is being prepared', () => {
       tryLock: () => (otherIsBuilding ? null : () => undefined),
       waitForOther: () => new Promise((resolve) => setImmediate(resolve)),
     });
-    expect((await search()).text).toMatch(/still preparing.*Another cfr-free process/);
+    expect((await search()).text).toMatch(/still preparing.*Another cfr-free process is preparing/);
     const other = download.build();
     await download.next('commit');
     await download.next('commit');
@@ -229,7 +231,7 @@ describe('MCP server while the index is being prepared', () => {
     await connect();
     const answer = await search();
     expect(answer.isError).toBe(false);
-    expect(answer.text).toMatch(/^INCOMPLETE INDEX: 1 of 2 .*still downloading.*not covered: 4\./);
+    expect(answer.text).toMatch(/^INCOMPLETE INDEX: 1 of 2 .*being prepared.*not covered: 4\./);
   });
 });
 
@@ -255,6 +257,20 @@ describe('tryBuildLock', () => {
       release?.();
     } finally {
       holder.kill('SIGKILL');
+      temp.cleanup();
+    }
+  });
+
+  it('gives a symbolic link the same lock as the index itself', () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const link = path.join(temp.dir, 'link.sqlite');
+      symlinkSync(temp.indexPath, link);
+      const release = tryBuildLock(temp.indexPath);
+      expect(release).not.toBeNull();
+      expect(tryBuildLock(link)).toBeNull();
+      release?.();
+    } finally {
       temp.cleanup();
     }
   });

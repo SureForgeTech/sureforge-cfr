@@ -18,15 +18,15 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { loadConfig, type AppConfig } from '../config.js';
 import { createLogger, type Logger } from '../logger.js';
 import { Store } from '../core/store.js';
-import { ensureIndex } from './ensure-index.js';
+import { ensureIndex, type EnsureIndexDeps } from './ensure-index.js';
 import { runSyncCommand } from './sync.js';
 
 interface SyncWorkerData {
   readonly indexPath: string;
   readonly titles: string;
   readonly logLevel?: string;
-  /** Set for a startup build: sync only titles missing or older than this. */
-  readonly startupMaxAgeDays?: number;
+  /** Set for a startup build: sync only titles missing, or older than this at `at`. */
+  readonly startup?: { readonly maxAgeDays: number; readonly at: number };
 }
 
 /** What the worker posts to its parent; see the contract above. */
@@ -54,9 +54,7 @@ export async function runSyncWorker(data: SyncWorkerData, io: SyncWorkerIo): Pro
     CFR_INDEX_PATH: data.indexPath,
     CFR_TITLES: data.titles,
     ...(data.logLevel === undefined ? {} : { CFR_LOG_LEVEL: data.logLevel }),
-    ...(data.startupMaxAgeDays === undefined
-      ? {}
-      : { CFR_MAX_AGE_DAYS: String(data.startupMaxAgeDays) }),
+    ...(data.startup === undefined ? {} : { CFR_MAX_AGE_DAYS: String(data.startup.maxAgeDays) }),
   });
   // stderr is piped to the parent and forwarded into its structured log.
   const logger = createLogger(config.logLevel, process.stderr);
@@ -73,14 +71,26 @@ export async function runSyncWorker(data: SyncWorkerData, io: SyncWorkerIo): Pro
 }
 
 /** The startup build: the same readiness sync `search` and `serve` run in place. */
-export async function runStartupSync(config: AppConfig, logger: Logger): Promise<[]> {
+export async function runStartupSync(
+  config: AppConfig,
+  logger: Logger,
+  deps: EnsureIndexDeps = {},
+): Promise<[]> {
   const store = Store.open(config.indexPath, { allowSchemaUpgrade: true });
   try {
-    await ensureIndex(store, config, logger);
+    await ensureIndex(store, config, logger, deps);
     return [];
   } finally {
     store.close();
   }
+}
+
+/** The sync `data` asks for: a startup build, or a refresh of every title. */
+export function syncFor(data: SyncWorkerData, deps: EnsureIndexDeps = {}): SyncWorkerIo['runSync'] {
+  const { startup } = data;
+  if (startup === undefined) return runSyncCommand;
+  // A retry judges ages when the server started, so what it has finished stays finished.
+  return (config, logger) => runStartupSync(config, logger, { ...deps, asOf: startup.at });
 }
 
 /** The slice of a worker port the bootstrap needs. */
@@ -113,9 +123,5 @@ export function startSyncWorker(
 // this module (as the tests do) never reaches a sync — only a worker does.
 if (parentPort !== null) {
   const data = workerData as SyncWorkerData;
-  startSyncWorker(
-    parentPort,
-    data,
-    data.startupMaxAgeDays === undefined ? runSyncCommand : runStartupSync,
-  );
+  startSyncWorker(parentPort, data, syncFor(data));
 }
