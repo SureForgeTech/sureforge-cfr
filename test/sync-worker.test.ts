@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig, type AppConfig } from '../src/config.js';
 import { createTerminalLogger } from '../src/terminal-logger.js';
-import { createTestLogger } from './helpers.js';
+import { createTestLogger, openTempStore } from './helpers.js';
 import { syncInWorker } from '../src/commands/ensure-index.js';
 import {
+  runStartupSync,
   runSyncWorker,
   startSyncWorker,
   type SyncWorkerIo,
@@ -246,6 +247,18 @@ describe('startSyncWorker (the real-worker wiring)', () => {
       expect(process.exitCode).toBe(1);
     } finally {
       process.exitCode = before;
+    }
+  });
+});
+
+describe('runStartupSync', () => {
+  it('leaves an index that needs nothing alone', async () => {
+    const temp = openTempStore();
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
+      await expect(runStartupSync(config, createTestLogger())).resolves.toEqual([]);
+    } finally {
+      temp.cleanup();
     }
   });
 });
