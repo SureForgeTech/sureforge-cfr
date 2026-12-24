@@ -55,8 +55,11 @@ const AGENCY_CFR_STOP_RE = /\b\d{1,2}\s+C\.?F\.?R\.?|\bFederal Acquisition Regul
 const AGENCY_PAREN_BLANK_RE = /\((?!(?:FAR|DFARS)\b(?![^()]*\d))[^()]{3,}\)/g;
 /** The enumerator a layout may hide before its first number. */
 const AGENCY_LAYOUT_ENUM_RE = new RegExp(AGENCY_LAYOUT_ENUMERATOR, 'iy');
-/** The `)` an enumerator carries: it closes no group. */
-const AGENCY_ENUM_CLOSE_RE = /(?<![\w.\-(])(?:\d{1,2}|[a-z])\)\s+/gi;
+/**
+ * The `)` an enumerator carries at the start of a line: it closes no group.
+ * A close anywhere else is a real one and ends the window.
+ */
+const AGENCY_ENUM_CLOSE_RE = /(?<=\n)[ \t]*(?:\d{1,2}|[a-z])\)[ \t]*/g;
 
 export type CitationStatus = 'verified' | 'missing' | 'unindexed_title' | 'ambiguous' | 'mismatch';
 
@@ -262,6 +265,18 @@ function scanWindow(window: string): string {
   return blanked;
 }
 
+/**
+ * The number a suffix-less candidate leads to: the candidate itself is prose,
+ * but the list may still reach the one that follows it.
+ */
+function readBridgedItem(text: string, name: string, item: AgencyNum): AgencyNum | null {
+  const bridged = readAgencyItem(text, item.numberEnd, false, false);
+  if (bridged === null || !bridged.number.includes('-')) return null;
+  const parsed = parseAgencyCitation(`${name} ${bridged.number}`);
+  if (parsed === null || parsed.kind === 'mismatch') return null;
+  return bridged;
+}
+
 /** The next item of a list whose title ended it: the first hyphenated number it reaches. */
 function readContinuedItem(text: string, name: string, lastEnd: number): AgencyNum | null {
   if (lastEnd < 0) return null;
@@ -280,7 +295,12 @@ function readContinuedItem(text: string, name: string, lastEnd: number): AgencyN
     const item = readAgencyItem(text, lastEnd + at, false, false);
     if (item === null) continue;
     // Only a number that carries a hyphen suffix is picked up across words.
-    if (!item.number.includes('-')) continue;
+    if (!item.number.includes('-')) {
+      const bridged = readBridgedItem(text, name, item);
+      if (bridged === null) continue;
+      if (stopper < at) return null;
+      return bridged;
+    }
     // A number outside the name's parts ends the list; it is never reported.
     const parsed = parseAgencyCitation(`${name} ${item.number}`);
     if (parsed === null || parsed.kind === 'mismatch') return null;
