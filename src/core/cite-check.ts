@@ -1,6 +1,6 @@
 import { ServiceError } from './errors.js';
 import type { SectionRow, Store } from './store.js';
-import { agencyChapter } from './citations.js';
+import { agencyChapter, UNSUPPORTED_AGENCY_SUPPLEMENTS } from './citations.js';
 import { normalizePartNumber } from './part-number.js';
 import { DEFAULT_TITLE } from './titles.js';
 import {
@@ -36,12 +36,17 @@ const SECTION_SIGN_RE = new RegExp(
  * `clause` keyword may sit between the prefix and the number, and a `§`
  * may follow the prefix.
  *
- * The pattern is FLAT and bounded: a fixed alternation, one optional
+ * THE PATTERN IS FLAT AND BOUNDED: a fixed alternation, one optional
  * keyword, and a bounded list of items — so it cannot backtrack into a
  * pathological shape.
+ *
+ * THE NAME BOUNDARY: the name may not be preceded by a word character or a
+ * hyphen, so `X-FAR 52.204-21` is not a FAR form and `G-DFARS …` is not a
+ * DFARS one. It is the same guard the refusal scan uses, and the two sides
+ * must agree: a name is a supplement or it is not.
  */
 const AGENCY_SECTION_RE = new RegExp(
-  String.raw`\b(?:DFARS|FAR)\s+(?:clauses?\s+)?(?:§\s*)?${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*`,
+  String.raw`(?<![\w-])(?:DFARS|FAR)\s+(?:clauses?\s+)?(?:§\s*)?${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*`,
   'gi',
 );
 
@@ -49,38 +54,41 @@ const AGENCY_SECTION_RE = new RegExp(
  * The part forms: `FAR Part 15`, `DFARS Parts 252, 253`.
  *
  * The `part` keyword is REQUIRED here: a bare `FAR 15` is not a part form,
- * and reading one as a part would turn a stray number into a citation.
+ * and reading one as a part would turn a stray number into a citation. The
+ * name carries the same boundary guard as the section form above.
  */
 const AGENCY_PART_RE = new RegExp(
-  String.raw`\b(?:DFARS|FAR)\s+parts?\s+\d{1,4}(?:\s*,\s*\d{1,4})*`,
+  String.raw`(?<![\w-])(?:DFARS|FAR)\s+parts?\s+\d{1,4}(?:\s*,\s*\d{1,4})*`,
   'gi',
 );
 
 /**
- * The agency forms whose NAME this reader does not support.
+ * The agency forms whose NAME this reader refuses by name.
  *
- * WHY A SEPARATE PATTERN. The tabled names (FAR, DFARS) have their own
- * patterns, and a name outside the table has none: the read path refuses
- * such a name BY NAME (`GSAR 52.212-5` is not a supported agency
- * supplement), and the scan must refuse it the same way instead of
- * dropping it silently.
+ * THE TABLE IS THE PATTERN. The names come from the refusal table in
+ * `citations.ts` (`UNSUPPORTED_AGENCY_SUPPLEMENTS`), so a name added there
+ * is refused here with no second edit — and a name that is NOT there is
+ * ordinary text, never a supplement claim. `PART 3.2`, `NOTE 3.2` and
+ * `SEE 4.1` are contract prose: reporting them as supplements would put a
+ * defect in every clean document. The names are plain letters (a
+ * supplement's name is an acronym), so the alternation needs no escaping.
  *
- * WHY THE NAME MUST LOOK LIKE A NAME. A supplement's name is an ACRONYM:
- * capitals, at least two characters and at most six. An ordinary word in
- * front of a section number ("Note 3.2 shall apply") is prose, not a
- * supplement, and reporting it would make every contract fail its own
- * scan. `CFR` is excluded because `N CFR X.Y` is the OTHER citation shape,
- * not a supplement. The patterns are case-SENSITIVE for that reason: the
- * `i` flag would make the acronym class accept ordinary words too.
+ * CASE-INSENSITIVE, like the read path: a contract writes `GSAR`, a reader
+ * types `gsar`, and the two name the same regulation.
+ *
+ * THE NAME BOUNDARY: the name may not be preceded by a word character or a
+ * hyphen, so `G-SAR 52.212-5` cannot report the sliced `SAR 52.212-5` — it
+ * is not a supplement name at all. The guard is a flat lookbehind over a
+ * character class, so it cannot backtrack.
  */
-const AGENCY_ACRONYM = String.raw`[A-Z][A-Z0-9]{1,5}`;
+const UNSUPPORTED_AGENCY_NAMES = UNSUPPORTED_AGENCY_SUPPLEMENTS.join('|');
 const UNSUPPORTED_AGENCY_SECTION_RE = new RegExp(
-  String.raw`\b(?!FAR\b|DFARS\b|CFR\b)${AGENCY_ACRONYM}\s+(?:[Cc]lauses?\s+)?(?:§\s*)?${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*`,
-  'g',
+  String.raw`(?<![\w-])(?:${UNSUPPORTED_AGENCY_NAMES})\s+(?:clauses?\s+)?(?:§\s*)?${SECTION_ITEM}(?:\s*,\s*${SECTION_ITEM})*`,
+  'gi',
 );
 const UNSUPPORTED_AGENCY_PART_RE = new RegExp(
-  String.raw`\b(?!FAR\b|DFARS\b|CFR\b)${AGENCY_ACRONYM}\s+[Pp]arts?\s+\d{1,4}(?:\s*,\s*\d{1,4})*`,
-  'g',
+  String.raw`(?<![\w-])(?:${UNSUPPORTED_AGENCY_NAMES})\s+parts?\s+\d{1,4}(?:\s*,\s*\d{1,4})*`,
+  'gi',
 );
 
 export type CitationStatus = 'verified' | 'missing' | 'unindexed_title' | 'ambiguous';
@@ -99,7 +107,7 @@ export interface VerifiedCitation {
 
 /**
  * A form the scan REFUSED — a prefix that disagrees with the part it
- * cites.
+ * cites, or a real supplement this reader does not resolve.
  *
  * A refusal is not a citation and not a status: `FAR 252.204-7012` names a
  * part that lives in DFARS' chapter, so it is neither verified nor
@@ -111,6 +119,23 @@ export interface CitationWarning {
   readonly raw: string;
   /** Why the form does not resolve. */
   readonly message: string;
+  /**
+   * WHY the form was refused: `'mismatch'` when the prefix and the part it
+   * cites disagree, `'unsupported'` when the name is a real supplement this
+   * reader does not resolve. Absent on a warning that carries no kind.
+   */
+  readonly kind?: 'mismatch' | 'unsupported';
+}
+
+/**
+ * A warning and WHERE the text wrote it.
+ *
+ * The position is what lets the report put its refusals in the order the
+ * document wrote them, whichever producer found them.
+ */
+interface PositionedWarning {
+  readonly pos: number;
+  readonly warning: CitationWarning;
 }
 
 export interface CitationVerificationReport {
@@ -209,18 +234,18 @@ function collectBareCitations(
  * to change.
  *
  * Only the tabled supplements are scanned: a name this reader does not
- * support is not a citation it can verify, and reporting it as one would
- * be a guess. The refusal for such a name belongs to the READ path, where
- * the reader typed it.
+ * resolve is not a citation it can verify, and reporting it as one would
+ * be a guess. The refusal for such a name belongs to the SCAN, which reads
+ * the whole document (see {@link collectUnsupportedAgencies}).
  */
 function collectAgencyCitations(text: string): {
   readonly spans: Array<{ start: number; end: number }>;
   readonly matches: PositionedItem[];
-  readonly warnings: CitationWarning[];
+  readonly warnings: PositionedWarning[];
 } {
   const spans: Array<{ start: number; end: number }> = [];
   const matches: PositionedItem[] = [];
-  const warnings: CitationWarning[] = [];
+  const warnings: PositionedWarning[] = [];
   AGENCY_SECTION_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = AGENCY_SECTION_RE.exec(text)) !== null) {
@@ -241,8 +266,12 @@ function collectAgencyCitations(text: string): {
       // about the PART it names: the chapter a provision belongs to is
       // decided by its part.
       const answer = agencyChapter(prefix, Number.parseInt(cite, 10), `${prefix} ${cite}`);
+      if (answer === null) continue;
       if (!answer.ok) {
-        warnings.push({ raw: `${prefix} ${cite}`, message: answer.message });
+        warnings.push({
+          pos: match.index,
+          warning: { raw: `${prefix} ${cite}`, message: answer.message, kind: 'mismatch' },
+        });
         continue;
       }
       matches.push({
@@ -276,8 +305,16 @@ function collectAgencyCitations(text: string): {
         Number.parseInt(number, 10),
         `${prefix} Part ${written}`,
       );
+      if (answer === null) continue;
       if (!answer.ok) {
-        warnings.push({ raw: `${prefix} Part ${written}`, message: answer.message });
+        warnings.push({
+          pos: match.index,
+          warning: {
+            raw: `${prefix} Part ${written}`,
+            message: answer.message,
+            kind: 'mismatch',
+          },
+        });
         continue;
       }
       matches.push({
@@ -295,7 +332,7 @@ function collectAgencyCitations(text: string): {
 }
 
 /**
- * The forms in the text that name a supplement this reader does not support.
+ * The forms in the text that name a supplement this reader refuses by name.
  *
  * They are REFUSALS, not citations: the scan reports them in `warnings[]`
  * with the read path's own message (one account of the fact — the table and
@@ -304,28 +341,33 @@ function collectAgencyCitations(text: string): {
  *
  * WHY THE SCAN AND NOT THE EXTRACTION. The extraction reports the forms it
  * RECOGNIZES: a tabled supplement whose prefix disagrees with the part it
- * cites. A name outside the table is not a form this reader recognizes at
- * all, so it is the reader of the document — the scan — that refuses it.
+ * cites. A name the refusal table holds is a supplement this reader does
+ * not resolve — it is not a citation it can verify — so it is the reader of
+ * the document, the scan, that refuses it.
  */
-function collectUnsupportedAgencies(text: string): CitationWarning[] {
-  const warnings: CitationWarning[] = [];
-  const seen = new Set<string>();
-  const refuse = (matched: string, part: number): void => {
+function collectUnsupportedAgencies(text: string): {
+  readonly spans: Array<{ start: number; end: number }>;
+  readonly warnings: PositionedWarning[];
+} {
+  const spans: Array<{ start: number; end: number }> = [];
+  const warnings: PositionedWarning[] = [];
+  const refuse = (matched: string, pos: number, part: number): void => {
+    // The form as the text wrote it: the reader must see what the document
+    // says, not a normalized spelling of it.
     const raw = matched.trim();
-    if (seen.has(raw)) return;
-    seen.add(raw);
     // The name is the word before the first space: the pattern puts the
     // name first, and a name has no space in it.
     const prefix = raw.slice(0, raw.indexOf(' ')).toUpperCase();
     const answer = agencyChapter(prefix, part, raw);
     // The TABLE decides: a name it holds is not a refusal at all.
-    if (answer.ok) return;
-    warnings.push({ raw, message: answer.message });
+    if (answer === null || answer.ok) return;
+    warnings.push({ pos, warning: { raw, message: answer.message, kind: 'unsupported' } });
   };
   UNSUPPORTED_AGENCY_SECTION_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = UNSUPPORTED_AGENCY_SECTION_RE.exec(text)) !== null) {
     const matched = match[0];
+    spans.push({ start: match.index, end: match.index + matched.length });
     const prefix = matched.slice(0, matched.indexOf(' ')).toUpperCase();
     const body = matched
       .slice(prefix.length + 1)
@@ -333,39 +375,61 @@ function collectUnsupportedAgencies(text: string): CitationWarning[] {
       .replace(/^§\s*/, '')
       .trim();
     const first = body.split(',')[0]?.trim() ?? '';
-    refuse(matched, Number.parseInt(first, 10));
+    refuse(matched, match.index, Number.parseInt(first, 10));
   }
   UNSUPPORTED_AGENCY_PART_RE.lastIndex = 0;
   while ((match = UNSUPPORTED_AGENCY_PART_RE.exec(text)) !== null) {
     const matched = match[0];
+    spans.push({ start: match.index, end: match.index + matched.length });
     const prefix = matched.slice(0, matched.indexOf(' ')).toUpperCase();
     const body = matched
       .slice(prefix.length + 1)
       .replace(/^parts?\s+/i, '')
       .trim();
     const first = body.split(',')[0]?.trim() ?? '';
-    refuse(matched, Number.parseInt(first, 10));
+    refuse(matched, match.index, Number.parseInt(first, 10));
   }
-  return warnings;
+  return { spans, warnings };
 }
 
 /**
- * Extract explicit (`N CFR X.Y`), bare (`§ X.Y`) and agency-supplement
- * (`FAR 52.204-21`) citations from text, deduplicated in first-seen order
- * without double-counting `N CFR § X.Y`.
+ * The report's refusals: one warning per form, in the order the document
+ * wrote them.
  *
- * The refusals — a prefix that disagrees with the part it cites — are
- * reported alongside the citations: they are not citations, and they are
- * not missing provisions either.
+ * A repeated citation warns ONCE — the document has one defect, not two —
+ * and both producers follow the same rule: the first occurrence of a form
+ * wins, and the two producers are merged in the order the text wrote them.
  */
-export function extractAllCitations(text: string): {
+function mergeWarnings(warnings: readonly PositionedWarning[]): CitationWarning[] {
+  const seen = new Set<string>();
+  const merged: CitationWarning[] = [];
+  for (const entry of [...warnings].sort((a, b) => a.pos - b.pos)) {
+    if (seen.has(entry.warning.raw)) continue;
+    seen.add(entry.warning.raw);
+    merged.push(entry.warning);
+  }
+  return merged;
+}
+
+/**
+ * The extraction itself, with the refusals it found and WHERE it found
+ * them.
+ *
+ * The positions are what lets the report order its refusals by the order
+ * the document wrote them, whichever producer found them.
+ */
+function extractCitations(text: string): {
   readonly items: ExtractedItem[];
   readonly truncated: boolean;
-  readonly warnings: ReadonlyArray<CitationWarning>;
+  readonly warnings: readonly PositionedWarning[];
+  readonly unsupported: readonly PositionedWarning[];
 } {
   const { spans, matches: titled } = collectTitledCitations(text);
   const agency = collectAgencyCitations(text);
-  const bare = collectBareCitations(text, [...spans, ...agency.spans]);
+  const unsupported = collectUnsupportedAgencies(text);
+  // The unsupported forms cover their own span: a `§` inside one is not a
+  // bare citation of its own, exactly as a `§` inside a FAR form is not.
+  const bare = collectBareCitations(text, [...spans, ...agency.spans, ...unsupported.spans]);
   const combined = [...titled, ...agency.matches, ...bare].sort((a, b) => a.pos - b.pos);
   const seen = new Set<string>();
   const items: ExtractedItem[] = [];
@@ -380,7 +444,32 @@ export function extractAllCitations(text: string): {
     }
     items.push(entry.item);
   }
-  return { items, truncated, warnings: agency.warnings };
+  return { items, truncated, warnings: agency.warnings, unsupported: unsupported.warnings };
+}
+
+/**
+ * Extract explicit (`N CFR X.Y`), bare (`§ X.Y`) and agency-supplement
+ * (`FAR 52.204-21`) citations from text, deduplicated in first-seen order
+ * without double-counting `N CFR § X.Y`.
+ *
+ * The refusals this extraction reports are the ones it RECOGNIZED: a
+ * tabled supplement (FAR, DFARS) whose prefix disagrees with the part it
+ * cites. They are not citations, and they are not missing provisions
+ * either.
+ *
+ * A name the REFUSAL table holds (`GSAR 52.212-5`) is a real supplement
+ * this reader does not resolve: it is not a citation this extraction can
+ * verify, so the extraction leaves it alone, and
+ * {@link verifyCitationsInStore} — the scan the CLI and the MCP tool
+ * report — refuses it beside the citations it did check.
+ */
+export function extractAllCitations(text: string): {
+  readonly items: ExtractedItem[];
+  readonly truncated: boolean;
+  readonly warnings: ReadonlyArray<CitationWarning>;
+} {
+  const { items, truncated, warnings } = extractCitations(text);
+  return { items, truncated, warnings: warnings.map((entry) => entry.warning) };
 }
 
 function verifiedEntry(raw: string, row: SectionRow): VerifiedCitation {
@@ -554,11 +643,14 @@ export function verifyCitationsInStore(
   }
 
   const indexedTitles = new Set(store.indexedTitles());
-  const { items, truncated, warnings } = extractAllCitations(text);
-  // A name outside the table is a refusal too, and it is reported beside
-  // the citations the scan did check: a document that names a supplement
-  // this reader cannot resolve is a document with a defect in it.
-  const refused = [...warnings, ...collectUnsupportedAgencies(text)];
+  const { items, truncated, warnings, unsupported } = extractCitations(text);
+  // A real acquisition regulation this reader does not resolve is a
+  // refusal too, and it is reported beside the citations the scan did
+  // check: a document that names a supplement this reader cannot resolve
+  // is a document with a defect in it. Both producers are merged and
+  // deduplicated by the form the text wrote, so a repeated citation warns
+  // once.
+  const refused = mergeWarnings([...warnings, ...unsupported]);
   const citations = items.map((item) => {
     if (item.kind === 'part') return verifyPartItem(store, indexedTitles, item);
     const targetTitle = item.title ?? defaultTitle ?? null;

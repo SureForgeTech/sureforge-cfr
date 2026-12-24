@@ -78,9 +78,12 @@ export function formatCiteCheckReport(report: CitationVerificationReport): strin
   ];
   // The REFUSALS come before the citations: a form whose prefix and part
   // disagree is the document's own defect, and it is the one thing in the
-  // report that no index can settle.
+  // report that no index can settle. The label says WHICH defect: a
+  // mismatch between the prefix and the part it cites, or a supplement this
+  // reader does not resolve.
   for (const warning of report.warnings ?? []) {
-    lines.push(`  [MISMATCH] ${warning.raw} — ${warning.message}`);
+    const label = warning.kind === 'unsupported' ? 'UNSUPPORTED' : 'MISMATCH';
+    lines.push(`  [${label}] ${warning.raw} — ${warning.message}`);
   }
   for (const item of citations) {
     if (item.status === 'verified') {

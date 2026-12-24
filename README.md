@@ -311,11 +311,12 @@ agency-supplement (`FAR 52.204-21`) citations in a file or `--text`
 (provide exactly one) against the local index. Each citation is
 reported as verified, missing, in an unindexed title, or ambiguous; a form
 whose prefix and part disagree is reported as a mismatch and never
-verified, and a supplement this reader does not support (`GSAR 52.212-5`)
-is refused by name in the same report; text over 200 000 characters is
-refused, and extraction stops at 100 unique citations with `truncated: true`
-in the report. The CLI exits 1 when any citation is missing or ambiguous or
-a form was refused:
+verified, and a real acquisition regulation this reader does not resolve
+(`GSAR 52.212-5` — the names it refuses are tabled, so ordinary prose like
+`PART 3.2` is never reported) is refused by name in the same report; text
+over 200 000 characters is refused, and extraction stops at 100 unique
+citations with `truncated: true` in the report. The CLI exits 1 when any
+citation is missing or ambiguous or a form was refused:
 
 ```bash
 cfr-free cite-check notes.md

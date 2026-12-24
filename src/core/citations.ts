@@ -147,13 +147,22 @@ export function normalizeTitledCitation(input: string): TitledCitation | null {
  * make. So the names are TABLED, and a name that is not in the table is
  * REFUSED with a message naming the ones that are.
  *
- * The part range is the chapter's own: the Federal Acquisition Regulation
- * (FAR) is Title 48 chapter 1, whose parts are numbered 1-199; the Defense
- * Federal Acquisition Regulation Supplement (DFARS) is Title 48 chapter 2,
- * whose parts are numbered 200-299. A citation's PART NUMBER decides which
- * chapter it belongs to, and that is what makes a mismatched prefix
- * detectable at all: `FAR 252.204-7012` names a part that lives in
- * DFARS' chapter, so the prefix and the part disagree.
+ * THE CHAPTERS AND THEIR PARTS (live eCFR title-48 hierarchy, read
+ * 2026-12-23; the hierarchy was current as of 2026-12-22): the Federal
+ * Acquisition Regulation (FAR) is Title 48 chapter 1, whose parts run 1-99
+ * (parts 54-99 are a reserved range), and the Defense Federal Acquisition
+ * Regulation Supplement (DFARS) is Title 48 chapter 2, whose parts run
+ * 200-299 (254-269 and 271-299 are reserved ranges). Parts 100-199 hold no
+ * parts at all.
+ *
+ * THE RULE IS THE TITLE'S TWO SIDES, NOT THE CHAPTER'S OWN NUMBERING. A
+ * cited PART decides which supplement a citation names: every part below
+ * 200 is FAR-side, every part from 200 to 299 is DFARS-side. That is what
+ * makes a mismatched prefix detectable at all: `FAR 252.204-7012` names a
+ * part that lives in DFARS' chapter, so the prefix and the part disagree.
+ * A citation in the gap (100-199), or in a reserved range, is FAR-side by
+ * the rule and therefore a MISSING lookup — the honest answer, never a
+ * chapter mismatch.
  */
 export interface AgencySupplement {
   /** The name contractors write (`FAR`, `DFARS`). */
@@ -162,9 +171,14 @@ export interface AgencySupplement {
   readonly title: number;
   /** The chapter of that title the supplement occupies. */
   readonly chapter: number;
-  /** The first part number in the supplement's chapter. */
+  /**
+   * The first part number on this supplement's SIDE of the title.
+   *
+   * NOT the chapter's own numbering (see above): this is the rule's
+   * boundary — the side of the title the cited part falls on.
+   */
   readonly firstPart: number;
-  /** The last part number in the supplement's chapter. */
+  /** The last part number on this supplement's side of the title. */
   readonly lastPart: number;
 }
 
@@ -178,6 +192,76 @@ export const AGENCY_SUPPLEMENTS: readonly AgencySupplement[] = [
   { name: 'FAR', title: 48, chapter: 1, firstPart: 1, lastPart: 199 },
   { name: 'DFARS', title: 48, chapter: 2, firstPart: 200, lastPart: 299 },
 ];
+
+/**
+ * The agency acquisition regulations this reader does NOT resolve.
+ *
+ * THE REFUSAL-ONLY EXTENSION POINT. Each entry names a REAL supplement — an
+ * agency acquisition regulation published in the CFR in its own right — and
+ * says exactly one thing about it: this reader does not resolve it. A name
+ * here is REFUSED BY NAME (never guessed at, never verified, never
+ * corrected); a name that is NOT here is not a supplement at all, and the
+ * reader makes no claim about it.
+ *
+ * WHY A TABLE AND NOT A RULE. "Looks like an acronym" is not a test for a
+ * supplement. `PART 3.2`, `NOTE 3.2` and `SEE 4.1` are ordinary contract
+ * prose, and a reader that called them agency supplements would report a
+ * defect the document does not have — on every clean document, forever.
+ * The names are TABLED, and only the table decides what a supplement is.
+ *
+ * The names, with the regulation each stands for and the chapter it is
+ * published in (live eCFR title-48 hierarchy, read 2026-12-23; the hierarchy
+ * was current as of 2026-12-22):
+ *
+ *  - `GSAR` — General Services Administration Regulation, Title 48 chapter 5
+ *    (parts 500-599);
+ *  - `HHSAR` — Health and Human Services Acquisition Regulation, Title 48
+ *    chapter 3 (parts 300-399);
+ *  - `DOSAR` — Department of State Acquisition Regulation, Title 48 chapter
+ *    6 (parts 600-699);
+ *  - `VAAR` — Department of Veterans Affairs Acquisition Regulation, Title
+ *    48 chapter 8 (parts 800-899);
+ *  - `NSF` — National Science Foundation Acquisition Regulation, Title 48
+ *    chapter 25 (parts 2500-2599);
+ *  - `NFS` — NASA's acquisition supplement, the NASA FAR Supplement, Title
+ *    48 chapter 18 (parts 1800-1899);
+ *  - `EPAAR` — Environmental Protection Agency Acquisition Regulation, Title
+ *    48 chapter 15 (parts 1500-1599).
+ *
+ * A name is added here only when it is a real regulation: a wrong name is a
+ * false claim in a public repository. A name that is NOT here is not a
+ * supplement — in particular `SFAR`, which the CFR uses for Title 14's
+ * Special Federal AVIATION Regulations (14 CFR part 91), is not an
+ * acquisition regulation and is not on this list.
+ */
+export const UNSUPPORTED_AGENCY_SUPPLEMENTS: readonly string[] = [
+  'GSAR',
+  'HHSAR',
+  'DOSAR',
+  'VAAR',
+  'NSF',
+  'NFS',
+  'EPAAR',
+];
+
+/**
+ * Whether a name is an agency supplement this reader KNOWS: one it resolves
+ * ({@link AGENCY_SUPPLEMENTS}) or one it refuses by name
+ * ({@link UNSUPPORTED_AGENCY_SUPPLEMENTS}).
+ *
+ * The name is matched case-insensitively: a contract writes the name in
+ * capitals (`GSAR`), but a reader types it however they like (`gsar`).
+ *
+ * @returns `false` for an ordinary word in front of a number (`Section
+ *   4.1`, `PART 3.2`): it is prose, and the reader claims nothing about it.
+ */
+export function isKnownAgencySupplement(name: string): boolean {
+  const upper = name.toUpperCase();
+  return (
+    AGENCY_SUPPLEMENTS.some((entry) => entry.name === upper) ||
+    UNSUPPORTED_AGENCY_SUPPLEMENTS.includes(upper)
+  );
+}
 
 /**
  * What an agency-supplement citation says.
@@ -293,6 +377,13 @@ function parseAgencyBody(
  * The message REPORTS the disagreement — it never corrects the citation by
  * itself: a reader who typed `FAR 252.204-7012` gets told that FAR is
  * chapter 1 and part 252 is chapter 2, and decides which one was meant.
+ *
+ * IT NAMES THE CHAPTERS AND NOTHING MORE. A part range is not part of the
+ * report: eCFR numbers Title 48 chapter 1 with parts 1-99 and chapter 2
+ * with parts 200-299 (live eCFR title-48 hierarchy, read 2026-12-23), and
+ * the reader's own rule (every part below 200 is FAR-side) is a boundary,
+ * not a chapter's numbering. So the message says which chapter each side
+ * is — the part numbers are the reader's business.
  */
 function chapterMismatchMessage(table: AgencySupplement, part: number, raw: string): string {
   const other = AGENCY_SUPPLEMENTS.find(
@@ -300,15 +391,14 @@ function chapterMismatchMessage(table: AgencySupplement, part: number, raw: stri
   );
   if (other === undefined) {
     return (
-      `${raw} does not resolve: ${table.name} names Title ${table.title} chapter ${table.chapter} ` +
-      `(parts ${table.firstPart}-${table.lastPart}), and part ${part} is in neither supported chapter — ` +
-      'the prefix and the cited part disagree'
+      `${raw} does not resolve: ${table.name} names Title ${table.title} chapter ${table.chapter}, ` +
+      `and part ${part} is in neither supported chapter — the prefix and the cited part disagree`
     );
   }
   return (
-    `${raw} does not resolve: ${table.name} names Title ${table.title} chapter ${table.chapter} ` +
-    `(parts ${table.firstPart}-${table.lastPart}), but part ${part} is in chapter ${other.chapter} ` +
-    `(${other.name}) — the prefix and the cited part disagree`
+    `${raw} does not resolve: ${table.name} names Title ${table.title} chapter ${table.chapter}, ` +
+    `but part ${part} is in chapter ${other.chapter} (${other.name}) — ` +
+    'the prefix and the cited part disagree'
   );
 }
 
@@ -321,6 +411,15 @@ function chapterMismatchMessage(table: AgencySupplement, part: number, raw: stri
  * has already matched the name and the body, and asks the RULE directly.
  * One rule, two callers — and the scan's call cannot answer "no such
  * supplement", because the name it matched is one the table holds.
+ *
+ * WHY A NAME THAT IS NOT IN THE TABLE IS NOT A SUPPLEMENT. The refusal
+ * table ({@link UNSUPPORTED_AGENCY_SUPPLEMENTS}) decides which names are
+ * supplements at all: a real acquisition regulation this reader refuses by
+ * name gets the clear refusal, and an ordinary word in front of a number
+ * (`Section 4.1`, `PART 3.2`) gets NO answer — the caller reads it as
+ * ordinary text and says nothing about it.
+ *
+ * @returns `null` when the name is not a supplement this reader knows.
  */
 export function agencyChapter(
   name: string,
@@ -332,9 +431,14 @@ export function agencyChapter(
       readonly ok: false;
       readonly reason: 'chapter_mismatch' | 'unsupported_supplement';
       readonly message: string;
-    } {
+    }
+  | null {
   const table = AGENCY_SUPPLEMENTS.find((entry) => entry.name === name);
   if (table === undefined) {
+    // A name outside the SUPPORTED table is a refusal only when the refusal
+    // table holds it: an ordinary word is not a supplement, and the reader
+    // makes no claim about it.
+    if (!UNSUPPORTED_AGENCY_SUPPLEMENTS.includes(name)) return null;
     return {
       ok: false,
       reason: 'unsupported_supplement',
@@ -363,9 +467,19 @@ export function agencyChapter(
  * not a rule — see {@link AGENCY_SUPPLEMENTS} — so an unsupported name is
  * refused rather than guessed at.
  *
- * The CHAPTER RULE is the part number's: a cited part in 1-199 belongs to
- * FAR (chapter 1), one in 200-299 to DFARS (chapter 2). A prefix that
- * disagrees with the part it cites is reported, never corrected.
+ * The CHAPTER RULE is the part number's: a cited part below 200 belongs to
+ * FAR (chapter 1), one in 200-299 to DFARS (chapter 2). That is the TITLE'S
+ * TWO SIDES, not the chapter's own numbering — eCFR numbers chapter 1 with
+ * parts 1-99 and chapter 2 with parts 200-299, and parts 100-199 hold no
+ * parts at all (live eCFR title-48 hierarchy, read 2026-12-23). A citation
+ * in the gap or in a reserved range is FAR-side by the rule and therefore a
+ * MISSING lookup, never a chapter mismatch. A prefix that disagrees with
+ * the part it cites is reported, never corrected.
+ *
+ * ONLY A KNOWN NAME IS A SUPPLEMENT. A name the tables hold is read as one
+ * — resolved, or refused by name. An ordinary word in front of a number
+ * (`Section 4.1`, `PART 3.2`) is prose: this reader makes no claim about
+ * it, and the caller reads it as ordinary text.
  *
  * @returns `null` when the input names no agency supplement at all — the
  *   caller then reads it as an ordinary citation.
@@ -380,11 +494,16 @@ export function parseAgencyCitation(input: string): AgencyCitation | null {
   // in it.
   const matched = match[0];
   const supplement = matched.slice(0, matched.indexOf(' ')).toUpperCase();
+  // The TABLES decide what a name is: a supplement this reader resolves, or
+  // a real supplement it refuses by name. Anything else is not a
+  // supplement, and this reader says nothing about it.
+  if (!isKnownAgencySupplement(supplement)) return null;
   const body = parseAgencyBody(matched.slice(supplement.length + 1));
   if (body === null) return null;
   const part =
     body.kind === 'part' ? Number.parseInt(body.citation, 10) : partNumberOf(body.citation);
   const answer = agencyChapter(supplement, part, trimmed);
+  if (answer === null) return null;
   if (!answer.ok) {
     return {
       ok: false,
