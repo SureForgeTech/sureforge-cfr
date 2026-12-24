@@ -6,7 +6,7 @@ import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { buildMcpServer } from '../mcp/server.js';
 import { ensureIndex, createEcfrApi, indexCoverage, syncInWorker } from './ensure-index.js';
-import { prepareIndex } from './index-preparation.js';
+import { prepareIndex, tryBuildLock } from './index-preparation.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
 
 /**
@@ -49,10 +49,13 @@ export async function runMcpCommand(
     // keep the process alive after it.
     const clientGone = new AbortController();
     process.stdin.once('end', () => clientGone.abort());
+    const startedAt = Date.now();
     const availability = config.autoSync
       ? prepareIndex({
-          coverage: () => indexCoverage(store, config),
-          build: () => syncInWorker(config, logger, { startup: true, stop: clientGone.signal }),
+          coverage: () => indexCoverage(store, config, startedAt),
+          build: () =>
+            syncInWorker(config, logger, { startupAt: startedAt, stop: clientGone.signal }),
+          tryLock: () => tryBuildLock(config.indexPath),
           logger,
         })
       : undefined;

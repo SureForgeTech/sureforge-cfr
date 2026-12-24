@@ -1,6 +1,7 @@
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { syncInWorker } from '../src/commands/ensure-index.js';
+import { tryBuildLock } from '../src/commands/index-preparation.js';
 import { runMcpCommand } from '../src/commands/mcp.js';
 import { loadConfig } from '../src/config.js';
 import { createTestLogger, openTempStore } from './helpers.js';
@@ -53,8 +54,11 @@ describe('runMcpCommand', () => {
         content: [{ text: expect.stringContaining('still preparing: 0 of 1') }],
       });
 
-      const stop = vi.mocked(syncInWorker).mock.calls[0]?.[2]?.stop;
+      const { startupAt, stop } = vi.mocked(syncInWorker).mock.calls[0]?.[2] ?? {};
+      expect(startupAt).toBeGreaterThan(0);
       expect(stop?.aborted).toBe(false);
+      // The build is claimed, so a second server would wait for it.
+      expect(tryBuildLock(temp.indexPath)).toBeNull();
       process.stdin.emit('end');
       expect(stop?.aborted).toBe(true);
     } finally {

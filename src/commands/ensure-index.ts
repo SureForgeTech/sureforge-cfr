@@ -152,6 +152,8 @@ class StartupSyncError extends CommandError {
 /** Injectable dependencies (tests supply an offline eCFR client). */
 export interface EnsureIndexDeps {
   readonly createEcfr?: () => EcfrApi;
+  /** The moment ages are judged at; now by default. See {@link indexCoverage}. */
+  readonly asOf?: number;
 }
 
 /** The titles one startup sync covers, in sync order; see {@link syncAllTitles}. */
@@ -161,6 +163,7 @@ async function titlesToSync(
   logger: Logger,
   ecfr: EcfrApi,
   onlyThese?: readonly number[],
+  asOf?: number,
 ): Promise<readonly number[]> {
   let only = onlyThese;
   let selected = config.titles;
@@ -169,7 +172,7 @@ async function titlesToSync(
       .active;
     store.saveActiveTitleCatalog(selected);
     if (only !== undefined) {
-      only = titleReadiness(store, config)
+      only = titleReadiness(store, config, asOf)
         .filter((entry) => entry.needsSync)
         .map((entry) => entry.title);
     }
@@ -206,7 +209,7 @@ async function syncAllTitles(
   options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
   const ecfr = (deps.createEcfr ?? createEcfrApi)();
-  const titles = await titlesToSync(store, config, logger, ecfr, options.only);
+  const titles = await titlesToSync(store, config, logger, ecfr, options.only, deps.asOf);
   const single = config.syncAllTitles !== true && titles.length === 1;
   const failures: TitleSyncFailure[] = [];
   logger.syncProgress?.start(titles.length, store.storeSummary().provisions === 0);
@@ -295,9 +298,9 @@ function forwardWorkerLog(stderr: Readable, logger: Logger): void {
  * busy timeout make the two connections coexist, meta reads are live per
  * statement, and the serving side sees committed results immediately.
  *
- * `startup` prepares only the titles that are missing or stale, as startup
- * does. `stop` ends the worker early: titles already committed stay, and the
- * one in progress rolls back.
+ * `startupAt` prepares only the titles that are missing, or were stale at that
+ * moment, as startup does. `stop` ends the worker early: titles already committed stay, and the
+ * one in progress rolls back. If it was given before the call, no worker starts.
  *
  * `workerUrl` exists so tests can substitute a data-URL worker; production
  * uses the compiled sibling of this module.
@@ -305,22 +308,28 @@ function forwardWorkerLog(stderr: Readable, logger: Logger): void {
 export function syncInWorker(
   config: AppConfig,
   logger: Logger,
-  options: { workerUrl?: URL; startup?: boolean; stop?: AbortSignal } = {},
+  options: { workerUrl?: URL; startupAt?: number; stop?: AbortSignal } = {},
 ): Promise<void> {
+  const { startupAt, stop } = options;
+  // An abort that has already happened fires no event.
+  if (stop?.aborted === true) return Promise.reject(new Error('refresh stopped before it started'));
   return new Promise((resolve, reject) => {
     const worker = new Worker(options.workerUrl ?? new URL('./sync-worker.js', import.meta.url), {
       workerData: {
         indexPath: config.indexPath,
         titles: config.syncAllTitles === true ? 'all' : config.titles.join(','),
         logLevel: config.logLevel,
-        ...(options.startup === true ? { startupMaxAgeDays: config.maxAgeDays } : {}),
+        ...(startupAt === undefined
+          ? {}
+          : { startup: { maxAgeDays: config.maxAgeDays, at: startupAt } }),
       },
       // Pipe the worker's stderr into the parent's structured log: the
       // worker logs its sync progress there.
       stderr: true,
     });
     if (worker.stderr !== null) forwardWorkerLog(worker.stderr, logger);
-    options.stop?.addEventListener('abort', () => void worker.terminate(), { once: true });
+    const end = (): void => void worker.terminate();
+    stop?.addEventListener('abort', end, { once: true });
     worker.on('message', (message: { ok: boolean; message?: string }) => {
       if (!message.ok) {
         logger.error('refresh worker reported failure', { message: message.message ?? null });
@@ -328,6 +337,7 @@ export function syncInWorker(
     });
     worker.on('error', reject);
     worker.on('exit', (code) => {
+      stop?.removeEventListener('abort', end);
       if (code === 0) resolve();
       else reject(new Error(`refresh worker exited with code ${code}`));
     });
@@ -369,9 +379,15 @@ function titleReadiness(store: Store, config: AppConfig, now = Date.now()): Titl
   });
 }
 
-/** The same readiness facts, as coverage of the configured titles. */
-export function indexCoverage(store: Store, config: AppConfig): IndexCoverage {
-  const readiness = titleReadiness(store, config);
+/**
+ * The same readiness facts, as coverage of the configured titles.
+ *
+ * `asOf` is the moment ages are judged at. A startup build passes its own
+ * start, so a title it has just synced counts as current even with
+ * `CFR_MAX_AGE_DAYS=0`; otherwise that build would never be finished.
+ */
+export function indexCoverage(store: Store, config: AppConfig, asOf?: number): IndexCoverage {
+  const readiness = titleReadiness(store, config, asOf);
   return {
     expected: readiness.map((entry) => entry.title),
     missing: readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title),
@@ -434,7 +450,7 @@ export async function ensureIndex(
   // `fresh` while a configured Title 32 had no rows and no freshness
   // record — and was never prepared. The facts come from the per-title
   // metadata the sync already writes and the per-title row counts.
-  const readiness = titleReadiness(store, config);
+  const readiness = titleReadiness(store, config, deps.asOf);
   const missing = readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title);
   const needsSync = readiness.filter((entry) => entry.needsSync).map((entry) => entry.title);
 
