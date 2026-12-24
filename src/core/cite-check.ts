@@ -22,7 +22,7 @@ const SECTION_SIGN_RE = new RegExp(
 /** The agency name a contractor writes, in CAPS: `so far 4.5 percent` is prose. */
 const AGENCY_NAME_RE = /\b(FAR|DFARS)\b\s+/g;
 const AGENCY_CLAUSE_RE = /clause\s+/iy;
-const AGENCY_SIGN_RE = /§\s*/y;
+const AGENCY_SIGN_RE = /§§?\s*/y;
 const AGENCY_PAREN_RE = /\s*\([^()]*\)\s*/y;
 const AGENCY_NUMBER_RE = /\d{1,4}\.\d{1,4}[a-z]{0,3}/iy;
 const AGENCY_NUMBER_TAIL_RE = /-\d{1,4}[a-z]{0,3}/y;
