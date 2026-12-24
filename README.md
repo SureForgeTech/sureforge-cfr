@@ -286,8 +286,10 @@ Contractors cite acquisitions the way the solicitation does — `FAR
 52.204-21`, `DFARS 252.204-7012` — so the reader takes those names too
 (`FAR` is Title 48 chapter 1, `DFARS` is Title 48 chapter 2). A name whose
 part lives in the other chapter (`FAR 252.204-7012`) is reported, not
-silently corrected, and a part (`FAR Part 15`) scopes a search to that
-part. A synced index must hold Title 48 for these to resolve:
+silently corrected — by the read, by the search (in its warning) and by the
+scan (in its report) alike — and a part (`FAR Part 15`, like `FAR Part
+015`) scopes a search to that part. A synced index must hold Title 48 for
+these to resolve:
 
 ```bash
 cfr-free get "FAR 52.204-21"
@@ -309,9 +311,11 @@ agency-supplement (`FAR 52.204-21`) citations in a file or `--text`
 (provide exactly one) against the local index. Each citation is
 reported as verified, missing, in an unindexed title, or ambiguous; a form
 whose prefix and part disagree is reported as a mismatch and never
-verified; text over 200 000 characters is refused, and extraction stops at
-100 unique citations with `truncated: true` in the report. The CLI exits 1
-when any citation is missing or ambiguous or a form was refused:
+verified, and a supplement this reader does not support (`GSAR 52.212-5`)
+is refused by name in the same report; text over 200 000 characters is
+refused, and extraction stops at 100 unique citations with `truncated: true`
+in the report. The CLI exits 1 when any citation is missing or ambiguous or
+a form was refused:
 
 ```bash
 cfr-free cite-check notes.md

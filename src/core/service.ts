@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import {
+  agencyRefusal,
   normalizeCitation,
   normalizeTitledCitation,
   parseAgencyCitation,
@@ -740,6 +741,20 @@ function scopeNoticeFor(scope: TitleScope, citedTitle: number | undefined): stri
 }
 
 /**
+ * The notice for a query the supplement layer REFUSES.
+ *
+ * A query that names a supplement whose prefix disagrees with the part it
+ * cites (`FAR 252.204-7012`), or a supplement this reader does not support,
+ * cannot be answered by the index. The refusal is REPORTED — in the same
+ * `notice` channel as every other thing the reader must know — and never
+ * silently corrected and never silently dropped.
+ */
+function refusalNotice(query: string): string | null {
+  const refusal = agencyRefusal(query);
+  return refusal === null ? null : refusal.message;
+}
+
+/**
  * The notice for a part citation whose part is outside the search scope.
  *
  * The part the caller asked for wins; the notice says which part the
@@ -856,8 +871,18 @@ export class CFRService {
   private searchIndexed(input: SearchInput): SearchResponse {
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
     const now = Date.now();
-    const citation = parseCitation(stripParagraphSuffix(query));
+    const stripped = stripParagraphSuffix(query);
+    const citation = parseCitation(stripped);
     const citedTitle = citation?.title;
+    // A REFUSAL is reported, never dropped. A query that names a supplement
+    // whose prefix disagrees with the part it cites (`FAR 252.204-7012`)
+    // cannot be answered by the index, so the search says so — in the same
+    // `notice` channel as every other thing the reader must know. The
+    // keyword search still runs (a query may carry citation text inside a
+    // sentence, and a search must never crash on it), but the refusal is
+    // visible: a form the reader recognized and refused is REPORTED, not
+    // silently corrected and not silently dropped.
+    const refusedNotice = refusalNotice(stripped);
     // A PART citation names the part the search runs in: `FAR Part 15`
     // searches Title 48 part 15. An explicit scope wins over the citation's
     // own, and a conflict between the two is reported in the notice.
@@ -918,7 +943,9 @@ export class CFRService {
       matchMode: outcome.matchMode,
       hits,
       ...freshness,
-      notice: [freshness.notice, scopeNotice, partNotice].filter(Boolean).join('. ') || null,
+      notice:
+        [freshness.notice, scopeNotice, partNotice, refusedNotice].filter(Boolean).join('. ') ||
+        null,
       demo: this.demo,
       matchedTerms: groundingTerms.matchedTerms,
       unmatchedTerms: groundingTerms.unmatchedTerms,

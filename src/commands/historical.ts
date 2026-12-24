@@ -1,4 +1,4 @@
-import { normalizeTitledCitation } from '../core/citations.js';
+import { agencyRefusal, normalizeTitledCitation } from '../core/citations.js';
 import { ServiceError } from '../core/errors.js';
 import { historicalSection, type HistoricalSection } from '../core/historical.js';
 import { POINT_IN_TIME_NOTICE_SECTION } from '../core/point-in-time.js';
@@ -25,6 +25,12 @@ export async function runHistoricalCommand(
   citation: string,
   title?: number,
 ): Promise<HistoricalSection> {
+  // A REFUSAL is the citation's own answer: the prefix and the cited part
+  // disagree, or the supplement is not one this reader supports. The title
+  // IS named — asking for it again would hide the real problem, which is
+  // the citation, not the title.
+  const refusal = agencyRefusal(citation);
+  if (refusal !== null) throw new ServiceError(refusal.message, 'invalid_input');
   const selected = title ?? normalizeTitledCitation(citation)?.title;
   if (selected === undefined) {
     throw new ServiceError('include the title in the citation or pass --title', 'invalid_input');

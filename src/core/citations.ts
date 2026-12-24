@@ -1,4 +1,4 @@
-import { PART_NUMBER_PATTERN } from './part-number.js';
+import { normalizePartNumber, PART_NUMBER_PATTERN } from './part-number.js';
 
 /** A normalized citation that can be looked up in the local index. */
 export type ParsedCitation =
@@ -203,15 +203,25 @@ export type AgencyCitation =
       /** The part number the citation's part falls in. */
       readonly part: number;
     }
-  | {
+  | ({
       readonly ok: false;
       /** The supplement the prefix named. */
       readonly supplement: string;
-      /** Why the citation does not resolve. */
-      readonly reason: 'chapter_mismatch' | 'unsupported_supplement';
-      /** The message every surface reports for this refusal. */
-      readonly message: string;
-    };
+    } & AgencyRefusal);
+
+/**
+ * A REFUSAL: why an agency citation does not resolve, and the message every
+ * surface reports for it.
+ *
+ * The reasons are the two the supplement layer knows: the prefix and the
+ * cited part disagree, or the supplement is not one this reader supports.
+ */
+export interface AgencyRefusal {
+  /** Why the citation does not resolve. */
+  readonly reason: 'chapter_mismatch' | 'unsupported_supplement';
+  /** The message every surface reports for this refusal. */
+  readonly message: string;
+}
 
 /**
  * An agency prefix: an alpha word and what follows it.
@@ -262,7 +272,12 @@ function parseAgencyBody(
       .replace(/\.$/, '')
       .trim();
     if (!PART_NUMBER_PATTERN.test(number)) return null;
-    return { kind: 'part', citation: number };
+    // The CANONICAL spelling, from the one account of it
+    // (`part-number.ts`): the index holds the part without leading zeros,
+    // so `FAR Part 015` must name the same part as `FAR Part 15` — in the
+    // parse result, in the search scope, in a citation check and in a part
+    // read, alike.
+    return { kind: 'part', citation: normalizePartNumber(number) };
   }
   // The `clause`/`clauses` keyword contractors write before a section
   // number; the `§` and the trailing period are the body parser's business.
@@ -387,6 +402,26 @@ export function parseAgencyCitation(input: string): AgencyCitation | null {
     chapter: answer.chapter,
     part,
   };
+}
+
+/**
+ * The refusal an input carries, if it carries one.
+ *
+ * WHY A HELPER. A refusal is a FIRST-CLASS answer (see {@link AgencyCitation})
+ * and every surface that meets one reports it — the read path refuses with
+ * the reason, the search says it in its notice, and the point-in-time
+ * commands say it instead of asking for a title the citation already names.
+ * This is the ONE place that asks the parser whether an input is refused, so
+ * the surfaces cannot disagree about it — and the message they report is the
+ * parser's own.
+ *
+ * @returns The refusal, or `null` when the input names no supplement at all
+ *   or names one this reader supports.
+ */
+export function agencyRefusal(input: string): AgencyRefusal | null {
+  const agency = parseAgencyCitation(input);
+  if (agency === null || agency.ok) return null;
+  return { reason: agency.reason, message: agency.message };
 }
 
 /**

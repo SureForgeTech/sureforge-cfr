@@ -1,4 +1,4 @@
-import { normalizeTitledCitation } from '../core/citations.js';
+import { agencyRefusal, normalizeTitledCitation } from '../core/citations.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection, type SectionRedline } from '../core/redline.js';
 import type { Logger } from '../logger.js';
@@ -26,6 +26,12 @@ export async function runRedlineCommand(
   citation: string,
   title?: number,
 ): Promise<SectionRedline> {
+  // A REFUSAL is the citation's own answer: the prefix and the cited part
+  // disagree, or the supplement is not one this reader supports. The title
+  // IS named — asking for it again would hide the real problem, which is
+  // the citation, not the title.
+  const refusal = agencyRefusal(citation);
+  if (refusal !== null) throw new ServiceError(refusal.message, 'invalid_input');
   const selected = title ?? normalizeTitledCitation(citation)?.title;
   if (selected === undefined) {
     throw new ServiceError('include the title in the citation or pass --title', 'invalid_input');
