@@ -2,7 +2,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { DEFAULT_TITLE } from './core/titles.js';
+import { ACTIVE_TITLES, DEFAULT_TITLE } from './core/titles.js';
 import type { LogLevel } from './logger.js';
 
 /** Raised when the process environment fails validation. */
@@ -125,12 +125,6 @@ function hostNames(list: string): string[] {
  * ascending. A variable that names no titles — unset or blank — means the
  * active eCFR catalog; a title number outside 1-50 is a startup failure.
  */
-// Offline startup uses the published catalog set. Explicit and background sync
-// refresh their selection from eCFR. Title 35 is currently reserved.
-const ACTIVE_TITLES = Array.from({ length: 50 }, (_, index) => index + 1).filter(
-  (title) => title !== 35,
-);
-
 function parseTitles(raw: string | undefined): readonly number[] {
   if (raw === undefined || raw.trim() === 'all') return ACTIVE_TITLES;
   const titles = raw
