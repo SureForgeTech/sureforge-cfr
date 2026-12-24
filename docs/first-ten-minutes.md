@@ -124,9 +124,10 @@ the index is then reported by a warning that names it, and the titles that
 are indexed keep serving. Only
 `CFR_REFRESH_HOURS` arms a periodic timer — and only `serve` and `mcp`
 arm it, re-syncing every N hours while they run (default 0 = off, so no
-timer at all). The local-index reads — `search`, a section read, the
-index-backed MCP tools — do not refresh the index in the background by
-default: with a fresh index the auto-sync has nothing to do.
+timer at all). `mcp` answers its client without waiting for a download, which
+runs in the background; until the index is ready, its tools say how far it is.
+The local-index reads — `search`, a section read, the index-backed MCP tools —
+do not refresh the index in the background by default: with a fresh index the auto-sync has nothing to do.
 
 A third kind is on demand: the answer comes from eCFR at call time, not from
 the index on disk. `serve`'s `/api/v1/diff` and `/api/v1/redline` routes, the

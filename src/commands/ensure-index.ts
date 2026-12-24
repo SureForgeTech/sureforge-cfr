@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { titleSyncOrder, type AppConfig } from '../config.js';
+import type { IndexCoverage } from './index-preparation.js';
 import { HttpClient } from '../core/http-client.js';
 import { EcfrApi } from '../core/ecfr.js';
 import { CommandError, EXIT } from '../exit-codes.js';
@@ -366,6 +367,17 @@ function titleReadiness(store: Store, config: AppConfig, now = Date.now()): Titl
     const stale = syncedAt === null || !Number.isFinite(ageMs) || ageMs > maxAgeMs;
     return { title, rows, needsSync: rows === 0 || stale };
   });
+}
+
+/** The same readiness facts, as coverage of the configured titles. */
+export function indexCoverage(store: Store, config: AppConfig): IndexCoverage {
+  const readiness = titleReadiness(store, config);
+  return {
+    expected: readiness.map((entry) => entry.title),
+    missing: readiness.filter((entry) => entry.rows === 0).map((entry) => entry.title),
+    needsSync: readiness.some((entry) => entry.needsSync),
+    allTitles: config.syncAllTitles === true,
+  };
 }
 
 /**

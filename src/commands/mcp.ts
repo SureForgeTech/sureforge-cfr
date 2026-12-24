@@ -5,7 +5,8 @@ import { CFRService } from '../core/service.js';
 import { Store } from '../core/store.js';
 import { createShutdownController } from '../process-utils.js';
 import { buildMcpServer } from '../mcp/server.js';
-import { ensureIndex, createEcfrApi, syncInWorker } from './ensure-index.js';
+import { ensureIndex, createEcfrApi, indexCoverage, syncInWorker } from './ensure-index.js';
+import { prepareIndex } from './index-preparation.js';
 import { startRefreshScheduler, type RefreshScheduler } from './refresh-scheduler.js';
 
 /**
@@ -13,6 +14,10 @@ import { startRefreshScheduler, type RefreshScheduler } from './refresh-schedule
  *
  * stdout carries JSON-RPC only; all logs go to stderr. The process stays
  * alive on the stdin handle and shuts down cleanly on SIGINT/SIGTERM.
+ *
+ * The handshake never waits for a download: a missing or stale index is
+ * prepared in a worker, and tools say so until it can answer. It does wait
+ * for the store to open, which checks the whole file: seconds on a full index.
  */
 export async function runMcpCommand(
   config: AppConfig,
@@ -33,19 +38,33 @@ export async function runMcpCommand(
   let scheduler: RefreshScheduler | null = null;
 
   try {
-    // One eCFR client — with its own document memo — serves the startup
-    // sync, the diff tool registration and the service's diff facade
-    // (batch-7 D2), and the background refresh scheduler shares it too:
-    // the memo and the upstream-fetch semaphore bound THIS process, not
-    // each caller separately.
+    // One eCFR client — with its own document memo — serves the diff tool
+    // registration and the service's diff facade (batch-7 D2). Index builds
+    // run in a worker, which has its own.
     const ecfr = createEcfrApi();
-    const freshness = await ensureIndex(store, config, logger, { createEcfr: () => ecfr });
+    // With auto-sync off nothing is downloaded: this reports the gaps, or
+    // refuses to start on an empty index.
+    if (!config.autoSync) await ensureIndex(store, config, logger);
+    // A client that goes away closes stdin; without this the download would
+    // keep the process alive after it.
+    const clientGone = new AbortController();
+    process.stdin.once('end', () => clientGone.abort());
+    const availability = config.autoSync
+      ? prepareIndex({
+          coverage: () => indexCoverage(store, config),
+          build: () => syncInWorker(config, logger, { startup: true, stop: clientGone.signal }),
+          logger,
+        })
+      : undefined;
     const service = new CFRService(store, config.maxAgeDays, ecfr, logger, {
       statusTitle: servingTitle(config.titles),
       configuredTitles: config.titles,
       followActiveCatalog: config.syncAllTitles === true,
     });
-    const server = buildMcpServer(service, logger, { ecfr });
+    const server = buildMcpServer(service, logger, {
+      ecfr,
+      ...(availability === undefined ? {} : { availability }),
+    });
 
     // Opt-in background refresh (CFR_REFRESH_HOURS); disposed on every
     // shutdown path below so no timer outlives the process lifecycle.
@@ -77,7 +96,7 @@ export async function runMcpCommand(
     process.once('exit', closeStore);
 
     await server.connect(new StdioServerTransport());
-    logger.info('mcp server ready', { index: config.indexPath, freshness });
+    logger.info('mcp server ready', { index: config.indexPath });
     options.onReady?.();
   } catch (error) {
     scheduler?.dispose();
