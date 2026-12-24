@@ -32,7 +32,9 @@ official text. Name other titles with commas, for example `CFR_TITLES=4,38`.
 **Keep `CFR_TITLES` set in every later command and in your AI app's settings.**
 Version 0.2.6 uses all titles without it, and the next search starts downloading
 the missing ones. From 0.2.7 on, cfr-free keeps to the titles it holds once one
-you chose has downloaded, unless all titles were ever asked for.
+you chose has downloaded with that version, unless all titles were ever asked
+for. An index from 0.2.6 has no saved choice, so after an upgrade run
+`npx -y cfr-free update --title 4` once before a plain `update`.
 
 ### Using all titles
 

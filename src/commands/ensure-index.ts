@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import { Worker } from 'node:worker_threads';
 import { titleSyncOrder, type AppConfig } from '../config.js';
-import { updateCommand, type IndexCoverage } from './index-preparation.js';
+import type { IndexCoverage } from './index-preparation.js';
 import { HttpClient } from '../core/http-client.js';
 import { EcfrApi } from '../core/ecfr.js';
 import { CommandError, EXIT } from '../exit-codes.js';
@@ -169,7 +169,8 @@ export function withChosenTitles(store: Store, config: AppConfig): AppConfig {
 
 /**
  * Say what a failed title means for later commands: only titles that were
- * synced become part of the remembered choice.
+ * synced become part of the remembered choice. It names the arguments, not a
+ * whole command: the index may be in a container or at a `CFR_INDEX_PATH`.
  */
 export function warnUnsavedTitles(store: Store, logger: Logger, failed: readonly number[]): void {
   const unsaved = failed.filter((title) => store.countSections(title) === 0);
@@ -178,7 +179,11 @@ export function warnUnsavedTitles(store: Store, logger: Logger, failed: readonly
     store.chosenTitles() === undefined
       ? 'no choice of titles is saved, so commands without CFR_TITLES cover all titles (about 2 GB)'
       : `commands without CFR_TITLES leave out Title ${unsaved.join(', ')}, which did not download`;
-  logger.warn(`${effect}. To add what is missing, run ${updateCommand(unsaved)}`);
+  const updates = unsaved.map((title) => `\`update --title ${title}\``).join(', then ');
+  logger.warn(
+    `${effect}. To add what is missing, run cfr-free again the same way with ${updates}, ` +
+      'and the same CFR_INDEX_PATH or container',
+  );
 }
 
 /** Renew the titles eCFR has not changed; returns the ones to download. */

@@ -80,10 +80,16 @@ and 1.8 GB of disk in one measured run (0.2.6, December 2026); a small title
 takes seconds.
 
 From 0.2.7 on, the index remembers a choice of titles: later commands without
-`CFR_TITLES` keep to the titles it holds. There are two exceptions. If the first
-title you choose fails to download, nothing is remembered yet, so repeat that
-command before a plain `update`. And once every title was asked for, the index
-keeps covering every title. `npx -y cfr-free update --title N` adds a title, and
+`CFR_TITLES` keep to the titles it holds. There are three exceptions:
+
+- If the first title you choose fails to download, nothing is remembered yet, so
+  repeat that command before a plain `update`.
+- An index built by 0.2.6 has no remembered choice. After an upgrade, a command
+  without `CFR_TITLES` downloads every title, unless you first sync one by
+  choice with the new version.
+- Once every title was asked for, the index keeps covering every title.
+
+`npx -y cfr-free update --title N` adds a title, and
 `npx -y cfr-free update --title all` switches to every title. With 0.2.6, keep
 `CFR_TITLES` set for every command.
 

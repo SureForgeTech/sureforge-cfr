@@ -601,7 +601,9 @@ describe('ensureIndex', () => {
       const warned = (): string => logger.records.map(({ message }) => message).join('\n');
       await expect(runSyncCommand(config, logger, deps, 35)).rejects.toThrow();
       expect(temp.store.chosenTitles()).toBeUndefined();
-      expect(warned()).toMatch(/no choice of titles is saved.*cfr-free update --title 35`/);
+      expect(warned()).toMatch(
+        /no choice of titles is saved.*`update --title 35`.*CFR_INDEX_PATH or container/,
+      );
       await runSyncCommand(config, createTestLogger(), deps, 32);
       await expect(runSyncCommand(config, logger, deps, 35)).rejects.toThrow();
       expect(temp.store.chosenTitles()).toEqual([32, 38]);
