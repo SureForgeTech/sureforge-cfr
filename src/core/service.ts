@@ -680,24 +680,26 @@ function excerpt(text: string): string {
   return `${window.slice(0, word > 0 ? word : 200)}…`;
 }
 
-/** What a miss, or a lone match, leaves open on an index kept to chosen titles. */
-function chosenTitlesNote(store: Store): string | undefined {
-  const titles = store.chosenTitles();
-  if (titles === undefined) return undefined;
-  return (
-    `this index holds only CFR Title ${titles.join(', ')}. No other title was checked, and a ` +
-    'citation without its title may also match one of them'
-  );
+/** What a miss, or a lone match, leaves open on an index that lacks titles, by choice or not. */
+function absentTitlesNote(store: Store): string | undefined {
+  const held = store.chosenTitles();
+  const absent = store.activeTitleCatalog()?.filter((title) => !store.holdsTitle(title)) ?? [];
+  if (held === undefined && absent.length === 0) return undefined;
+  const scope =
+    held === undefined
+      ? `does not hold CFR Title ${absent.join(', ')}. That was not checked`
+      : `holds only CFR Title ${held.join(', ')}. No other title was checked`;
+  return `this index ${scope}, and a citation without its title may also match one of them`;
 }
 
 /** A citation report, with a note when the titles held limit what it proves. */
 export type CitationCheck = CitationVerificationReport & { readonly indexNotice?: string };
 
-/** Verify every citation in `text`; see {@link chosenTitlesNote} for the bare ones. */
+/** Verify every citation in `text`; see {@link absentTitlesNote} for the bare ones. */
 export function checkCitations(store: Store, text: string, defaultTitle?: number): CitationCheck {
   const report = verifyCitationsInStore(store, text, defaultTitle);
   const bare = report.citations.some(({ raw }) => raw.trimStart().startsWith('§'));
-  const note = bare && defaultTitle === undefined ? chosenTitlesNote(store) : undefined;
+  const note = bare && defaultTitle === undefined ? absentTitlesNote(store) : undefined;
   return note === undefined ? report : { ...report, indexNotice: note };
 }
 
@@ -817,7 +819,7 @@ export class CFRService {
     }
 
     const freshness = this.searchFreshness(scope, hits, now);
-    const missNotice = total === 0 && scope === 'all' ? chosenTitlesNote(this.store) : undefined;
+    const missNotice = total === 0 && scope === 'all' ? absentTitlesNote(this.store) : undefined;
     const groundingTerms = grounding(queryTerms(query, scope), hits);
     return {
       query,
@@ -955,7 +957,7 @@ export class CFRService {
     }
     const candidates = this.partScopedCandidates(citation, title);
     if (candidates !== '') parts.push(candidates);
-    const held = title === undefined ? chosenTitlesNote(this.store) : undefined;
+    const held = title === undefined ? absentTitlesNote(this.store) : undefined;
     if (held !== undefined) parts.push(held);
     if (mentions.length > 0) parts.push(`Indexed sections that mention it: ${mentions.join(', ')}`);
     return parts.join('. ');
@@ -1151,7 +1153,7 @@ export class CFRService {
   /** `untitled` says that the read named no title, so other titles matter. */
   private sectionDetail(row: SectionRow, untitled: boolean): SectionDetail {
     const status = this.indexFreshness(row.title);
-    const held = untitled ? chosenTitlesNote(this.store) : undefined;
+    const held = untitled ? absentTitlesNote(this.store) : undefined;
     const gap = verificationGap(row.citation, row.title);
     return {
       title: row.title,

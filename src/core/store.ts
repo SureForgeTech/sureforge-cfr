@@ -1369,12 +1369,10 @@ export class Store {
     return this.stmt('SELECT 1 FROM sections WHERE title = ? LIMIT 1').get(title) !== undefined;
   }
 
-  /** Titles that have indexed provisions, using the covering title/citation index. */
+  /** Titles that have indexed provisions, in order: one index probe for each possible title. */
   indexedTitles(): number[] {
-    const rows = this.stmt('SELECT DISTINCT title FROM sections ORDER BY title').all() as {
-      title: number;
-    }[];
-    return rows.map((row) => row.title);
+    const possible = Array.from({ length: 50 }, (_, index) => index + 1);
+    return possible.filter((title) => this.holdsTitle(title));
   }
 
   /**
@@ -1471,12 +1469,6 @@ export class Store {
   /** Record that a title was synced by choice. Call it only once its rows are in. */
   markTitlesChosen(): void {
     if (!this.activeTitleCatalog()) this.stmt(UPSERT_META_SQL).run('titles_chosen', '1');
-  }
-
-  /** Record that a title's rows were found current at `at`, without rebuilding them. */
-  renewSyncedAt(title: number, at: string): void {
-    this.stmt(UPSERT_META_SQL).run(`title.${title}.synced_at`, at);
-    if (title === DEFAULT_TITLE) this.stmt(UPSERT_META_SQL).run('synced_at', at);
   }
 
   getMeta(key: string): string | null {

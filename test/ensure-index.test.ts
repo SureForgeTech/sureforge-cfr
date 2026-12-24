@@ -98,15 +98,10 @@ const TITLE_32_STRUCTURE = {
  * test here can reach the network. `failTitle` makes that title's document
  * routes throw (an upstream failure for one title alone), and `fetched`
  * records every pathname the client asked for, so a test can prove which
- * fetches the startup decision actually caused. `replies` maps part of a path
- * to the body to answer it with.
+ * fetches the startup decision actually caused.
  */
 function multiTitleFetch(
-  options: {
-    readonly failTitle?: number | undefined;
-    readonly fetched?: string[];
-    readonly replies?: Readonly<Record<string, string>>;
-  } = {},
+  options: { readonly failTitle?: number | undefined; readonly fetched?: string[] } = {},
 ): FetchLike {
   return async (input) => {
     const url = new URL(String(input));
@@ -130,9 +125,6 @@ function multiTitleFetch(
           },
         ],
       });
-    }
-    for (const [route, body] of Object.entries(options.replies ?? {})) {
-      if (url.pathname.includes(route)) return new Response(body);
     }
     const title32 = url.pathname.includes('title-32');
     if (options.failTitle !== undefined && url.pathname.includes(`title-${options.failTitle}`)) {
@@ -646,54 +638,20 @@ describe('ensureIndex', () => {
     }
   });
 
-  it('renews an aged title eCFR has not changed, without downloading it again', async () => {
-    const temp = openTempStore({ seed: false });
+  it('names a title an index of every title still lacks', () => {
+    const temp = openTempStore();
     try {
-      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
-      const fetched: string[] = [];
-      const deps = { createEcfr: () => multiTitleEcfr({ fetched }) };
-      const age = (): void => temp.store.renewSyncedAt(38, '2020-01-01T00:00:00.000Z');
-      await ensureIndex(temp.store, config, createTestLogger(), deps);
-      age();
-      fetched.length = 0;
-      expect(await ensureIndex(temp.store, config, createTestLogger(), deps)).toBe('synced');
-      expect(fetched).toEqual(['/api/versioner/v1/titles.json']);
-      expect(new CFRService(temp.store, 7).status().stale).toBe(false);
-
-      // An issue at eCFR later than the one held, or of the same date, and rows
-      // another version built, need the download.
-      for (const [key, value] of [
-        ['title.38.issue_date', '2020-01-01'],
-        ['title.38.issue_date', '2026-08-27'],
-        ['title.38.built_with', '0.0.1'],
-      ] as const) {
-        temp.store.setMeta(key, value);
-        age();
-        fetched.length = 0;
-        await ensureIndex(temp.store, config, createTestLogger(), deps);
-        expect(fetched.some((path) => path.includes('/full/'))).toBe(true);
-      }
-    } finally {
-      temp.cleanup();
-    }
-  });
-
-  it('downloads a title again when its last document lacked a section', async () => {
-    const temp = openTempStore({ seed: false });
-    try {
-      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
-      const sync = async (xml: string): Promise<number> => {
-        const added = '[{"type":"section","identifier":"4.2","label":"§ 4.2","children":[]},';
-        const tree = JSON.stringify(MINIMAL_STRUCTURE).replace('[{"type":"s', `${added}{"type":"s`);
-        const replies = { '/structure/': tree, '/full/': xml };
-        const deps = { createEcfr: () => multiTitleEcfr({ replies }) };
-        await ensureIndex(temp.store, config, createTestLogger(), deps);
-        return temp.store.countSections(38);
-      };
-      expect(await sync(MINIMAL_XML)).toBe(1);
-      temp.store.renewSyncedAt(38, '2020-01-01T00:00:00.000Z');
-      const section = '<DIV8 N="4.2" TYPE="SECTION"><HEAD>§ 4.2 Two.</HEAD><P>Body.</P></DIV8>';
-      expect(await sync(MINIMAL_XML.replace('</DIV5>', `${section}</DIV5>`))).toBe(2);
+      temp.store.markTitlesChosen();
+      temp.store.saveActiveTitleCatalog([3, 38]);
+      const service = new CFRService(temp.store, 7);
+      const lacks = /does not hold CFR Title 3\. That was not checked/;
+      expect(service.search({ query: 'zebrafish' }).notice).toMatch(lacks);
+      expect(service.getSection('4.125').notice).toMatch(lacks);
+      expect(() => service.getSection('99.999')).toThrow(lacks);
+      expect(service.verifyCitations('See § 4.125.').indexNotice).toMatch(lacks);
+      expect(service.getSection('38 CFR 4.125').notice).toBeNull();
+      temp.store.saveActiveTitleCatalog([38]);
+      expect(service.search({ query: 'zebrafish' }).notice).toBeNull();
     } finally {
       temp.cleanup();
     }

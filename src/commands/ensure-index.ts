@@ -8,7 +8,7 @@ import { EcfrApi } from '../core/ecfr.js';
 import { CommandError, EXIT } from '../exit-codes.js';
 import type { Logger } from '../logger.js';
 import { DEFAULT_TITLE, type Store } from '../core/store.js';
-import { renewIfUnchanged, syncIndex, type SyncDeps, type SyncReport } from '../core/sync.js';
+import { syncIndex, type SyncDeps, type SyncReport } from '../core/sync.js';
 import { upstreamFailure } from './upstream-guidance.js';
 import { VERSION } from '../version.js';
 
@@ -188,25 +188,6 @@ export function warnUnsavedTitles(store: Store, logger: Logger, failed: readonly
   );
 }
 
-/** Renew the titles eCFR has not changed; returns the ones to download. */
-async function changedTitles(
-  store: Store,
-  logger: Logger,
-  ecfr: EcfrApi,
-  titles: readonly number[],
-): Promise<readonly number[]> {
-  if (titles.every((title) => store.countSections(title) === 0)) return titles;
-  try {
-    const latest = await ecfr.getLatestIssueDates();
-    const changed = titles.filter((title) => !renewIfUnchanged(store, title, latest.get(title)));
-    logger.info('checked titles for changes', { checked: titles.length, changed: changed.length });
-    return changed;
-  } catch {
-    // The sync that follows makes the same request and reports its failure.
-    return titles;
-  }
-}
-
 /** The titles one startup sync covers, in sync order; see {@link syncAllTitles}. */
 async function titlesToSync(
   store: Store,
@@ -260,10 +241,8 @@ async function syncAllTitles(
   options: { readonly only?: readonly number[] } = {},
 ): Promise<void> {
   const ecfr = (deps.createEcfr ?? createEcfrApi)();
-  const covered = await titlesToSync(store, config, logger, ecfr, options.only, deps.asOf);
-  const single = config.syncAllTitles !== true && covered.length === 1;
-  const titles = await changedTitles(store, logger, ecfr, covered);
-  if (titles.length === 0) return;
+  const titles = await titlesToSync(store, config, logger, ecfr, options.only, deps.asOf);
+  const single = config.syncAllTitles !== true && titles.length === 1;
   const failures: TitleSyncFailure[] = [];
   logger.syncProgress?.start(titles.length, store.storeSummary().provisions === 0);
   try {
