@@ -590,19 +590,25 @@ every read names the authority it answers with:
 - **The agency supplement a citation names.** `FAR` is Title 48 chapter 1
   (parts 1-99) and `DFARS` is Title 48 chapter 2 (parts 200-299) — the live
   eCFR title-48 hierarchy, read 2026-12-23, current as of 2026-12-22 — and
-  the cited PART decides the SIDE of the title it belongs to: every part
-  below 200 is FAR's, every part from 200 to 299 is DFARS'. So `FAR
-52.204-21` reads Title 48's part 52, and a prefix that disagrees with the
-  part it cites (`FAR 252.204-7012`) is refused with the reason, never
-  corrected to the supplement the part lives in. A part in the gap (parts
-  100-199 hold no parts) is FAR-side by the rule, so with a FAR prefix it is
-  a missing lookup; with a DFARS prefix it is a mismatch, and the message
-  says the part is in no chapter of Title 48 rather than naming one. A
-  supplement outside that table is refused by name. A part (`FAR Part 15`) is a SCOPE: a search
-  runs in that part of that title, and a section read of one is refused as a
-  part rather than read as a section. A cited part is read in the CANONICAL
-  spelling — the one the index holds — so `FAR Part 015` names part 15
-  exactly as `FAR Part 15` does.
+  the cited PART decides the CHAPTER it belongs to: a part in 1-99 is FAR's
+  and a part in 200-299 is DFARS'. So `FAR 52.204-21` reads Title 48's part
+  52, and a prefix that disagrees with the part it cites (`FAR 252.204-7012`)
+  is refused with the reason, never corrected to the supplement the part
+  lives in. A part no supported chapter holds — a part in no chapter of
+  Title 48 at all, or one in a chapter this reader refuses by name — is a
+  refusal with the one truthful wording: the part is in NEITHER SUPPORTED
+  CHAPTER. Every other acquisition regulation published in Title 48 (the
+  table in `src/core/citations.ts`, one entry per chapter with that
+  chapter's part range) is REFUSED BY NAME with the supported pair named; a
+  name that is none of the table's is NOT claimed about and falls through to
+  the ordinary behaviour (an unrecognized citation on a read, a keyword
+  search with no notice, nothing in a scan). In a SCAN only an ALL-CAPS name
+  is an agency's name — a document writes `FAR 52.204-21`, and `so far 4.5
+percent` is prose — while the READ path stays case-insensitive. A part
+  (`FAR Part 15`) is a SCOPE: a search runs in that part of that title, and a
+  section read of one is refused as a part rather than read as a section. A
+  cited part is read in the CANONICAL spelling — the one the index holds —
+  so `FAR Part 015` names part 15 exactly as `FAR Part 15` does.
 - **The display form names the authority**: Title 38 keeps its published form
   (`38 C.F.R. § 4.130`), every other title uses `32 CFR § 70.1`. An APPENDIX
   carries its title alongside its
@@ -663,27 +669,27 @@ and section lookup, including FAR `48 CFR § 52.212-5` and DFARS
 
 The agency-supplement NAMES contractors write are read as well: `FAR
 52.204-21`, `FAR clause 52.204-21`, `DFARS 252.204-7012`, `FAR Part 15`.
-A supplement is a TABLE, not a rule: FAR is Title 48 chapter 1 (parts
-1-99) and DFARS is Title 48 chapter 2 (parts 200-299) — the live eCFR
-title-48 hierarchy, read 2026-12-23, current as of 2026-12-22 — and the
-cited PART decides the SIDE of the title it belongs to: every part below 200
-is FAR's, every part from 200 to 299 is DFARS'. So a prefix that disagrees
-with the part it cites (`FAR 252.204-7012`) is REPORTED with the reason,
-never corrected to the supplement the part lives in; a part in the gap
-(parts 100-199 hold no parts) is FAR-side by the rule, so with a FAR prefix
-it is a missing lookup, and with a DFARS prefix it is a mismatch whose
-message says the part is in no chapter of Title 48 rather than naming one.
-A second table holds the REAL acquisition regulations the reader does NOT
-resolve (`GSAR`, `HHSAR`, `DOSAR`, `VAAR`, `DEAR`, `NSF`, `NFS`, `HSAR`,
-`EPAAR`): a name in it is refused BY NAME. The list is extended by evidence
-and is not exhaustive, and a name the reader does not know is not CLAIMED
+A supplement is a TABLE, not a rule: FAR is Title 48 chapter 1 (parts 1-99)
+and DFARS is Title 48 chapter 2 (parts 200-299) — the live eCFR title-48
+hierarchy, read 2026-12-23, current as of 2026-12-22 — and the cited PART
+decides the CHAPTER it belongs to: a part in 1-99 is FAR's, a part in
+200-299 is DFARS'. So a prefix that disagrees with the part it cites (`FAR
+252.204-7012`) is REPORTED with the reason, never corrected to the
+supplement the part lives in; a part no supported chapter holds is REPORTED
+the same way, with the one truthful wording — the part is in NEITHER
+SUPPORTED CHAPTER. The same table holds the REAL acquisition regulations
+the reader does NOT resolve, one entry per chapter with that chapter's part
+range (`GSAR`, `HHSAR`, `DOSAR`, `VAAR`, `DEAR`, `AGAR`, `AIDAR`, `NSF`,
+`NFS`, `HSAR`, `EPAAR`, …): a name in it is refused BY NAME, with the
+supported pair named. A name that is none of the table's is NOT CLAIMED
 about: it falls through to the ordinary behaviour (an unrecognized citation
 on a read, a keyword search with no notice, nothing in a scan), so ordinary
 prose (`PART 3.2`, `NOTE 3.2`) and a real regulation this reader has not
-heard of are both left alone.
-A part is a SCOPE, not a provision: the index stores sections, so
-`FAR Part 15` scopes a search to Title 48 part 15, and a section read of a
-part answers with the part it named.
+heard of are both left alone. In a SCAN only an ALL-CAPS name is an agency's
+name (`FAR 52.204-21`; `so far 4.5 percent` is prose); the READ path stays
+case-insensitive. A part is a SCOPE, not a provision: the index stores
+sections, so `FAR Part 15` scopes a search to Title 48 part 15, and a
+section read of a part answers with the part it named.
 
 The MCP research and claim-evaluation prompts cite the indexed text using
 the returned dated URL and issue date. The claim-evaluation prompt uses
@@ -704,7 +710,7 @@ and reports when the requested version cannot be verified.
 10. `redline(from_date, to_date, citation, title?)` → line-level redline of one provision between two eCFR issue dates: every line of the cited provision as of each date — `same`/`add`/`del` hunks with 1-based anchors into each side's text, an `added`/`removed`/`unchanged`/`changed` status, both sides' raw text, a `coarse` flag when either side exceeded the core's 2000-line cap (two whole-text blocks instead of an LCS walk), and a `notice` stating the limit on what the two dates mean (selectors, not a stamp of the revision served). The dates are SELECTORS — eCFR serves the revision in force on the requested date; they are not a verified stamp of which issue date was served. Both dates are **required**; identical or impossible dates are rejected as `invalid_input` before any fetch, and a citation missing from BOTH dates is `not_found` after the fetches. A date before eCFR's archive (2017-01-01) is a usage error (`invalid_input`), as it is for `diff_issues`. If either full-title XML fetch fails, section citations may use the bounded enhanced-renderer fallback in §3; a renderer 404 marks that side absent for `added`/`removed` derivation. Same open-world, eCFR-client-gated registration and the same on-demand fetch with the same per-process memo as `diff_issues`.
 
 11. `get_sections(citations, title?)` → offline batch lookup of 1–20 citations in one round-trip: citations are trimmed, deduplicated case-insensitively and returned in request order, with `requested`/`found`/`missing` counts and per-item `results[]`. Each item carries `query` and is either `{query, ok: true, section}` with the full section detail (same fields as `get_section`, including `crossReferences`, `citedBy`, `statutoryAuthority` and `citationSupport`) or `{query, ok: false, error}` with its own error so one miss does not fail the batch. `title` supplies the default title for bare citations. The same operation is `GET /api/v1/sections/batch`.
-12. `verify_citations(text, default_title?)` → offline scan of explicit `N CFR X.Y`, bare `§ X.Y` and agency-supplement (`FAR 52.204-21`, `DFARS clause 252.204-7012`, `FAR Part 15`) citations in up to 200 000 characters of text: `summary` counts (`total`, `verified`, `missing`, `unindexedTitle`, `ambiguous`, `truncated`) plus `citations[]`, each carrying the raw citation text, resolved title, citation and status; verified entries include the heading, issue date and eCFR source URLs, and ambiguous entries include the candidate list. Extraction stops at 100 unique citations with `truncated: true`. `default_title` supplies the default title for bare citations. A form whose prefix and cited part DISAGREE (`FAR 252.204-7012`) is neither verified nor missing: it is REFUSED, and reported in an optional `warnings[]` (present only when there is one) with the reason and the kind `mismatch`. A real acquisition regulation the reader does NOT resolve (`GSAR 52.212-5`, from the refusal table) is REFUSED the same way, by name, and reported in the same `warnings[]` with the kind `unsupported`: it is never a citation item, and the CLI exits 1 on it exactly as it exits 1 on a mismatch. A name the reader does not know is never reported either: ordinary contract prose (`PART 3.2`, `NOTE 3.2`) is not a defect, and the refusal table is extended by evidence rather than exhaustive. A repeated form warns once. The CLI twin is `cfr-free cite-check`.
+12. `verify_citations(text, default_title?)` → offline scan of explicit `N CFR X.Y`, bare `§ X.Y` and agency-supplement (`FAR 52.204-21`, `DFARS clause 252.204-7012`, `FAR Part 15`) citations in up to 200 000 characters of text: `summary` counts (`total`, `verified`, `missing`, `unindexedTitle`, `ambiguous`, `truncated`) plus `citations[]`, each carrying the raw citation text, resolved title, citation and status; verified entries include the heading, issue date and eCFR source URLs, and ambiguous entries include the candidate list. Extraction stops at 100 unique citations with `truncated: true`. `default_title` supplies the default title for bare citations. A form whose prefix and cited part DISAGREE (`FAR 252.204-7012`) is neither verified nor missing: it is REFUSED, and reported in an optional `warnings[]` (present only when there is one) with the reason and the kind `mismatch`. A real acquisition regulation the reader does NOT resolve (`GSAR 52.212-5`, from the refusal table) is REFUSED the same way, by name, and reported in the same `warnings[]` with the kind `unsupported`: it is never a citation item, and the CLI exits 1 on it exactly as it exits 1 on a mismatch. A name the reader does not know is never reported either: ordinary contract prose (`PART 3.2`, `NOTE 3.2`) is not a defect, and the refusal table is extended by evidence rather than exhaustive. In the scan only an ALL-CAPS name is an agency's name (`FAR 52.204-21`; `so far 4.5 percent` is prose): the name a document writes is the name the scan reads, and the READ path stays case-insensitive. The separator between a name and its body may be any whitespace (a line break, a tab, a non-breaking space), and a list runs to `,`, `and` and `, and` — an item may carry the date it was read at (`(MAY 2024)`) without ending the list. A repeated form warns once. The CLI twin is `cfr-free cite-check`.
 
 All return MCP `structuredContent` + text content. The two channels carry the SAME information once each: `structuredContent` is the machine contract (one field per value, as JSON — the SDK requires it whenever a tool declares an output schema), and the text channel is that result rendered for a model — scalars as `label: value` lines, string lists comma-joined, object lists one entry per line — NOT a second JSON dump of the payload. A provision's body is rendered ONCE in the text channel (its markdown form); the second rendering of the same text (`text`) stays in `structuredContent` only. The ten index-backed tools are `readOnlyHint: true`, `openWorldHint: false` (post-sync: no network; `compare_snapshots` reads only the two stored files named by the caller); the three eCFR-backed tools, `get_section_at`, `diff_issues` and `redline`, are `readOnlyHint: true`, `openWorldHint: true` (registered only when an eCFR client is injected; they read the live versioner on demand). Every tool's failure path goes through ONE error contract (the handler runs under a shared wrapper: the full detail goes to the server-side log, the client receives the sanitized message only — §7). Beyond tools, the server registers four read-only **resource** entries — `cfr://index/status` (freshness JSON), `cfr://title38/parts` (Title 38 parts list), `cfr://title38/definitions` (§ 3.1 master definitions section detail), and the `cfr://title/{title}/parts` resource template — and two **prompts**: `cfr_research` (`topic`, `part?`, `title?`) encoding the search → read → cite workflow, and `cfr_claim_evaluation` (`issue`, `part?`, `citation?`) encoding the Title 38 adjudicator workflow (health gate → locate criteria → quote verbatim → follow `references[]` → paste-ready citations with source URLs and issue date). A prompt's free-text arguments are rendered as DATA: each is fenced with a per-render nonce, inside a region labelled as caller data, so an argument that reads like an instruction stays inside the region and cannot restructure the generated message.
 

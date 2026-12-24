@@ -284,12 +284,15 @@ cfr-free get 70.1 --title 32 --format text
 
 Contractors cite acquisitions the way the solicitation does — `FAR
 52.204-21`, `DFARS 252.204-7012` — so the reader takes those names too
-(`FAR` is Title 48 chapter 1, `DFARS` is Title 48 chapter 2). A name whose
-part lives in the other chapter (`FAR 252.204-7012`) is reported, not
-silently corrected — by the read, by the search (in its warning) and by the
-scan (in its report) alike — and a part (`FAR Part 15`, like `FAR Part
-015`) scopes a search to that part. A synced index must hold Title 48 for
-these to resolve:
+(`FAR` is Title 48 chapter 1, `DFARS` is Title 48 chapter 2). A prefix whose
+part lives in another chapter (`FAR 252.204-7012`) is reported, not silently
+corrected — by the read, by the search (in its notice) and by the scan (in
+its report) alike — and a part (`FAR Part 15`, like `FAR Part 015`) scopes a
+search to that part. Every other acquisition regulation published in Title
+48 (`GSAR`, `AGAR`, `AIDAR`, …) is refused by name, with the supported pair
+named; a name the reader does not know is not claimed about and falls back
+to the ordinary behaviour. A synced index must hold Title 48 for these to
+resolve:
 
 ```bash
 cfr-free get "FAR 52.204-21"
@@ -313,9 +316,11 @@ reported as verified, missing, in an unindexed title, or ambiguous; a form
 whose prefix and part disagree is reported as a mismatch and never
 verified, and a real acquisition regulation this reader does not resolve
 (`GSAR 52.212-5` — the names it refuses are tabled, so ordinary prose like
-`PART 3.2` is never reported) is refused by name in the same report; text
-over 200 000 characters is refused, and extraction stops at 100 unique
-citations with `truncated: true` in the report. The CLI exits 1 when any
+`PART 3.2` is never reported) is refused by name in the same report; in a
+scan an agency's name is read in capitals (`FAR 52.204-21`), so prose like
+`so far 4.5 percent` is never a citation; text over 200 000 characters is
+refused, and extraction stops at 100 unique citations with `truncated: true`
+in the report. The CLI exits 1 when any
 citation is missing or ambiguous or a form was refused:
 
 ```bash

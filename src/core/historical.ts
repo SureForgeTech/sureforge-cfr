@@ -4,7 +4,7 @@ import {
   normalizeCitation,
   normalizeTitledCitation,
   findProvision,
-  type ParsedCitation,
+  provisionCitation,
 } from './citations.js';
 import { ServiceError } from './errors.js';
 import { resolveDuplicateCitations } from './sync.js';
@@ -116,44 +116,6 @@ async function loadHistoricalProvision(
 }
 
 /**
- * The provision a point-in-time read names, and the title it is read from.
- *
- * A PART is a scope, not a provision: the point-in-time read answers with
- * ONE provision, so a part has nothing to read. The title the citation
- * names settles the authority, and a title the caller asked for that
- * disagrees with it is refused.
- *
- * @throws {ServiceError} `invalid_input` for a part, a title conflict, or
- *   a citation that is not one.
- */
-function pointInTimeTarget(
-  rawCitation: string,
-  title: number | undefined,
-): { readonly parsed: ParsedCitation; readonly title: number } {
-  const titled = normalizeTitledCitation(rawCitation);
-  if (titled !== null && titled.kind === 'part') {
-    throw new ServiceError(
-      `Title ${titled.title} part ${titled.citation} is not a provision — the point-in-time read answers one section`,
-      'invalid_input',
-    );
-  }
-  if (titled !== null && title !== undefined && titled.title !== title) {
-    throw new ServiceError(
-      `citation names Title ${titled.title} but title=${title} was requested — pass one title`,
-      'invalid_input',
-    );
-  }
-  const parsed = titled ?? normalizeCitation(rawCitation);
-  if (parsed === null) {
-    throw new ServiceError(
-      `not a citation: ${rawCitation} (e.g. "4.130" or "38 CFR 4.130")`,
-      'invalid_input',
-    );
-  }
-  return { parsed, title: title ?? titled?.title ?? DEFAULT_TITLE };
-}
-
-/**
  * Read one provision as it stood at a requested date.
  *
  * @throws {ServiceError} `invalid_input` for a malformed date or citation
@@ -174,7 +136,23 @@ export async function historicalSection(
       'invalid_input',
     );
   }
-  const { parsed, title: effectiveTitle } = pointInTimeTarget(rawCitation, title);
+  // A PART is a scope, not a provision: the point-in-time read answers with
+  // ONE provision, so a part has nothing to read.
+  const titled = provisionCitation(normalizeTitledCitation(rawCitation));
+  if (titled !== null && title !== undefined && titled.title !== title) {
+    throw new ServiceError(
+      `citation names Title ${titled.title} but title=${title} was requested — pass one title`,
+      'invalid_input',
+    );
+  }
+  const parsed = titled ?? normalizeCitation(rawCitation);
+  if (parsed === null) {
+    throw new ServiceError(
+      `not a citation: ${rawCitation} (e.g. "4.130" or "38 CFR 4.130")`,
+      'invalid_input',
+    );
+  }
+  const effectiveTitle = title ?? titled?.title ?? DEFAULT_TITLE;
 
   deps.logger.info('fetching historical title XML', { requestedDate: date });
   const provision = await loadHistoricalProvision(deps, date, effectiveTitle, parsed);
