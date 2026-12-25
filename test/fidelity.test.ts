@@ -490,17 +490,35 @@ describe('construct classes survive the parser (M1 inventory, behaviour only)', 
   });
 });
 
-// This synthetic fixture isolates the citation and rendering shapes without
-// asserting the wording of the regulation.
+// These synthetic fixtures isolate the citation and rendering shapes without
+// asserting the wording of the regulation. The hierarchies below are the ones
+// eCFR really publishes, read live from the versioner API on 2026-12-25 at the
+// eCFR revision date 2026-12-22 (eCFR's current date that day):
+//
+//   Title 26: TITLE > CHAPTER "I" > SUBCHAP "A" > PART "1" > SUBJGRP > SECTION
+//     https://www.ecfr.gov/api/versioner/v1/structure/2026-12-22/title-26.json
+//     https://www.ecfr.gov/api/versioner/v1/full/2026-12-22/title-26.xml?chapter=I&subchapter=A&part=1
+//   Title 12: TITLE > CHAPTER "X" > PART "1026" > SUBPART "C" > SECTION
+//     https://www.ecfr.gov/api/versioner/v1/structure/2026-12-22/title-12.json
+//     https://www.ecfr.gov/api/versioner/v1/full/2026-12-22/title-12.xml?chapter=X&part=1026
+//
+// eCFR's XML spells the subchapter level TYPE="SUBCHAP" (never "SUBCHAPTER"),
+// and neither title publishes a subtitle level, so neither fixture has one.
+// The section path mirrors the XML's own TYPE values, so the subchapter level
+// reads "subchap:A" there.
 describe('regulatory-text fidelity outside Title 38', () => {
   it('preserves a hyphenated Title 26 citation, its hierarchy, and its footnote', () => {
     const xml = `<DIV1 N="26" TYPE="TITLE">
-<DIV2 N="A" TYPE="SUBTITLE"><DIV3 N="I" TYPE="SUBCHAPTER"><DIV5 N="1" TYPE="PART">
+<HEAD>Title 26&#x2014;Internal Revenue</HEAD>
+<DIV3 N="I" TYPE="CHAPTER"><HEAD>Chapter I&#x2014;Internal Revenue Service, Department of the Treasury</HEAD>
+<DIV4 N="A" TYPE="SUBCHAP"><HEAD>Subchapter A&#x2014;Income Tax</HEAD>
+<DIV5 N="1" TYPE="PART"><HEAD>Part 1&#x2014;Income Taxes</HEAD>
+<DIV7 N="ECFRc4930337f38ecfd" TYPE="SUBJGRP"><HEAD>Itemized Deductions for Individuals and Corporations</HEAD>
 <DIV8 N="1.162-1" TYPE="SECTION">
 <HEAD>&#xA7; 1.162-1 Example heading.</HEAD>
 <P>(a) See &#xA7; 1.162-2 for the related example.</P>
 <FP>Example footnote.</FP>
-</DIV8></DIV5></DIV3></DIV2></DIV1>`;
+</DIV8></DIV7></DIV5></DIV4></DIV3></DIV1>`;
 
     const sections = parseTitleXml(xml);
     const [section] = sections;
@@ -510,7 +528,10 @@ describe('regulatory-text fidelity outside Title 38', () => {
     expect(section).toMatchObject({
       citation: '1.162-1',
       heading: 'Example heading.',
-      path: '/title:26/subtitle:A/subchapter:I/part:1',
+      chapter: 'I',
+      part: '1',
+      subjectGroup: 'ECFRc4930337f38ecfd',
+      path: '/title:26/chapter:I/subchap:A/part:1/subject_group:ECFRc4930337f38ecfd',
       text: expected,
       markdown: expected,
     });
@@ -519,12 +540,15 @@ describe('regulatory-text fidelity outside Title 38', () => {
 
   it('preserves the hierarchy and quoted material of a four-digit Title 12 part', () => {
     const xml = `<DIV1 N="12" TYPE="TITLE">
-<DIV2 N="A" TYPE="SUBTITLE"><DIV3 N="I" TYPE="SUBCHAPTER"><DIV5 N="1026" TYPE="PART">
+<HEAD>Title 12&#x2014;Banks and Banking</HEAD>
+<DIV3 N="X" TYPE="CHAPTER"><HEAD>Chapter X&#x2014;Consumer Financial Protection Bureau</HEAD>
+<DIV5 N="1026" TYPE="PART"><HEAD>Part 1026&#x2014;Truth in Lending (Regulation Z)</HEAD>
+<DIV6 N="C" TYPE="SUBPART"><HEAD>Subpart C&#x2014;Closed-End Credit</HEAD>
 <DIV8 N="1026.17" TYPE="SECTION">
 <HEAD>&#xA7; 1026.17 Example heading.</HEAD>
 <P>Example provision.</P>
 <EXTRACT><P>(a) Quoted example.</P><P>(b) Second quoted paragraph.</P></EXTRACT>
-</DIV8></DIV5></DIV3></DIV2></DIV1>`;
+</DIV8></DIV6></DIV5></DIV3></DIV1>`;
 
     const sections = parseTitleXml(xml);
     expect(sections).toHaveLength(1);
@@ -533,7 +557,10 @@ describe('regulatory-text fidelity outside Title 38', () => {
     expect(sections[0]).toMatchObject({
       citation: '1026.17',
       heading: 'Example heading.',
-      path: '/title:12/subtitle:A/subchapter:I/part:1026',
+      chapter: 'X',
+      part: '1026',
+      subpart: 'C',
+      path: '/title:12/chapter:X/part:1026/subpart:C',
       text: expected,
       markdown: expected,
     });
