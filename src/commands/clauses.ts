@@ -19,9 +19,32 @@ export type ClausesFormat = 'table' | 'csv' | 'json';
 /** A larger file is refused whole; a list is never cut short. */
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
+/** Run one step of reading a file; a refusal by the system is told as an input that cannot be read. */
+function openFile<T>(filePath: string, step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
+    const denied = code === 'EACCES' || code === 'EPERM';
+    const reason = denied ? 'you do not have permission to read it' : code;
+    throw new ServiceError(`cannot read ${filePath}: ${reason}`, 'invalid_input');
+  }
+}
+
+/** Decode UTF-8, Excel's UTF-16 "Unicode text", or what Word saves as plain text on Windows. */
+function decode(bytes: Buffer): string {
+  // Decoding drops the mark a UTF-16 or UTF-8 file starts with.
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252').decode(bytes);
+  }
+}
+
 /** Read the list as text, or say plainly why this file cannot be read. */
 function readListFile(filePath: string): string {
-  const stat = statSync(filePath, { throwIfNoEntry: false });
+  const stat = openFile(filePath, () => statSync(filePath, { throwIfNoEntry: false }));
   if (stat === undefined || !stat.isFile()) {
     throw new ServiceError(`${filePath} is not a file`, 'invalid_input');
   }
@@ -31,10 +54,7 @@ function readListFile(filePath: string): string {
       'invalid_input',
     );
   }
-  const bytes = readFileSync(filePath);
-  // Excel's "Unicode text" is UTF-16 with this mark. Decoding drops either mark.
-  const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe;
-  const text = new TextDecoder(utf16 ? 'utf-16le' : 'utf-8').decode(bytes);
+  const text = decode(openFile(filePath, () => readFileSync(filePath)));
   // A PDF announces itself; Word, Excel and other binary files hold NUL characters.
   if (text.startsWith('%PDF-') || text.includes('\0')) {
     throw new ServiceError(
@@ -99,6 +119,7 @@ const CSV_COLUMNS: readonly (readonly [string, (row: ClauseRow) => string | numb
   ['link', (row) => row.link],
   ['note', (row) => row.note],
   ['line', (row) => row.line],
+  ['other_lines', (row) => row.otherLines.join(' ')],
 ];
 
 function formatCsv(report: ClauseReport): string {
@@ -111,31 +132,46 @@ function formatCsv(report: ClauseReport): string {
   return [csvRow([...CSV_COLUMNS.map(([name]) => name), 'index_date']), ...rows].join('');
 }
 
+/** True when a title was listed that the indexed heading in the table does not show. */
+function showsOtherTitle(listed: string | null, heading: string): boolean {
+  return listed !== null && listed.toLowerCase() !== heading.toLowerCase();
+}
+
+function tableCells(row: readonly string[]): string {
+  const columns = [22, 14, 8, 8].map((width, index) => (row[index] ?? '').padEnd(width));
+  return `${columns.join('  ')}  ${row[4] ?? ''}`;
+}
+
+/** One clause of the table: its row, and under it what the row has no room for. */
+function tableRow(row: ClauseRow): string[] {
+  const heading = row.indexedHeading;
+  const title = heading ?? row.listedTitle ?? '';
+  const lines = [
+    tableCells([row.status, row.clause, row.listedDate ?? '-', row.indexedDate ?? '-', title]),
+  ];
+  if (heading !== null && showsOtherTitle(row.listedTitle, heading)) {
+    lines.push(`    listed title: ${row.listedTitle ?? ''}`);
+  }
+  if (row.alternate !== null) {
+    const listed = row.alternateListedDate ?? '-';
+    lines.push(
+      `    ${row.alternate}: listed ${listed}, indexed ${row.alternateIndexedDate ?? '-'}`,
+    );
+  }
+  if (row.note !== null) lines.push(`    ${row.note}`);
+  if (row.otherLines.length > 0) lines.push(`    also on line ${row.otherLines.join(', ')}`);
+  if (row.link !== null) lines.push(`    ${row.link}`);
+  return lines;
+}
+
 function formatTable(report: ClauseReport): string {
   const counts = CLAUSE_STATUSES.map((status) => `${report.counts[status]} ${status}`).join(', ');
-  const cells = (row: readonly string[]): string =>
-    [22, 14, 8, 8].map((width, index) => (row[index] ?? '').padEnd(width)).join('  ') +
-    `  ${row[4] ?? ''}`;
   const lines = [
     `Checked ${report.total} clause(s) against Title ${report.title}, index date ${report.indexDate ?? 'unknown'}: ${counts}`,
     '',
-    cells(['STATUS', 'CLAUSE', 'LISTED', 'INDEXED', 'TITLE']),
+    tableCells(['STATUS', 'CLAUSE', 'LISTED', 'INDEXED', 'TITLE']),
+    ...report.clauses.flatMap(tableRow),
   ];
-  for (const row of report.clauses) {
-    const title = row.indexedHeading ?? row.listedTitle ?? '';
-    lines.push(
-      cells([row.status, row.clause, row.listedDate ?? '-', row.indexedDate ?? '-', title]),
-    );
-    if (row.status === 'title differs') lines.push(`    listed title: ${row.listedTitle ?? ''}`);
-    if (row.alternate !== null) {
-      const listed = row.alternateListedDate ?? '-';
-      lines.push(
-        `    ${row.alternate}: listed ${listed}, indexed ${row.alternateIndexedDate ?? '-'}`,
-      );
-    }
-    if (row.note !== null) lines.push(`    ${row.note}`);
-    if (row.link !== null) lines.push(`    ${row.link}`);
-  }
   return `${[...lines, '', report.notice].join('\n')}\n`;
 }
 

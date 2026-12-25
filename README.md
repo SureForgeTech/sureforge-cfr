@@ -372,9 +372,16 @@ an old index. It reads plain text, Markdown and CSV. PDF and Word files are not 
 text first. For each clause you get the listed title and date, the indexed heading and the date printed in the
 indexed clause, any alternate, a link, and one status: `match`, `date differs`, `title differs`, `not found` or
 `needs a person to look`. A difference is something to check, not an error in the solicitation: an older date
-or a deviation can be intentional, and a local clause is not in the CFR. Every report carries the index date,
-and a list is never cut short (a file over 5 MB is refused). The exit code is 0 whatever the statuses are, 2
-when the file cannot be read or lists no clause, and 3 when Title 48 is not indexed.
+or a deviation can be intentional, and a local clause is not in the CFR.
+
+`match` is said only when every word listed for the clause was read and agrees; anything else, such as `tailored`
+or a second date, is quoted and left to a person. Something that only looks like a clause number (`52.2O4-21`)
+gets a row as well. Check marks are not read, and an empty line ends an entry unless the next line names a date,
+an alternate or a change.
+
+Every report carries the index date, and a list is never cut short (a file over 5 MB is refused). The exit code
+is 0 whatever the statuses are, 2 when the file cannot be read or lists no clause, and 3 when Title 48 is not
+indexed.
 
 `cfr-free doctor` runs offline readiness checks — Node.js version (at least
 22.16), index open/integrity, index file permissions, and MCP client

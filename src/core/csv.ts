@@ -2,13 +2,16 @@
  * CSV in and out (RFC 4180), for files that pass through a spreadsheet.
  */
 
-/** Read a quoted CSV cell whose opening quote is at `open`; an unclosed one runs to the end. */
-function quotedCell(text: string, open: number): { readonly value: string; readonly end: number } {
+/** Read a quoted CSV cell whose opening quote is at `open`; null when it is never closed. */
+function quotedCell(
+  text: string,
+  open: number,
+): { readonly value: string; readonly end: number } | null {
   let value = '';
   let from = open + 1;
   for (;;) {
     const quote = text.indexOf('"', from);
-    if (quote === -1) return { value: value + text.slice(from), end: text.length };
+    if (quote === -1) return null;
     if (text.charAt(quote + 1) !== '"') {
       return { value: value + text.slice(from, quote), end: quote + 1 };
     }
@@ -17,7 +20,11 @@ function quotedCell(text: string, open: number): { readonly value: string; reado
   }
 }
 
-/** Split CSV into rows of cells (RFC 4180), with the comma, semicolon or tab the first line uses. */
+/**
+ * Split CSV into rows of cells (RFC 4180), with the comma, semicolon or tab the
+ * first line uses. From a quote that is never closed on, quotes are plain
+ * characters: every line stays a row, and none is swallowed by one cell.
+ */
 export function splitCsv(text: string): string[][] {
   const head = text.slice(0, 2_000).split(/[\r\n]/, 1)[0] ?? '';
   const count = (mark: string): number => head.split(mark).length;
@@ -25,10 +32,11 @@ export function splitCsv(text: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = '';
+  let quotes = true;
   for (let at = 0; at < text.length; at += 1) {
     const char = text.charAt(at);
-    if (char === '"' && cell === '') {
-      const quoted = quotedCell(text, at);
+    const quoted = quotes && char === '"' && cell === '' ? quotedCell(text, at) : null;
+    if (quoted !== null) {
       cell = quoted.value;
       at = quoted.end - 1;
     } else if (char === separator) {
@@ -40,6 +48,7 @@ export function splitCsv(text: string): string[][] {
       row = [];
       cell = '';
     } else {
+      quotes &&= char !== '"' || cell !== '';
       cell += char;
     }
   }
@@ -52,7 +61,7 @@ export function splitCsv(text: string): string[][] {
  */
 export function csvRow(cells: readonly string[]): string {
   const quoted = cells.map((cell) => {
-    const safe = /^\s*[=+\-@]/.test(cell) ? `'${cell}` : cell;
+    const safe = /^\s*[=+\-@\uff1d\uff0b\uff0d\uff20]/.test(cell) ? `'${cell}` : cell;
     return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe;
   });
   return `${quoted.join(',')}\r\n`;

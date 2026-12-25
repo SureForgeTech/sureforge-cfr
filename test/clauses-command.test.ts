@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -98,6 +98,7 @@ describe('cfr-free clauses', () => {
     const [header, ...rows] = splitCsv(out).filter((row) => row.length > 1);
     expect(header?.slice(0, 3)).toEqual(['status', 'clause', 'listed_title']);
     expect(header?.at(-1)).toBe('index_date');
+    expect(header).toContain('other_lines');
     expect(rows.map((row) => row.at(-1))).toEqual(['2026-12-01', '2026-12-01', '2026-12-01']);
     expect(rows[2]?.[2]).toBe('\'=HYPERLINK("https://example.test","Gate Access")');
   });
@@ -121,7 +122,26 @@ describe('cfr-free clauses', () => {
     expect(JSON.parse(wide.out)).toMatchObject({ total: 1, counts: { match: 1 } });
   });
 
+  it('shows the listed title whenever it is not the heading, and the other lines', async () => {
+    const list =
+      '52.204-7 Wrong Title (NOV 2024) (DEVIATION)\n' +
+      '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)\n' +
+      'as 52.204-21 says';
+    const { out } = await run([listFile('titles.txt', list)]);
+    expect(out).toContain('listed title: Wrong Title');
+    expect(out).toContain('also on line 3');
+    expect(out.match(/^ {4}listed title:/gm)).toHaveLength(1);
+  });
+
+  it('reads the plain text that Word saves on Windows', async () => {
+    const bytes = Buffer.from('52.204\u009621 Basic Safeguarding', 'latin1');
+    const { out } = await run([listFile('word.txt', bytes), '--format', 'json']);
+    expect(JSON.parse(out)).toMatchObject({ clauses: [{ clause: '52.204-21' }] });
+  });
+
   it('refuses a file it cannot read in full, and says why', async () => {
+    const locked = listFile('locked.txt', LIST);
+    chmodSync(locked, 0o000);
     const cases = [
       [listFile('a.pdf', '%PDF-1.7\n52.204-21'), 'PDF and Word files are not supported'],
       [listFile('a.docx', Buffer.from('PK\u0003\u0004\0\0 52.204-21')), 'PDF and Word files'],
@@ -129,6 +149,8 @@ describe('cfr-free clauses', () => {
       [listFile('none.txt', 'Section I. Nothing listed.'), 'no clause number'],
       [path.join(dir, 'absent.txt'), 'is not a file'],
       [dir, 'is not a file'],
+      [path.join(dir, 'x'.repeat(5_000)), 'cannot read'],
+      ...(process.getuid?.() === 0 ? [] : [[locked, 'you do not have permission'] as const]),
     ] as const;
     for (const [file, message] of cases) {
       const { code, out, err } = await run([file]);
@@ -180,27 +202,49 @@ describe('CSV in and out', () => {
       ['a', 'b'],
       ['c;1', 'd'],
     ]);
-    expect(splitCsv('a,"never closed\nb')).toEqual([['a', 'never closed\nb']]);
+    expect(splitCsv('a,"never closed\nb,c\n')).toEqual([['a', '"never closed'], ['b', 'c'], ['']]);
   });
 
-  it.each(['=1+1', '+1', '-1', '@SUM(A1)', ' =1', '\t=1'])('defuses %j', (cell) => {
+  it.each(['=1+1', '+1', '-1', '@SUM(A1)', ' =1', '\t=1', '\uff1d1+1'])('defuses %j', (cell) => {
     expect(splitCsv(csvRow([cell, 'x']))[0]).toEqual([`'${cell}`, 'x']);
   });
 
   it('reads a list with or without a header, and loses no number', () => {
     const read = (text: string) =>
-      parseClauseCsv(text).map(({ number, readings }) => [number, readings[0]?.title]);
+      parseClauseCsv(text).map(({ number, details }) => [number, details.words]);
     expect(read('No.,Clause title,Alt\n1,x,\nFAR 52.204-7,"System\nfor Award",I')).toEqual([
-      ['52.204-7', 'System for Award'],
+      ['52.204-7', ['System', 'for Award']],
     ]);
     expect(read('52.204-7;NOV 2024;System for Award\n')).toEqual([
-      ['52.204-7', 'System for Award'],
+      ['52.204-7', ['System for Award']],
     ]);
-    expect(read('52.204-7,"Unclosed 52.204-21 (NOV 2021)\n52.204-25')).toEqual([
-      ['52.204-7', expect.stringContaining('Unclosed')],
-      ['52.204-21', ''],
-      ['52.204-25', ''],
+    expect(read('52.204-7,"Unclosed\n52.204-21,Basic (NOV 2021)\n52.204-25')).toEqual([
+      ['52.204-7', ['Unclosed']],
+      ['52.204-21', ['Basic']],
+      ['52.204-25', []],
     ]);
+    expect(read('"252.204-\n7012",Safeguarding')).toEqual([['252.204-7012', ['Safeguarding']]]);
+    expect(read('52,204-21,Basic')).toEqual([['52,204-21', ['Basic']]]);
+  });
+
+  it('reads the columns that say which version is meant', () => {
+    const [deviation, serial] = parseClauseCsv(
+      'Clause,Title,Date,Deviation,Alternate,Alternate Date\n' +
+        '52.204-21,Basic,NOV 2021,2099-O0001,,\n52.219-9,Plan,45170,N/A,"I, II",\n',
+    );
+    expect(deviation?.details).toMatchObject({ deviation: true, words: ['Basic'] });
+    expect(serial?.details).toMatchObject({ deviation: false, words: ['Plan'], unread: [] });
+    expect(serial?.details.date).toEqual({ month: 9, year: 2023 });
+    expect(serial?.details.alternates.map(({ name }) => name)).toEqual(['I', 'II']);
+    const [headerless] = parseClauseCsv('52.204-21,Basic,NOV 2021,DEVIATION 2099-O0001');
+    expect(headerless?.details.deviation).toBe(true);
+    const [dated] = parseClauseCsv(
+      'Clause,Alternate,Alternate Date,Date\n52.219-9,II,NOV 2011,SEP 2023',
+    );
+    expect(dated?.details).toMatchObject({
+      date: { month: 9, year: 2023 },
+      alternates: [{ name: 'II', date: { month: 11, year: 2011 } }],
+    });
   });
 
   it.each(['"', '""', ',', '","', '\n', '"a', '52.204-21,', '52.204-21\n', ';\t'])(
