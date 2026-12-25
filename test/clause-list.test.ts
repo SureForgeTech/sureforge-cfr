@@ -178,6 +178,15 @@ describe('words that belong to a number', () => {
         '| 52.219-9 | Plan | II | NOV 2016 | SEP 2023',
       '52.219-9 | Plan | SEP 2023 | II NOV 2016',
     ],
+    [
+      '| Clause | Title | Alternate | Alternate Date |\n| 52.219-9 | Plan | | NOV 2016',
+      '52.219-9 | Plan |  |  | unread alternate dated NOV 2016',
+    ],
+    [
+      '| Clause | Title | Alternate | Alternate Date | Date |\n' +
+        '| 52.219-9 | Plan | | SEP 2023 | SEP 2023',
+      '52.219-9 | Plan | SEP 2023 |  | unread alternate dated SEP 2023',
+    ],
   ])('reads an alternate, or leaves its words, in %j', (text, expected) => {
     const read = summary(parseClauseText(text));
     expect(read).toHaveLength(1);
