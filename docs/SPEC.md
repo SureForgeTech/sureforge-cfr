@@ -582,7 +582,19 @@ every read names the authority it answers with:
   other title, and in `title=all` (including an omitted title), every word is searched as written —
   `dic` in Title 12 is not "dependency and indemnity compensation" — and a
   `semantic` request there runs without the mapping (the CLI says so in
-  `notice`). The FTS query, each hit's `matches` and the
+  `notice`). The CONTRACTOR shorthand is the one table scoped by TITLE
+  instead of by language: `cui` expands to "controlled unclassified
+  information" in Titles 2, 32 and 48, and `cmmc`, `sprs` and `fci` in
+  Titles 32 and 48 — the titles whose regulations use those phrases (eCFR
+  search counts of 2026-12-21, sections containing the phrase: "controlled
+  unclassified information" — 2, 40 and 45 in Titles 2, 32 and 48;
+  "cybersecurity maturity model certification" — 25 and 11 in Titles 32 and
+  48; "supplier performance risk system" — 3 and 22; "federal contract
+  information" — 2 and 10; the other three phrases occur in no Title 2
+  section). The abbreviation still matches itself, exactly as `ptsd` does.
+  Everywhere else — another title, `title=all`, an omitted title, and
+  Title 38 itself, whose results do not change — the word is searched as
+  written, and a quoted span is never expanded. The FTS query, each hit's `matches` and the
   `matchedTerms`/`unmatchedTerms` split all read the query under the same
   scope. A citation that names its title pins only
   that title’s provision when it is in scope. When it names a title outside the

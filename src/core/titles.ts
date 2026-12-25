@@ -58,3 +58,65 @@ export type TitleScope = number | 'all';
 export function readsClaimsShorthand(scope: TitleScope | undefined): boolean {
   return scope === undefined || scope === DEFAULT_TITLE;
 }
+
+/**
+ * One contractor shorthand word: the regulatory phrase it stands for, and
+ * the CFR titles in which it means exactly that.
+ */
+export interface ContractorShorthand {
+  /** The phrase the acronym stands for ("cmmc" → "cybersecurity maturity model certification"). */
+  readonly phrase: string;
+  /** The titles in which the acronym has that one clear meaning. */
+  readonly titles: readonly number[];
+}
+
+/**
+ * Contractor shorthand: the abbreviations a federal contractor writes, and
+ * the titles each one has ONE clear meaning in.
+ *
+ * WHY THIS FILE EXISTS. The claims shorthand above is Title 38's, and its
+ * words mean something else elsewhere ("dic" in Title 12 is not
+ * "dependency and indemnity compensation"). The contractor words are the
+ * mirror image: each means one thing in the titles whose regulations use
+ * it, and the table has to say WHICH titles, because "cui" is "controlled
+ * unclassified information" in Titles 2, 32 and 48 and whatever Title 38
+ * means by it everywhere else. ONE table, read by the query interpreter,
+ * so the search and the documentation cannot disagree about where a word
+ * expands.
+ *
+ * The counts are the eCFR search counts of 2026-12-21 — the sections
+ * containing the phrase: "controlled unclassified information" — Title 2:
+ * 2, Title 32: 40, Title 48: 45; "cybersecurity maturity model
+ * certification" — Title 32: 25, Title 48: 11 (Title 2: 0); "supplier
+ * performance risk system" — Title 32: 3, Title 48: 22 (Title 2: 0);
+ * "federal contract information" — Title 32: 2, Title 48: 10 (Title 2: 0).
+ */
+export const CONTRACTOR_SHORTHAND: ReadonlyMap<string, ContractorShorthand> = new Map([
+  ['cui', { phrase: 'controlled unclassified information', titles: [2, 32, 48] }],
+  ['cmmc', { phrase: 'cybersecurity maturity model certification', titles: [32, 48] }],
+  ['sprs', { phrase: 'supplier performance risk system', titles: [32, 48] }],
+  ['fci', { phrase: 'federal contract information', titles: [32, 48] }],
+]);
+
+/**
+ * The phrase a contractor shorthand word stands for in `scope`, or
+ * `undefined` when it stands for itself there.
+ *
+ * The scope must NAME one of the word's titles. `all` blends every stored
+ * title into one list, so it cannot know which authority's meaning the
+ * reader meant, and an omitted scope is Title 38 at the store layer — so
+ * both read the word as written. The claims shorthand keeps its own rule
+ * (`readsClaimsShorthand`): that one is Title 38's clinical reading, this
+ * one is a per-title contractor reading, and the two tables share no word.
+ */
+export function contractorShorthand(
+  scope: TitleScope | undefined,
+  word: string,
+): string | undefined {
+  if (scope === undefined || scope === 'all') return undefined;
+  // A MAP lookup, not a property read: the query word "constructor" is a
+  // property of every object, and a plain read would find it there.
+  const entry = CONTRACTOR_SHORTHAND.get(word);
+  if (entry === undefined) return undefined;
+  return entry.titles.includes(scope) ? entry.phrase : undefined;
+}

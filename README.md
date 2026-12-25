@@ -283,6 +283,7 @@ cfr-free search --part 4 --chapter I PTSD   # narrowed to one part and chapter
 cfr-free search --kind appendix PTSD        # sections (the default) or appendices
 cfr-free search --title 32 PTSD             # restrict the search to Title 32
 cfr-free search --title all PTSD            # every stored title, each hit labeled
+cfr-free search --title 48 cmmc             # contractor shorthand: "cmmc" also finds the spelled-out phrase
 ```
 
 The flags are query parameters, not configuration: everything that
@@ -292,6 +293,14 @@ config stays uniform.
 `--title` takes a CFR title number or `all`: the search runs in that
 title, and every hit says which title it belongs to (`--title all` searches
 every stored title, the default).
+
+In the titles that use them, the contractor abbreviations `cui`, `cmmc`,
+`sprs` and `fci` also match the phrase they stand for — so a Title 48
+search for `cmmc` finds the sections that write "cybersecurity maturity
+model certification" in full. The abbreviation itself keeps matching. The
+expansion belongs to the titles that own it (`cui` in Titles 2, 32 and 48;
+the other three in Titles 32 and 48), so `--title 38` and `--title all`
+search the word as written.
 
 `cfr-free update` writes the index at `~/.cfr-free/index.sqlite`. To try it
 against a throwaway index instead of your own, point `CFR_INDEX_PATH`

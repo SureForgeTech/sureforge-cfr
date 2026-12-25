@@ -17,7 +17,12 @@
  * Nothing here imports SQLite, and nothing here imports `store.ts`.
  */
 
-import { DEFAULT_TITLE, readsClaimsShorthand, type TitleScope } from './titles.js';
+import {
+  DEFAULT_TITLE,
+  contractorShorthand,
+  readsClaimsShorthand,
+  type TitleScope,
+} from './titles.js';
 
 /** FTS5 caps the number of terms we emit per query (bounded wildcards). */
 export const MAX_TERMS = 12;
@@ -32,7 +37,9 @@ export type MatchMode = 'and' | 'or';
  * primary prefix term still catches text that uses the acronym itself.
  * Kept deliberately small: every entry is unambiguous in Title 38 context —
  * and ONLY there, so the table is read only for a Title 38 search
- * (`readsClaimsShorthand`).
+ * (`readsClaimsShorthand`). The contractor table in `titles.ts` is the
+ * other half of the same idea, scoped by TITLE instead: see
+ * `contractorShorthand`.
  */
 const SYNONYM_PHRASES: Readonly<Record<string, string | readonly string[]>> = {
   // The corpus spells some concepts two ways; each expansion lists every
@@ -131,7 +138,9 @@ export function expandAbbreviationsIn(text: string): string {
  *
  * `scope` is the title the search runs in. The abbreviation and synonym
  * tables are Title 38's, so outside a Title 38 search every word is read as
- * written (see `readsClaimsShorthand`). Every consumer of one search — the
+ * written (see `readsClaimsShorthand`) — EXCEPT the contractor shorthand
+ * (`cmmc`, `cui` …), which expands in the titles that own it and nowhere
+ * else (see `contractorShorthand`). Every consumer of one search — the
  * FTS builder, the per-hit matches, the grounding split — must pass the
  * SAME scope, or they read the query differently.
  */
@@ -196,9 +205,18 @@ export function queryTerms(raw: string, scope: TitleScope = DEFAULT_TITLE): read
   for (const token of residual.split(/[^\p{L}\p{N}]+/u).filter((token) => token.length > 0)) {
     // An OWN entry only: a plain property read finds `Object.prototype`
     // members too, and the query word "constructor" then crashed the search.
-    const entry =
+    const claims =
       shorthand && Object.hasOwn(SYNONYM_PHRASES, token) ? SYNONYM_PHRASES[token] : undefined;
-    const expansions = entry === undefined ? [] : typeof entry === 'string' ? [entry] : [...entry];
+    // The contractor table is scoped by TITLE, not by the claims reading:
+    // each word expands only in the titles where it has one clear meaning,
+    // and nowhere else.
+    const contractor = contractorShorthand(scope, token);
+    const expansions: string[] = [];
+    if (claims !== undefined) {
+      expansions.push(...(typeof claims === 'string' ? [claims] : claims));
+    } else if (contractor !== undefined) {
+      expansions.push(contractor);
+    }
     tokenTerms.push({ term: token, words: [token], expansions, kind: 'token' });
   }
   return [...spanTerms, ...tokenTerms];
