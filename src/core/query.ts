@@ -298,8 +298,8 @@ export function buildFtsQueries(terms: readonly QueryTerm[]): FtsQueries | null 
  * last token) so verbatim regulatory language can be searched as written.
  * Every other token is emitted as a quoted prefix (`"tok"*`), optionally
  * grouped with a curated expansion phrase — the claims-language synonym in
- * a Title 38 search, the contractor phrase in a title that owns the word. User input can
- * never introduce FTS5 operators: every emitted piece is alphanumeric
+ * a Title 38 search, the contractor phrase in a title that owns the word.
+ * User input can never introduce FTS5 operators: every emitted piece is alphanumeric
  * tokens wrapped in quotes, and the result is always passed to SQLite as a
  * bound parameter, never concatenated into SQL.
  */
