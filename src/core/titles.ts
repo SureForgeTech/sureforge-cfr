@@ -17,6 +17,14 @@
  * Title 38's by design) and the browser asset
  * (`src/titan/ui-client.js`), which is served as a standalone file and
  * cannot import this module.
+ *
+ * The THIRD fact here is the contractor shorthand table, and it is here for
+ * the same reason: a word expands in a title, and the rule that decides
+ * which title is a title-scoped rule, so it belongs with the scope helpers
+ * rather than inside the query interpreter. The query module reads it
+ * (`contractorShorthand`); a maintainer who moved the table into
+ * `query.ts` would leave this file claiming two facts and the repository
+ * with two accounts of where a word expands.
  */
 
 /**
@@ -77,12 +85,17 @@ export interface ContractorShorthand {
  * WHY THIS FILE EXISTS. The claims shorthand above is Title 38's, and its
  * words mean something else elsewhere ("dic" in Title 12 is not
  * "dependency and indemnity compensation"). The contractor words are the
- * mirror image: each means one thing in the titles whose regulations use
- * it, and the table has to say WHICH titles, because "cui" is "controlled
+ * mirror image: each means one thing in the titles the table names, and
+ * the table has to say WHICH titles, because "cui" is "controlled
  * unclassified information" in Titles 2, 32 and 48 and whatever Title 38
  * means by it everywhere else. ONE table, read by the query interpreter,
  * so the search and the documentation cannot disagree about where a word
  * expands.
+ *
+ * The title set is NOT every title whose text contains the phrase: the
+ * table names the titles where the abbreviation is the working short form
+ * for it. "Controlled unclassified information" also turns up in a handful
+ * of sections of other titles, and there the acronym is not expanded.
  *
  * The counts are the eCFR search counts of 2026-12-21 — the sections
  * containing the phrase: "controlled unclassified information" — Title 2:

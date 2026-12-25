@@ -294,10 +294,10 @@ config stays uniform.
 title, and every hit says which title it belongs to (`--title all` searches
 every stored title, the default).
 
-In the titles that use them, the contractor abbreviations `cui`, `cmmc`,
-`sprs` and `fci` also match the phrase they stand for — so a Title 48
-search for `cmmc` finds the sections that write "cybersecurity maturity
-model certification" in full. The abbreviation itself keeps matching. The
+In the titles below, the contractor abbreviations `cui`, `cmmc`, `sprs` and
+`fci` also match the phrase they stand for — so a Title 48 search for
+`cmmc` finds the sections that write "cybersecurity maturity model
+certification" in full. The abbreviation itself keeps matching. The
 expansion belongs to the titles that own it (`cui` in Titles 2, 32 and 48;
 the other three in Titles 32 and 48), so `--title 38` and `--title all`
 search the word as written.
