@@ -4,12 +4,12 @@ import type { Logger } from '../logger.js';
 import { CHANGE_LIST_CAP, CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
 import { diffIssues } from '../core/diff.js';
 import { normalizeTitledCitation } from '../core/citations.js';
-import { codifiedTextNoticeSchema } from '../core/codified-text.js';
 import type { EcfrApi } from '../core/ecfr.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection } from '../core/redline.js';
 import { ARCHIVE_FLOOR } from '../core/archive.js';
 import { historicalSection } from '../core/historical.js';
+import { codifiedTextNoticeSchema } from '../core/codified-text.js';
 import { PART_NUMBER_PATTERN } from '../core/part-number.js';
 import {
   compareSnapshots,
