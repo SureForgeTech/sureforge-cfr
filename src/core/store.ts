@@ -1547,8 +1547,9 @@ export class Store {
   }
 
   /**
-   * One page of the provisions inside a scope, in the order the CFR prints
-   * them (a sync stores rows in document order). No query term has to match:
+   * One page of the provisions inside a scope, in the order a sync
+   * stored them, which is the document's (a citation repeated across parts
+   * sits with its first copy). No query term has to match:
    * this answers a citation that names a whole part.
    */
   listProvisions(query: SearchQuery): { rows: SectionRow[]; total: number } {

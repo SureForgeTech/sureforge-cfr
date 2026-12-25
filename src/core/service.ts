@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import {
   agencyProblem,
+  agencyReadProblem,
   normalizeCitation,
   normalizeTitledCitation,
   parseAgencyCitation,
@@ -887,13 +888,10 @@ export class CFRService {
     const scope: TitleScope = title ?? 'all';
     const now = Date.now();
     const { citation, namedPart, citedTitle, scopeNotice } = readCitedScope(query, scope);
-    // `FAR Part 15` names a scope, so the answer is that part's provisions in
-    // order. A scope or part filter the caller set against it still wins.
-    const listed =
-      namedPart !== null && scopeNotice === null && (part ?? namedPart.part) === namedPart.part;
-    const outcome = listed
-      ? this.listPart({ query, page, perPage, kind, chapter, ...namedPart })
-      : this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
+    const listing = this.listPart({ query, page, perPage, part, kind, chapter }, scope, namedPart);
+    const listed = listing !== undefined;
+    const outcome =
+      listing ?? this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
     const pins =
       citation === null || scopeNotice !== null
         ? []
@@ -918,6 +916,10 @@ export class CFRService {
 
     const freshness = this.searchFreshness(scope, hits, now);
     const coverage = searchCoverageNote(this.store, { query, scope, total }, citedTitle, citation);
+    const unlisted =
+      namedPart === null || listed || scopeNotice !== null
+        ? null
+        : `Title 48 part ${namedPart.part} has nothing to list here, so this is an ordinary keyword search`;
     const groundingTerms = grounding(listed ? [] : wordsToGround(query, scope), hits);
     return {
       query,
@@ -928,7 +930,7 @@ export class CFRService {
       hits,
       ...freshness,
       notice:
-        [agencyProblem(query), freshness.notice, coverage, scopeNotice]
+        [agencyProblem(query), unlisted, freshness.notice, coverage, scopeNotice]
           .filter(Boolean)
           .join('. ') || null,
       demo: this.demo,
@@ -988,9 +990,20 @@ export class CFRService {
     return pins;
   }
 
-  /** One page of a part's provisions, in the shape a search answers with. */
-  private listPart(query: SearchQuery & { readonly title: number }): SearchOutcome {
-    const { rows, total } = this.store.listProvisions(query);
+  /**
+   * One page of the part a query like `FAR Part 15` names. `undefined` leaves
+   * it to the ordinary search: the caller's own scope or part filter says
+   * otherwise, or the part holds nothing (`FAR Part 91` is an aviation rule).
+   */
+  private listPart(
+    query: SearchQuery,
+    scope: TitleScope,
+    named: { readonly title: number; readonly part: string } | null,
+  ): SearchOutcome | undefined {
+    if (named === null || (scope !== 'all' && scope !== named.title)) return undefined;
+    if (query.part !== undefined && query.part !== named.part) return undefined;
+    const { rows, total } = this.store.listProvisions({ ...query, ...named });
+    if (total === 0) return undefined;
     const hits = rows.map((row) => hitFromRow(row, 0));
     return { hits, total, page: query.page, perPage: query.perPage, matchMode: 'or' };
   }
@@ -1167,14 +1180,8 @@ export class CFRService {
     if (agency !== null && agency.kind === 'mismatch') {
       throw new ServiceError(agency.message, 'invalid_input');
     }
-    const problem = agencyProblem(parsed.data);
+    const problem = agencyReadProblem(parsed.data);
     if (problem !== undefined) throw new ServiceError(problem, 'invalid_input');
-    if (parseAgencyPart(parsed.data) !== null) {
-      throw new ServiceError(
-        `${parsed.data} is a whole part, and a read returns one section — search for it to list its sections`,
-        'invalid_input',
-      );
-    }
     // A body the strict grammar does not model is read the way the `48 CFR` form is.
     if (agency !== null && agency.kind === 'loose') {
       return this.readLooseSection(`${agency.title} CFR ${agency.body}`, titleInput);
@@ -1451,7 +1458,7 @@ export class CFRService {
     if (named !== undefined) return named;
     const [only, second] = this.store.storeSummary().titles;
     if (only !== undefined && second === undefined) return only;
-    const problem = citation === undefined ? undefined : agencyProblem(citation);
+    const problem = citation === undefined ? undefined : agencyReadProblem(citation);
     throw new ServiceError(problem ?? 'specify a CFR title for this operation', 'invalid_input');
   }
 

@@ -25,6 +25,7 @@ const temp = openTempStore({
     title48('15.2', '15'),
     title48('15.10', '15'),
     title48('52.204-21', '52'),
+    makeSection({ title: 14, citation: '91.113', part: '91', heading: 'Part 91 right-of-way.' }),
     title48('252.204-7012', '252', 'II'),
     title48('552.212-4', '552', 'V'),
     makeSection({ title: 38, citation: '15.2', part: '15' }),
@@ -59,7 +60,7 @@ describe('searching for a whole part', () => {
   it('lists that part of Title 48 in document order', () => {
     const result = service.search({ query: 'FAR Part 15' });
     expect(result.hits.map((hit) => hit.citation)).toEqual(['15.000', '15.2', '15.10']);
-    expect(result.hits.every((hit) => hit.title === 48 && !hit.direct)).toBe(true);
+    expect(result.hits.every((hit) => hit.title === 48 && hit.score === 0)).toBe(true);
     expect(result.total).toBe(3);
     expect(result.unmatchedTerms).toEqual([]);
     expect(citations({ query: 'dfars  part 0252.' })).toEqual(['48:252.204-7012']);
@@ -74,8 +75,15 @@ describe('searching for a whole part', () => {
   it('lets a filter the caller set win', () => {
     expect(citations({ query: 'FAR Part 15', part: '15', kind: 'section' })).toHaveLength(3);
     expect(citations({ query: 'FAR Part 15', kind: 'appendix' })).toEqual([]);
+    expect(service.search({ query: 'FAR Part 15', chapter: 'II' }).notice).toContain('to list');
     expect(citations({ query: 'FAR Part 15', part: '52' })).not.toContain('48:15.2');
     expect(service.search({ query: 'FAR Part 15', title: 38 }).notice).toContain('names Title 48');
+  });
+
+  it('searches as before for a part Title 48 does not have, and says so', () => {
+    const result = service.search({ query: 'FAR Part 91' });
+    expect(result.hits[0]).toMatchObject({ title: 14, citation: '91.113' });
+    expect(result.notice).toContain('Title 48 part 91 has nothing to list here');
   });
 
   it('says when the index does not hold Title 48', () => {
@@ -109,12 +117,13 @@ describe('a name that cannot be followed', () => {
     expect(service.search({ query: input }).hits.some((hit) => hit.direct)).toBe(false);
   });
 
-  it.each(['FAR 52.204-21', 'FAR Part 15', 'far away', 'car 3.5', 'tar 12.5 percent', '4.130'])(
-    'has nothing to say about %s',
-    (input) => {
-      expect(agencyProblem(input)).toBeUndefined();
-    },
-  );
+  it.each([
+    ...['FAR 52.204-21', 'FAR Part 15', 'far away', 'far 150 ft. visibility', 'far 100.5 miles'],
+    // A number that is not the supplement's own is another title's, or prose.
+    ...['agar 184.1115', 'car 571.208', 'car part 121', 'tar 100.5', 'GSAR 252.204-7012', '4.130'],
+  ])('has nothing to say about %s', (input) => {
+    expect(agencyProblem(input)).toBeUndefined();
+  });
 });
 
 describe('dated reads', () => {

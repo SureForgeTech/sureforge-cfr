@@ -1002,7 +1002,7 @@ components:
         perPage: { type: integer }
         total:
           type: integer
-          description: 'Size of the candidate set: every provision matching at least one query term, plus the pinned citation when the candidate set did not already hold it. The increment is identical on every page.'
+          description: 'Size of the candidate set: every provision matching at least one query term, plus the pinned citation when the candidate set did not already hold it. For a whole part (FAR Part 15), every provision listed. The increment is identical on every page.'
         matchMode:
           type: string
           enum: [and, or]
@@ -1019,7 +1019,7 @@ components:
         notice:
           {
             type: [string, 'null'],
-            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. If the search names a title that does not exist or that the index does not hold, it says so. If an all-titles search names no title, and either finds nothing or is itself a citation, and the index lacks titles, it names the titles held or absent. Null when none of these applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search, and the titles held or absent), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
+            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. If the search names a title that does not exist or that the index does not hold, it says so. If an all-titles search names no title, and either finds nothing or is itself a citation, and the index lacks titles, it names the titles held or absent. If an agency name and its part disagree (FAR 252.204-7012), the name is a supplement this tool does not read, or a whole part has nothing to list, it says that. Null when none of these applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search, and the titles held or absent), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
           }
         demo:
           {
@@ -1077,7 +1077,8 @@ components:
         part: { type: [string, 'null'] }
         path: { type: string }
         snippet: { type: string }
-        score: { type: number, description: 'bm25 — lower is better.' }
+        score:
+          { type: number, description: 'bm25 — lower is better. 0 when a whole part is listed.' }
         matches:
           type: array
           items: { type: string }

@@ -597,9 +597,11 @@ every read names the authority it answers with:
   `DFARS 215.404-71-1`, in section reads only). A search for a whole part
   (`FAR Part 15`) lists that part's provisions in document order, each with
   `score: 0` and no `matches`; a title scope or `part` filter that contradicts
-  it wins. A name whose part belongs elsewhere (`FAR 252.204-7012`), and
-  another codified supplement's name (`GSAR 552.212-4`), is refused by a read
-  and explained in a search's `notice`; neither is corrected.
+  it wins, and a part with nothing to list (`FAR Part 91`, the aviation rules)
+  gets the ordinary search and a `notice`. A name whose part belongs elsewhere
+  (`FAR 252.204-7012`), and another codified supplement's name on a part of its
+  own (`GSAR 552.212-4`), is refused by a read and explained in a search's
+  `notice`; neither is corrected.
 - **The display form names the authority**: Title 38 keeps its published form
   (`38 C.F.R. § 4.130`), every other title uses `32 CFR § 70.1`. An APPENDIX
   carries its title alongside its

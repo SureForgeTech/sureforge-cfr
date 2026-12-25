@@ -1,7 +1,7 @@
 import { fetchFullTitleXml } from './archive.js';
 import { assertIssueDate } from './diff.js';
 import {
-  agencyProblem,
+  agencyReadProblem,
   normalizeCitation,
   normalizeTitledCitation,
   findProvision,
@@ -146,7 +146,7 @@ export async function historicalSection(
   const parsed = titled ?? normalizeCitation(rawCitation);
   if (parsed === null) {
     throw new ServiceError(
-      agencyProblem(rawCitation) ??
+      agencyReadProblem(rawCitation) ??
         `not a citation: ${rawCitation} (e.g. "4.130" or "38 CFR 4.130")`,
       'invalid_input',
     );

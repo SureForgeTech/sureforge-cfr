@@ -141,12 +141,21 @@ const AGENCY_PREFIX_RE = /^(FAR|DFARS)\s+(.*)$/i;
 const AGENCY_PART_RE = /^(FAR|DFARS)\s+part\s+(\d{1,4})\.?$/i;
 
 /**
- * The other agency supplements codified in Title 48. Their names are
- * recognised only to be refused with a reason. A number from part 300 up has
- * to follow, because `CAR`, `TAR` and `JAR` are words too.
+ * The other agency supplements codified in Title 48, by chapter. A chapter
+ * holds the parts of its own hundred (GSAR, chapter 5: parts 500-599). The
+ * names are recognised only to be refused with a reason, and only on a part of
+ * their own, because `CAR 571.208` and `agar 184.1115` name other titles.
  */
-const OTHER_SUPPLEMENT_RE =
-  /^(HHSAR|AGAR|GSAR|DOSAR|AIDAR|VAAR|DEAR|DTAR|TAR|CAR|DIAR|EPAAR|FEHBAR|NFS|IAAR|NRCAR|LIFAR|SSAR|HUDAR|NSFAR|JAR|DOLAR|HSAR|EDAR) (?:clause )?§? ?(part \d{3,4}|\d{3,4}\.\d[\w-]*)/i;
+const OTHER_SUPPLEMENTS = new Map<string, number>([
+  ...Object.entries({ HHSAR: 3, AGAR: 4, GSAR: 5, DOSAR: 6, AIDAR: 7, VAAR: 8, DEAR: 9, DTAR: 10 }),
+  ...Object.entries({ TAR: 12, CAR: 13, DIAR: 14, EPAAR: 15, FEHBAR: 16, NFS: 18, IAAR: 19 }),
+  ...Object.entries({ NRCAR: 20, LIFAR: 21, SSAR: 23, HUDAR: 24, NSFAR: 25, JAR: 28, DOLAR: 29 }),
+  ...Object.entries({ HSAR: 30, EDAR: 34 }),
+]);
+const OTHER_SUPPLEMENT_RE = /^([a-z]{3,6}) (?:clause )?§? ?(part )?(\d{3,4})(\.\d[\w-]*|)/i;
+
+/** An agency name and a section number, with nothing after it. */
+const AGENCY_SECTION_RE = /^[a-z]+ (?:clause )?§? ?\d{1,4}\.\d[\w-]*$/i;
 
 /** The `clause` word a contractor writes between the name and the number. */
 const CLAUSE_WORD_RE = /^clause\s+/i;
@@ -201,20 +210,26 @@ export function parseAgencyPart(input: string): { title: number; part: string } 
 export function agencyProblem(input: string): string | undefined {
   const trimmed = collapseWhitespace(input);
   const agency = parseAgencyCitation(trimmed);
-  if (agency?.kind === 'mismatch') return agency.message;
-  const part = AGENCY_PART_RE.exec(trimmed);
-  if (part !== null) {
-    const number = Number(part[2]);
-    return partDisagreement((part[1] ?? '').toUpperCase(), number);
+  if (agency?.kind === 'mismatch') {
+    // `far 150 ft. visibility` is prose, not a citation that disagrees.
+    return AGENCY_SECTION_RE.test(stripTrailingQualifiers(trimmed)) ? agency.message : undefined;
   }
-  const other = OTHER_SUPPLEMENT_RE.exec(trimmed);
-  if (other === null) return undefined;
-  const name = (other[1] ?? '').toUpperCase();
-  const number = (other[2] ?? '').toLowerCase();
+  const part = AGENCY_PART_RE.exec(trimmed);
+  if (part !== null) return partDisagreement((part[1] ?? '').toUpperCase(), Number(part[2]));
+  const [, written = '', whole, digits = '', rest = ''] = OTHER_SUPPLEMENT_RE.exec(trimmed) ?? [];
+  const name = written.toUpperCase();
+  if (OTHER_SUPPLEMENTS.get(name) !== Math.floor(Number(digits) / 100)) return undefined;
+  if (whole === undefined && rest === '') return undefined;
   return (
-    `${name} is not a name this tool reads (only FAR and DFARS are) — ` +
-    `use the Title 48 number instead: ${number.startsWith('part') ? `Title 48 ${number}` : `48 CFR ${number}`}`
+    `${name} is not a name this tool reads (only FAR and DFARS are) — use the Title 48 number ` +
+    `instead: ${whole === undefined ? '48 CFR' : 'Title 48 part'} ${digits}${rest.toLowerCase()}`
   );
+}
+
+/** Why a read of one section cannot follow an agency name, a whole part included. */
+export function agencyReadProblem(input: string): string | undefined {
+  if (parseAgencyPart(input) === null) return agencyProblem(input);
+  return `${collapseWhitespace(input)} is a whole part, and this reads one section — search for it to list its sections`;
 }
 
 /**

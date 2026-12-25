@@ -1,4 +1,4 @@
-import { agencyProblem, normalizeTitledCitation } from '../core/citations.js';
+import { agencyReadProblem, normalizeTitledCitation } from '../core/citations.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection, type SectionRedline } from '../core/redline.js';
 import type { Logger } from '../logger.js';
@@ -29,7 +29,7 @@ export async function runRedlineCommand(
   const selected = title ?? normalizeTitledCitation(citation)?.title;
   if (selected === undefined) {
     throw new ServiceError(
-      agencyProblem(citation) ?? 'include the title in the citation or pass --title',
+      agencyReadProblem(citation) ?? 'include the title in the citation or pass --title',
       'invalid_input',
     );
   }
