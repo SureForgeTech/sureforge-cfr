@@ -123,7 +123,7 @@ src/
     part-number.ts    canonical part-number spelling for filters
     path-shape.ts     one path classification before SQLite opens it
     point-in-time.ts  the "a date is a selector, not a stamp" notice, shared by the change views
-    query.ts          the query language: tokenizer, synonyms, FTS5 fragments, stopwords
+    query.ts          the query language: tokenizer, synonyms, title-scoped readings, FTS5 fragments, stopwords
     redline.ts        per-provision line redline between two issue dates
     renderer.ts       bounded HTML section-renderer fallback for historical and redline reads
     references.ts     same-title and cross-title reference extraction
@@ -135,7 +135,7 @@ src/
     store.ts          SQLite schema, queries (FTS5), transactional rebuild
     structure.ts      browse-tree validation + browse
     sync.ts           index build pipeline
-    titles.ts         default title + title-scope helpers
+    titles.ts         default title, title-scope helpers, contractor shorthand table
     urls.ts           one account of eCFR permalink construction
     va-math.ts        38 C.F.R. § 4.25 combined ratings table calculation
     xml.ts            XML → markdown/text renderer + section extractor
@@ -495,8 +495,10 @@ contract) and reports `or`, the only candidate tier.
 **The order of the hits** (this exact order):
 
 1. **the heading-phrase key** DESC — a hit whose HEADING carries the
-   query's CONTENT terms as a phrase (or the corpus phrase a synonym stands
-   for) outranks the body-only hits. The delivery log's §13 row 4 promises that
+   query's CONTENT terms as a phrase (or the phrase a curated expansion
+   stands for — the claims synonym in a Title 38 search, the contractor
+   phrase in a title that owns the word) outranks the body-only hits. The
+   delivery log's §13 row 4 promises that
    "citation/heading matches outrank body-only hits", and the bm25 column
    weights (citation 10, heading 5, text 1) do NOT deliver it: bm25 weighs
    term frequency WITHIN a column, so a section whose body repeats the
@@ -580,9 +582,27 @@ every read names the authority it answers with:
   clinical mapping (`--semantic` / `semantic=1`) are Title 38 language, so
   they apply only to a Title 38 search (`title=38`). In any
   other title, and in `title=all` (including an omitted title), every word is searched as written —
-  `dic` in Title 12 is not "dependency and indemnity compensation" — and a
+  `dic` in Title 12 is not "dependency and indemnity compensation" — except the
+  contractor shorthand below, which is scoped by title. A
   `semantic` request there runs without the mapping (the CLI says so in
-  `notice`). The FTS query, each hit's `matches` and the
+  `notice`). The CONTRACTOR shorthand is the one table scoped by TITLE
+  instead of by language: `cui` expands to "controlled unclassified
+  information" in Titles 2, 32 and 48, and `cmmc`, `sprs` and `fci` in
+  Titles 32 and 48 (eCFR search counts of 2026-12-21, sections containing
+  the phrase: "controlled unclassified information" — 2, 40 and 45 in
+  Titles 2, 32 and 48; "cybersecurity maturity model certification" — 25
+  and 11 in Titles 32 and 48; "supplier performance risk system" — 3 and
+  22; "federal contract information" — 2 and 10; the other three phrases
+  occur in no Title 2 section). The set is curated, not derived from the
+  corpus: "controlled unclassified information" also occurs in a handful
+  of sections of other titles, and the abbreviation is not expanded there.
+  Title 2 is in the `cui` entry on purpose — its regulations write the
+  phrase out and never the acronym (eCFR Title 2 XML of 2026-12-22) — so
+  a contractor searching that title for "cui" still finds them. The
+  abbreviation still matches itself, exactly as `ptsd` does. Everywhere
+  else — another title, `title=all`, an omitted title, and Title 38 itself,
+  whose results do not change — the word is searched as written, and a
+  quoted span is never expanded. The FTS query, each hit's `matches` and the
   `matchedTerms`/`unmatchedTerms` split all read the query under the same
   scope. A citation that names its title pins only
   that title’s provision when it is in scope. When it names a title outside the
@@ -658,7 +678,7 @@ the returned dated URL and issue date. The claim-evaluation prompt uses
 the historical read and its returned URL for date-sensitive questions,
 and reports when the requested version cannot be verified.
 
-1. `search_regulations(query, page?, per_page?, part?, kind?, chapter?, title?)` → ranked hits with citations, snippets, bm25 scores and the query terms visible in each hit (`matches`). `title` is a CFR title number or `all` (every stored title, each hit labeled with its own title); without it the search runs across all indexed titles, and the per-title filters (`part`, `kind`, `chapter`) keep working inside the selected title. A `part` filter is a part NUMBER, so `04` names part 4: the filter is read in the canonical spelling the index holds, and a filter spelled with leading zeros finds the same provisions. A query that _is_ a citation (`4.130`, `38 CFR 4.16`, `§ 3.350(a)`) pins that exact section as the first hit (page 1 only; totals include the pin on every page); quoted spans search as exact phrases; curated claims acronyms (ptsd, tdiu, smc, mst, dic, tbi, hlr, bva, nsc) expand to their regulatory phrases in a Title 38 search only (another title, or `all`, searches the words as written); every response carries the `indexIssueDate`/`indexStale`/`notice` freshness envelope and the `demo` flag (true when the text behind the response is `serve --demo` material — abbreviated curated excerpts, not complete regulatory text; always present, false on a live index, so absence is never the signal), the `matchedTerms`/`unmatchedTerms` grounding split (the query's content terms the returned hits answered and did not answer — a statement about the RESULTS, never about what Title 38 covers; for a quoted phrase "answered" means its words occur in a hit's text in that order and contiguously, under the search's own token boundaries and prefix rules), and every hit carries `title` (the CFR title it belongs to) + `citationDisplay` + `sourceUrl` (the CURRENT eCFR text) + `sourceUrlAtIndexDate` (the same provision at the index issue date — the URL that proves which revision the text was read at) + `sourceUrlGap` (null unless no exact official link exists for this record — see **Part-scoped records and the verification gap**) + `partTitle` (the part's title from that title's structure tree, without the "Part N—" prefix; null when unknown).
+1. `search_regulations(query, page?, per_page?, part?, kind?, chapter?, title?)` → ranked hits with citations, snippets, bm25 scores and the query terms visible in each hit (`matches`). `title` is a CFR title number or `all` (every stored title, each hit labeled with its own title); without it the search runs across all indexed titles, and the per-title filters (`part`, `kind`, `chapter`) keep working inside the selected title. A `part` filter is a part NUMBER, so `04` names part 4: the filter is read in the canonical spelling the index holds, and a filter spelled with leading zeros finds the same provisions. A query that _is_ a citation (`4.130`, `38 CFR 4.16`, `§ 3.350(a)`) pins that exact section as the first hit (page 1 only; totals include the pin on every page); quoted spans search as exact phrases; curated claims acronyms (ptsd, tdiu, smc, mst, dic, tbi, hlr, bva, nsc) expand to their regulatory phrases in a Title 38 search only, and the contractor acronyms (cui, cmmc, sprs, fci) expand in the titles that own them — Titles 2, 32 and 48 for `cui`, Titles 32 and 48 for the other three; every other title, and `all`, searches the words as written; every response carries the `indexIssueDate`/`indexStale`/`notice` freshness envelope and the `demo` flag (true when the text behind the response is `serve --demo` material — abbreviated curated excerpts, not complete regulatory text; always present, false on a live index, so absence is never the signal), the `matchedTerms`/`unmatchedTerms` grounding split (the query's content terms the returned hits answered and did not answer — a statement about the RESULTS, never about what Title 38 covers; for a quoted phrase "answered" means its words occur in a hit's text in that order and contiguously, under the search's own token boundaries and prefix rules), and every hit carries `title` (the CFR title it belongs to) + `citationDisplay` + `sourceUrl` (the CURRENT eCFR text) + `sourceUrlAtIndexDate` (the same provision at the index issue date — the URL that proves which revision the text was read at) + `sourceUrlGap` (null unless no exact official link exists for this record — see **Part-scoped records and the verification gap**) + `partTitle` (the part's title from that title's structure tree, without the "Part N—" prefix; null when unknown).
 
 2. `get_section(citation, title?)` → accepts `4.125`, `§ 4.125`, `38 CFR 4.125` and the dotted legal form the product itself displays (`38 C.F.R. § 4.125` — a pasted citation must resolve to the provision it was copied from; P1-03); the part-scoped form it displays for a disambiguated record (`38 C.F.R. § 4.125 (part 4)`), which reads back to that record and not to a sibling; `title` names the CFR title to read within, and a bare citation must identify exactly one indexed provision; returns markdown text, heading, path, issue date, the `title` the provision belongs to, eCFR source URL, the `demo` flag (true when the provision text is `serve --demo` material — an abbreviated curated excerpt, not the complete regulatory text; always present, false on a live index), and `references[]` (every `§` or same-title `N CFR` cross-cite in the text with an availability flag scoped to the provision's own title), `crossReferences[]` (explicit cross-title citations with local availability, part-scoped candidates and the official eCFR URL), `citedBy[]` (sorted inbound citing citations), and `statutoryAuthority[]` (U.S. Code citations from section/subpart/part authority notes, most specific scope first and deduped, with OLRC permalinks where supported; issue #399). Also returns `citationSupport` — Structural Citation Support diagnostics (distinct citing sections within the provision's title overall / same part / same part AND subject group; self-citations excluded, repeated references from one citing section counted once, missing or empty part/subject_group counting toward the total only); the vector is diagnostic output only and never affects search ranking or candidate sets. The body is bounded at **100 000 characters** (`PROVISION_TEXT_CAP`, the MCP wire's cap — the HTTP API and the export serve the whole corpus on purpose) and a body that was cut reports `truncated: true`; the cut text is incomplete. A miss can list citing sections and includes an eCFR verification link when the authority is known. Stale-index notices also give the eCFR point-in-time URL form (`/on/<date>/title-<title>/section-<citation>`) for date-of-claim/CUE analysis. The notice fills in the title for a section read or single-title search.
 3. `browse_title38(title?, subtitle?, subchapter?, chapter?, part?, subpart?, subject_group?)` → structure children at that level. Its `part` is the STRUCTURE identifier. A part written as one to four digits is read in the canonical spelling the tree holds, so `04` names part 4 (the same rule `search_regulations` and `compare_snapshots` follow); a longer numeric identifier (`00004`, which the part-number rule does not rewrite) and any non-numeric identifier (`8a`, `81-199`) are taken as typed. The shared core browse additionally accepts optional `subtitle`/`subchapter` levels above `chapter` (present in Titles 12/15/29/32/40/45/48/49 trees) and a `title` selecting its stored structure tree. The legacy MCP tool selects Title 38 when title is omitted. HTTP requires a title unless only one is indexed.

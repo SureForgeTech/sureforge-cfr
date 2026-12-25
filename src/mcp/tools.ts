@@ -581,7 +581,7 @@ export function registerTools(
         'words it does not use; `total` counts those candidates (plus the pinned citation when ' +
         'the candidate set did not already hold it). ' +
         "The hits are ordered by: (1) a hit whose HEADING carries the query's content terms as a " +
-        'phrase (or the corpus phrase a synonym stands for), (2) a hit matching EVERY query term ' +
+        'phrase (or the phrase a curated expansion stands for), (2) a hit matching EVERY query term ' +
         'ahead of one matching only some, (3) bm25, lower is better. ' +
         'Use `part` to scope results to a single CFR part (e.g. "4" for ratings, "17" for prosthetics), ' +
         '`kind` to restrict results to one provision kind ("section" or "appendix"), and ' +
