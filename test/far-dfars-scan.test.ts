@@ -63,6 +63,7 @@ describe('the name a contractor writes, and the prose that is not one', () => {
     ['FAR:\n15.101', []],
     ['FAR: 9.5-10 hours', []],
     ['comply with the FAR and perform the following tasks:\n3.2-1 Submit', []],
+    ['as required by the FAR\n1. 3.2-1 Submit\n2. 3.2-2 Deliver', []],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
   });
@@ -132,6 +133,11 @@ describe('a list that a title does not end', () => {
     ['FAR:\n| 1 | 52.204-21 |\n| 2 | 52.212-5 |', ['52.204-21', '52.212-5']],
     ['FAR:\n| ' + 'a'.repeat(197) + ' ' + ', '.repeat(60) + '52.204-21 Title', []],
     ['FAR:\nDFARS:\n52.204-21', []],
+    ['FAR 52.204-21 T\n| DFARS | 52.204-9 |', ['52.204-21']],
+    ['| FAR | 52.204-21 | Basic |\n| 32 CFR | 70.1-2 | a |', ['52.204-21']],
+    ['FAR 52.204-21 T\n| 48 CFR | 9.5-1 |', ['52.204-21']],
+    ['(FAR Clauses:\n1) 52.204-21', []],
+    ['FAR 52.204-21 ' + 'x'.repeat(194) + '\n52.212-5 T', ['52.204-21', '52.212-5']],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
   });
@@ -234,42 +240,29 @@ describe('a text with many citations', () => {
     const report = verifyCitationsInStore(temp.store, many);
     expect(report.summary.truncated).toBe(true);
     expect(report.citations.map((entry) => entry.status)).toEqual(Array(100).fill('mismatch'));
-    const unit = 'FAR § 52.204-21, ';
-    const hostile = unit.repeat(Math.floor(200_000 / unit.length)).padEnd(200_000, ' ');
-    expect(hostile).toHaveLength(200_000);
-    expect(verifyCitationsInStore(temp.store, hostile).citations).toHaveLength(1);
-    const repeated = '(FAR) 1.1, '.repeat(16_666).padEnd(200_000, ' ');
-    expect(verifyCitationsInStore(temp.store, repeated).citations).toHaveLength(1);
-    const parenUnit = '(FAR 1.1-1), 1.1-1, ';
-    const hostileParen = parenUnit
-      .repeat(Math.floor(200_000 / parenUnit.length))
-      .padEnd(200_000, ' ');
-    expect(hostileParen).toHaveLength(200_000);
-    expect(verifyCitationsInStore(temp.store, hostileParen).citations).toHaveLength(1);
-    const layoutUnit = '(FAR 1.1-1) 1) | FAR: ';
-    const hostileLayout = layoutUnit
-      .repeat(Math.floor(200_000 / layoutUnit.length))
-      .padEnd(200_000, ' ');
-    expect(hostileLayout).toHaveLength(200_000);
-    expect(verifyCitationsInStore(temp.store, hostileLayout).citations).toHaveLength(1);
-    const enclosingUnit = '(FAR 52.204-21\n4) and 52.212-5\n';
-    const hostileEnclosing = enclosingUnit
-      .repeat(Math.floor(200_000 / enclosingUnit.length))
-      .padEnd(200_000, ' ');
-    expect(hostileEnclosing).toHaveLength(200_000);
-    expect(verifyCitationsInStore(temp.store, hostileEnclosing).citations).toHaveLength(1);
     const titledUnit =
       'FAR 52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021) ' +
       'prose '.repeat(25) +
       '\n(a) ';
-    const titled = titledUnit.repeat(Math.floor(200_000 / titledUnit.length)).padEnd(200_000, ' ');
-    expect(titled).toHaveLength(200_000);
-    expect(verifyCitationsInStore(temp.store, titled).citations).toHaveLength(1);
-    for (const unit of ['FAR:\n', 'FAR:\r\n', 'DFARS Clauses:\n']) {
-      const repeatedName = unit.repeat(Math.floor(200_000 / unit.length)).padEnd(200_000, ' ');
-      expect(repeatedName).toHaveLength(200_000);
-      expect(verifyCitationsInStore(temp.store, repeatedName).citations).toHaveLength(0);
+    const shapes: Array<[string, number]> = [
+      ['FAR § 52.204-21, ', 1],
+      ['(FAR 1.1-1), 1.1-1, ', 1],
+      ['(FAR 1.1-1) 1) | FAR: ', 1],
+      ['(FAR 52.204-21\n4) and 52.212-5\n', 1],
+      [titledUnit, 1],
+      ['FAR:\n', 0],
+      ['FAR:\r\n', 0],
+      ['DFARS Clauses:\n', 0],
+      [' | 1 | FAR | 52.204-21 | Basic Safeguarding | NOV 2021 |\n', 0],
+      ['(FAR\n1) 52.212-5 Title\n', 0],
+    ];
+    for (const [unit, count] of shapes) {
+      const hostile = unit.repeat(Math.floor(200_000 / unit.length)).padEnd(200_000, ' ');
+      expect(hostile).toHaveLength(200_000);
+      expect(verifyCitationsInStore(temp.store, hostile).citations).toHaveLength(count);
     }
+    const repeated = '(FAR) 1.1, '.repeat(16_666).padEnd(200_000, ' ');
+    expect(verifyCitationsInStore(temp.store, repeated).citations).toHaveLength(1);
   });
 });
 

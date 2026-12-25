@@ -54,7 +54,6 @@ const AGENCY_PAREN_BLANK_RE =
 const AGENCY_HEADING_WORD_RE = /^(?:clauses?|provisions?|and|or|far|dfars|required)$/;
 /** The name that starts a list of its own: the layout must not reach across it. */
 const AGENCY_SHORT_NAME_RE = /\b(?:FAR|DFARS)\b/y;
-/** The enumerator a layout may hide before its first number. */
 const AGENCY_LAYOUT_ENUM_RE = new RegExp(AGENCY_LAYOUT_ENUMERATOR, 'iy');
 /** The `)` an enumerator carries at the start of a line: it closes no group. */
 const AGENCY_ENUM_CLOSE_RE = /(?<=\n)[ \t]*(?:\d{1,2}|[a-z])\)[ \t]*/g;
@@ -291,32 +290,27 @@ function isNovelAnchor(text: string, at: number, anchorText: string, enumAt?: nu
   return !/\([a-z0-9]{1,2}\)$/.test(text.slice(Math.max(0, pos - 4), pos + 1));
 }
 
-/** The cell of a table row that opens with a number: `| 2 | 52.212-5 |`. */
-function tableNumberCell(scan: string, at: number): number {
+/** The number an anchor reaches: the one in the text, or the one a table cell holds. */
+function anchorNumber(text: string, scan: string, at: number, off: number): RegExpExecArray | null {
+  // The number at the anchor is read from the full text: it may end past the window.
+  AGENCY_NUMBER_RE.lastIndex = off + at;
+  const direct = AGENCY_NUMBER_RE.exec(text);
+  if (direct !== null) {
+    // Its index is relative to the window the list reads.
+    direct.index -= off;
+    return direct;
+  }
   const lineEnd = scan.indexOf('\n', at);
   const end = lineEnd < 0 ? scan.length : lineEnd;
-  let pos = at;
-  while (pos < end) {
-    const bar = scan.indexOf('|', pos);
-    if (bar < 0) return -1;
+  let bar = scan.indexOf('|', at);
+  while (bar >= 0 && bar < end) {
     const cell = skipTableCell(scan, bar, end);
     AGENCY_NUMBER_RE.lastIndex = cell.end;
-    if (AGENCY_NUMBER_RE.test(scan)) return cell.end;
-    pos = cell.end;
+    const base = AGENCY_NUMBER_RE.exec(scan);
+    if (base !== null) return base;
+    bar = scan.indexOf('|', cell.end);
   }
-  return -1;
-}
-
-/** The number an anchor reaches: the one in the text, or the one a table cell holds. */
-function anchorNumber(scan: string, at: number): RegExpExecArray | null {
-  AGENCY_NUMBER_RE.lastIndex = at;
-  const base = AGENCY_NUMBER_RE.exec(scan);
-  if (base !== null) return base;
-  // A table row may keep its number in a later cell.
-  const cell = tableNumberCell(scan, at);
-  if (cell < 0) return null;
-  AGENCY_NUMBER_RE.lastIndex = cell;
-  return AGENCY_NUMBER_RE.exec(scan);
+  return null;
 }
 
 /** The next item of a list whose title ended it: the first hyphenated number it reaches. */
@@ -324,14 +318,13 @@ function readItem(text: string, name: string, lastEnd: number, depth: number): A
   if (lastEnd < 0) return null;
   const window = text.slice(lastEnd, lastEnd + CONTINUATION_WINDOW);
   const [scan, enumAt] = scanWindow(window, depth);
-  // The list ends inside the window at the next name or CFR citation.
   const stops = [AGENCY_STOPPER_RE.exec(scan)?.index, AGENCY_CFR_STOP_RE.exec(scan)?.index];
   const stopper = Math.min(...stops.map((index) => index ?? Infinity));
   AGENCY_ANCHOR_RE.lastIndex = 0;
   let anchor: RegExpExecArray | null;
   while ((anchor = AGENCY_ANCHOR_RE.exec(scan)) !== null) {
     const at = anchor.index + anchor[0].length;
-    const base = anchorNumber(scan, at);
+    const base = anchorNumber(text, scan, at, lastEnd);
     if (base === null) continue;
     const start = lastEnd + base.index;
     // A number with a suffix carries a dash after its base; one without has none.
@@ -352,7 +345,8 @@ function readItem(text: string, name: string, lastEnd: number, depth: number): A
       if (bridged === null || !bridged.number.includes('-')) continue;
       candidate = bridged;
     }
-    if (stopper < at) return null;
+    // The list ends at the next name or citation: the number must sit before it.
+    if (stopper < base.index) return null;
     // Only the anchor that claimed it bounds the list: a skip does not.
     return { ...candidate, bounded: anchorNovel };
   }
@@ -362,14 +356,19 @@ function readItem(text: string, name: string, lastEnd: number, depth: number): A
 /** One token of the layout that hides a list's first number. */
 type LayoutSkip = { readonly end: number; readonly lineStart: boolean };
 
-/** Whether a line names the list that starts under it. */
-function isHeadingLine(line: string, next: string): boolean {
-  if (/\d/.test(line)) return false;
+/** The end of the heading line at `at`, or `at` itself: the words it holds name a list. */
+function headingAt(text: string, at: number, limit: number): number {
+  const window = text.slice(at, limit);
+  const cut = window.indexOf('\n');
+  if (cut < 0) return at;
+  const line = window.slice(0, cut);
+  if (/\d/.test(line)) return at;
   const colon = line.indexOf(':');
   const head = colon >= 0 ? line.slice(0, colon) : line;
   const words = head.toLowerCase().match(/[a-z]+/g) ?? [];
-  if (words.length === 0 || !words.every((word) => AGENCY_HEADING_WORD_RE.test(word))) return false;
-  return colon >= 0 || next.trimStart().startsWith('|');
+  if (words.length === 0 || !words.every((word) => AGENCY_HEADING_WORD_RE.test(word))) return at;
+  const next = window.slice(cut + 1);
+  return colon >= 0 || next.trimStart().startsWith('|') ? at + cut + 1 : at;
 }
 
 /** The table cell the layout passes over: the cell that opens with a number ends it. */
@@ -382,17 +381,13 @@ function skipTableCell(text: string, at: number, limit: number): LayoutSkip {
   return { end: close >= 0 ? start + close : limit, lineStart: gap.includes('\n') };
 }
 
-/** The token that hides a list's first number: a heading, a cell, a bullet, an enumerator. */
+/** The token that hides a list's first number: a heading, a cell, a bullet or a note. */
 function skipLayoutToken(text: string, at: number, lineStart: boolean, limit: number): LayoutSkip {
   const gap = gapAt(text, at);
   if (gap.length > 0) return { end: at + gap.length, lineStart: gap.includes('\n') };
   if (lineStart) {
-    const window = text.slice(at, limit);
-    const lineEnd = window.indexOf('\n');
-    const line = window.slice(0, lineEnd);
-    if (lineEnd >= 0 && isHeadingLine(line, window.slice(lineEnd + 1))) {
-      return { end: at + lineEnd + 1, lineStart: true };
-    }
+    const head = headingAt(text, at, limit);
+    if (head !== at) return { end: head, lineStart: true };
   }
   if (text.charAt(at) === '|') return skipTableCell(text, at, limit);
   AGENCY_BULLET_RE.lastIndex = at;
@@ -400,21 +395,31 @@ function skipLayoutToken(text: string, at: number, lineStart: boolean, limit: nu
   if (bullet !== null) return { end: at + bullet[0].length, lineStart: false };
   const afterParens = skipParens(text, at);
   if (afterParens !== at) return { end: afterParens, lineStart: false };
-  AGENCY_LAYOUT_ENUM_RE.lastIndex = at;
-  const enumerator = AGENCY_LAYOUT_ENUM_RE.exec(text);
-  if (enumerator !== null) return { end: at + enumerator[0].length, lineStart: false };
   return { end: at, lineStart };
 }
 
 /** The place a list's first number may sit: past the words the layout puts in front. */
-function skipLayoutPrefix(text: string, at: number): number {
+function skipLayoutPrefix(text: string, at: number, depths: Int32Array): number {
+  const depth = depths[at] ?? 0;
   const limit = Math.min(text.length, at + CONTINUATION_WINDOW);
   let pos = at;
   let lineStart = true;
   for (;;) {
     if (pos >= limit) break;
+    // The paren that encloses the name closes: the layout stops there.
+    if (text.charAt(pos) === ')' && depths[pos] === depth) break;
     AGENCY_SHORT_NAME_RE.lastIndex = pos;
     if (AGENCY_SHORT_NAME_RE.test(text)) break;
+    // An enumerator: `1. ` or `1) `.
+    AGENCY_LAYOUT_ENUM_RE.lastIndex = pos;
+    const enumerator = AGENCY_LAYOUT_ENUM_RE.exec(text);
+    if (enumerator !== null) {
+      // An enumerator close that ends the paren of the name stops the layout.
+      const close = enumerator.index + enumerator[0].indexOf(')');
+      const ends = close > enumerator.index && depth > 0 && depths[close] === depth;
+      pos += ends ? close : enumerator[0].length;
+      continue;
+    }
     const skipped = skipLayoutToken(text, pos, lineStart, limit);
     if (skipped.end === pos) break;
     pos = skipped.end;
@@ -435,8 +440,9 @@ function readLayoutFirst(
   name: string,
   at: number,
   heading: boolean,
+  depths: Int32Array,
 ): AgencyNum | null {
-  const pos = skipLayoutPrefix(text, at);
+  const pos = skipLayoutPrefix(text, at, depths);
   // A heading names its own list: its number must sit on a later line.
   if (heading && !text.slice(at, pos).includes('\n')) return null;
   const item = readAgencyItem(text, pos, true, false);
@@ -454,22 +460,26 @@ function collectAgencyList(
   pos: number,
   heading: boolean,
   depths: Int32Array,
+  claimed: Set<number>,
+  layout: boolean,
 ): [PositionedItem[], number] {
   const matches: PositionedItem[] = [];
   let end = -1;
   let lastEnd = -1;
   let soft = false;
-  let directOk = true;
+  // A heading names its own list: only the layout may give it a number.
+  let directOk = !heading;
   let bounded = false;
   for (;;) {
     const first = end < 0;
     // The next item is the direct read, the window, or a layout's first number.
     let item: AgencyNum | null = null;
-    // A heading names its own list: only the layout may give it a number.
-    if (directOk && !(heading && first)) item = readAgencyItem(text, pos, first, soft);
+    if (directOk) item = readAgencyItem(text, pos, first, soft);
     item = item ?? readItem(text, name, lastEnd, depths[Math.max(lastEnd, 0)] ?? 0);
-    item = item ?? (first ? readLayoutFirst(text, name, pos, heading) : null);
-    if (item === null) break;
+    item = item ?? (first && layout ? readLayoutFirst(text, name, pos, heading, depths) : null);
+    // Each number in the text belongs to one list only.
+    if (item === null || claimed.has(item.numberEnd)) break;
+    claimed.add(item.numberEnd);
     const parsed = agencyItem(name, item.number);
     if (parsed !== null) matches.push({ pos: item.numberEnd - item.number.length, item: parsed });
     if (end < 0) end = item.numberEnd;
@@ -484,6 +494,21 @@ function collectAgencyList(
   return [matches, end];
 }
 
+/** Whether a name heads a list: it begins its line, or its line names one. */
+function headsList(text: string, at: number): boolean {
+  // The spaces before the name reach the start of its line, or of its cell.
+  let pos = at;
+  while (pos > 0 && (text.charAt(pos - 1) === ' ' || text.charAt(pos - 1) === '\t')) pos -= 1;
+  if (pos > 0 && text.charAt(pos - 1) === '|') pos -= 1;
+  if (pos === 0 || text.charAt(pos - 1) === '\n') return true;
+  // Its line names a list: the line prefix and the line itself are bounded.
+  const before = text.slice(Math.max(0, pos - 200), pos);
+  const cut = before.lastIndexOf('\n');
+  if (cut < 0 && before.length === 200) return false;
+  const line = cut < 0 ? pos - before.length : pos - before.length + cut + 1;
+  return headingAt(text, line, line + 200) !== line;
+}
+
 function collectAgencyCitations(text: string): {
   readonly spans: Array<{ start: number; end: number }>;
   readonly matches: PositionedItem[];
@@ -491,6 +516,7 @@ function collectAgencyCitations(text: string): {
   const spans: Array<{ start: number; end: number }> = [];
   const matches: PositionedItem[] = [];
   const depths = parenDepths(text);
+  const claimed = new Set<number>();
   AGENCY_NAME_RE.lastIndex = 0;
   let nameMatch: RegExpExecArray | null;
   while ((nameMatch = AGENCY_NAME_RE.exec(text)) !== null) {
@@ -504,7 +530,8 @@ function collectAgencyCitations(text: string): {
     AGENCY_SIGN_RE.lastIndex = pos;
     const sign = AGENCY_SIGN_RE.exec(text);
     if (sign !== null) pos = sign.index + sign[0].length;
-    const [list, end] = collectAgencyList(text, name, pos, heading, depths);
+    const layout = headsList(text, nameMatch.index);
+    const [list, end] = collectAgencyList(text, name, pos, heading, depths, claimed, layout);
     if (end < 0) continue;
     for (const item of list) matches.push(item);
     // A name with a sign covers the sign alone: what follows it is its own.
