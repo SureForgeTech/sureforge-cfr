@@ -29,12 +29,21 @@ export interface RequestOptions {
   /** Follow only same-origin enhanced-renderer redirects. */
   redirect?: 'same-origin-renderer';
   maxBytes?: number;
+  /**
+   * For a request a person is waiting on: how long, in milliseconds, all the
+   * attempts that get NO ANSWER may take together. A failure in the first
+   * third of it is tried again, inside what is left; a later one is final, so
+   * an unreachable eCFR is reported instead of being waited for once per
+   * attempt. An answer, a 5xx included, keeps the usual retries and timeout.
+   */
+  noAnswerBudgetMs?: number;
 }
 
 /**
  * How an upstream request failed.
  *
- * - `transport` — no answer at all: the request never reached eCFR.
+ * - `transport` — no answer: the connection failed or broke.
+ * - `timeout` — no complete answer inside the time allowed.
  * - `status` — eCFR answered and refused.
  * - `parse` — eCFR answered, but the body was not what was expected.
  * - `size` — eCFR answered, but the body was over the cap.
@@ -45,7 +54,7 @@ export interface RequestOptions {
  * telling them to check it sends them after the wrong thing. A body over
  * the cap is not a success either, even though it carries a status.
  */
-export type HttpFailureKind = 'transport' | 'status' | 'parse' | 'size';
+export type HttpFailureKind = 'transport' | 'timeout' | 'status' | 'parse' | 'size';
 
 /** HTTP failure with a sanitized, log-safe message. */
 export class HttpError extends Error {
@@ -66,6 +75,25 @@ export class HttpError extends Error {
   }
 }
 
+/** True when eCFR gave no usable answer: not reached, or not in time. */
+function isNoAnswer(error: unknown): error is HttpError {
+  return error instanceof HttpError && (error.kind === 'transport' || error.kind === 'timeout');
+}
+
+/**
+ * What to tell a client whose request needed eCFR and got no answer from it,
+ * or null for any other failure. One wording for the HTTP API and the MCP
+ * tools; it names no address and carries nothing of the raw error.
+ */
+export function noAnswerMessage(error: unknown): string | null {
+  if (!isNoAnswer(error)) return null;
+  const what = error.kind === 'timeout' ? 'did not answer in time' : 'could not be reached';
+  return (
+    `eCFR ${what}. This request reads dated text from eCFR, so it needs an internet connection: ` +
+    'check it and try again. Searches and section reads from the local index work without one.'
+  );
+}
+
 const DEFAULT_TIMEOUT_MS = 15_000;
 const DEFAULT_MAX_BYTES = 50 * 1024 * 1024;
 const DEFAULT_RETRIES = 2;
@@ -79,6 +107,20 @@ function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
+}
+
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+}
+
+/** A failure below HTTP — before the answer, or while its body arrived. */
+function noAnswerError(error: unknown, pathname: string): HttpError {
+  return new HttpError(
+    `request failed for ${pathname}: ${errorMessage(error)}`,
+    pathname,
+    undefined,
+    isTimeout(error) ? 'timeout' : 'transport',
+  );
 }
 
 function errorMessage(error: unknown): string {
@@ -149,14 +191,27 @@ async function readErrorSnippet(response: Response): Promise<string> {
 
 /** Retry only transient failures: network errors, timeouts, 429 and 5xx. */
 function isRetryable(error: unknown): boolean {
-  if (error instanceof HttpError) {
-    // No answer at all is worth another try. A body that was not JSON and
-    // a body over the cap are not: the same answer will arrive again.
-    if (error.kind === 'transport') return true;
-    if (error.kind === 'parse' || error.kind === 'size') return false;
-    return error.status !== undefined && (error.status >= 500 || error.status === 429);
-  }
-  return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+  // No answer at all is worth another try. A body that was not JSON and
+  // a body over the cap are not: the same answer will arrive again.
+  if (isNoAnswer(error)) return true;
+  if (!(error instanceof HttpError) || error.kind !== 'status') return false;
+  return error.status !== undefined && (error.status >= 500 || error.status === 429);
+}
+
+/**
+ * How long the next attempt may take, or null when there should be none: see
+ * {@link RequestOptions.noAnswerBudgetMs}.
+ */
+function nextAttemptMs(
+  error: unknown,
+  timeoutMs: number,
+  budgetMs: number | undefined,
+  startedAt: number,
+  delayMs: number,
+): number | null {
+  if (budgetMs === undefined || !isNoAnswer(error)) return timeoutMs;
+  const spentMs = Date.now() - startedAt;
+  return spentMs >= budgetMs / 3 ? null : Math.min(timeoutMs, budgetMs - spentMs - delayMs);
 }
 
 function rendererRedirectTarget(
@@ -204,7 +259,7 @@ async function requestResponse(
       },
     });
   } catch (error) {
-    throw new HttpError(`request failed for ${pathname}: ${errorMessage(error)}`, pathname);
+    throw noAnswerError(error, pathname);
   }
 }
 
@@ -223,7 +278,13 @@ async function successfulBody(
       'size',
     );
   }
-  return readBodyCapped(response, maxBytes, pathname);
+  try {
+    return await readBodyCapped(response, maxBytes, pathname);
+  } catch (error) {
+    // The answer began and then stopped: the deadline passed, or the
+    // connection broke. Left raw, neither would read as an eCFR failure.
+    throw error instanceof HttpError ? error : noAnswerError(error, pathname);
+  }
 }
 
 export class HttpClient {
@@ -248,14 +309,20 @@ export class HttpClient {
     const retryDelayMs = this.options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
     const sleep = this.options.sleep ?? defaultSleep;
 
+    const startedAt = Date.now();
+    let attemptMs = Math.min(timeoutMs, opts.noAnswerBudgetMs ?? timeoutMs);
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
-        return await this.fetchOnce(url, timeoutMs, opts.headers, opts.redirect, opts.maxBytes);
+        return await this.fetchOnce(url, attemptMs, opts.headers, opts.redirect, opts.maxBytes);
       } catch (error) {
         lastError = error;
         if (attempt === attempts || !isRetryable(error)) break;
-        await sleep(retryDelayMs * attempt);
+        const delayMs = retryDelayMs * attempt;
+        const nextMs = nextAttemptMs(error, timeoutMs, opts.noAnswerBudgetMs, startedAt, delayMs);
+        if (nextMs === null) break;
+        attemptMs = nextMs;
+        await sleep(delayMs);
       }
     }
     throw lastError instanceof Error
@@ -297,7 +364,12 @@ export class HttpClient {
     for (let hop = 0; ; hop += 1) {
       const remainingMs = deadline - Date.now();
       if (remainingMs <= 0) {
-        throw new HttpError(`request timed out for ${url.pathname}`, url.pathname);
+        throw new HttpError(
+          `request timed out for ${url.pathname}`,
+          url.pathname,
+          undefined,
+          'timeout',
+        );
       }
       const response = await requestResponse(
         fetchFn,

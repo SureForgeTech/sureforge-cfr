@@ -35,6 +35,7 @@ export interface UpstreamFailure {
  */
 function reasonFor(error: HttpError): string {
   if (error.kind === 'transport') return 'eCFR could not be reached';
+  if (error.kind === 'timeout') return 'eCFR did not answer in time';
   if (error.kind === 'parse') return 'eCFR answered, but not with valid JSON';
   if (error.kind === 'size') return 'eCFR answered, but the response was too large';
   if (error.status === undefined) return 'eCFR answered';
@@ -63,7 +64,9 @@ function reasonFor(error: HttpError): string {
  * - an answer over the cap: nothing the reader does changes it.
  */
 function adviceFor(error: HttpError): string {
-  if (error.kind === 'transport') return 'Check your network connection and try again.';
+  if (error.kind === 'transport' || error.kind === 'timeout') {
+    return 'Check your network connection and try again.';
+  }
   if (error.kind === 'parse') return 'Try again in a moment.';
   if (error.kind === 'size') return '';
   if (error.status !== undefined && error.status >= 500) {

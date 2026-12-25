@@ -281,6 +281,9 @@ export async function fetchSectionRendererFallback(
   fullTitleError: unknown,
 ): Promise<RawSection | null> {
   if (!(fullTitleError instanceof HttpError)) throw fullTitleError;
+  // The renderer is the same host. When the connection itself failed, asking
+  // it too only makes the reader wait longer for the same answer.
+  if (fullTitleError.kind === 'transport') throw fullTitleError;
   try {
     const html = await ecfr.getSectionRenderer(date, title, citation);
     return parseSectionRenderer(html, citation, title);

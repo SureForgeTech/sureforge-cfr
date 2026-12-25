@@ -564,8 +564,10 @@ snapshots and never contacts eCFR), while `get_section_at`, `diff_issues` and
 `redline` fetch from eCFR on demand (a point-in-time revision, or two issue
 dates' full-title XML); a fetched document is reused for up to five minutes by
 the process that fetched it (at most four documents are kept), and concurrent
-readers of the same date share one upstream fetch. Search and section
-responses carry a freshness envelope (`indexStale` + a `notice` when the local
+readers of the same date share one upstream fetch. Without a connection those
+three say that eCFR gave no answer, within 25 seconds at worst, instead of
+failing with a generic error; the HTTP API answers `504 upstream_unreachable`.
+Search and section responses carry a freshness envelope (`indexStale` + a `notice` when the local
 index has aged out) so a client can never unknowingly quote a lapsed version.
 
 Beyond tools, the server exposes four MCP **resource** entries that clients

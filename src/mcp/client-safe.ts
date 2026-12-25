@@ -1,4 +1,5 @@
 import { ServiceError, StructureError } from '../core/errors.js';
+import { noAnswerMessage } from '../core/http-client.js';
 
 /**
  * Client-safe error text for the MCP surface — the parity fix for SPEC §7
@@ -11,6 +12,9 @@ import { ServiceError, StructureError } from '../core/errors.js';
  *   guidance (e.g. "run `cfr-free update`", "part '999' not found …" with its
  *   `available` alternatives) → returned verbatim, exactly as HTTP serves them
  *   (http-server.ts returns `error.message` for these two classes).
+ * - eCFR gave no answer → the fixed wording of `noAnswerMessage`, which HTTP
+ *   serves as `504 upstream_unreachable`. It is written here, not upstream,
+ *   and says the one thing the reader can act on.
  * - Everything else → the fixed `'internal server error'`.
  *
  * The discriminator is the error class itself, never a structural `code`
@@ -26,7 +30,8 @@ function isClientSafe(error: unknown): error is ServiceError | StructureError {
   return error instanceof ServiceError || error instanceof StructureError;
 }
 
-/** Sanitized message for the client: guidance verbatim, everything else generic. */
+/** Sanitized message for the client: guidance or "no answer", everything else generic. */
 export function clientSafeMessage(error: unknown): string {
-  return isClientSafe(error) ? error.message : 'internal server error';
+  if (isClientSafe(error)) return error.message;
+  return noAnswerMessage(error) ?? 'internal server error';
 }

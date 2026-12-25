@@ -39,7 +39,8 @@ info:
     `allow: GET, HEAD`. The two eCFR-fetching routes answer `503
     upstream_busy` when the upstream fetch queue is full — the request is
     refused at once instead of being parked behind the fetches already in
-    flight. Rate limiting (armed only when `CFR_ALLOW_REMOTE=1`; loopback
+    flight — and `504 upstream_unreachable` when eCFR cannot be reached or
+    does not answer in time. Rate limiting (armed only when `CFR_ALLOW_REMOTE=1`; loopback
     never throttles) charges a request what it COSTS, not what it is: the
     per-peer token bucket is spent in `precheck`, BEFORE the router, so the
     price follows the path the request would take.
@@ -629,6 +630,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/UpstreamBusy' }
+        '504': { $ref: '#/components/responses/UpstreamUnreachable' }
       parameters:
         - name: from
           in: query
@@ -656,6 +658,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/UpstreamBusy' }
+        '504': { $ref: '#/components/responses/UpstreamUnreachable' }
       parameters:
         - name: from
           in: query
@@ -689,6 +692,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/UpstreamBusy' }
+        '504': { $ref: '#/components/responses/UpstreamUnreachable' }
       parameters:
         - name: from
           in: query
@@ -722,6 +726,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/UpstreamBusy' }
+        '504': { $ref: '#/components/responses/UpstreamUnreachable' }
       parameters:
         - name: from
           in: query
@@ -824,6 +829,12 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    UpstreamUnreachable:
+      # source: src/titan/http-server.ts#createHttpServer
+      description: '{ error: "upstream_unreachable", message } — eCFR could not be reached, or did not answer in time (the eCFR-fetching routes only). All attempts together wait at most 15 seconds for the full-title document; for a section redline, a timeout is followed by one 8-second request to the section renderer. The detail is logged server-side only.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     InternalError:
       # source: src/titan/http-server.ts#createHttpServer
       description: '{ error: "internal_error", message } — unexpected failure; details are logged server-side only.'
@@ -875,7 +886,7 @@ components:
       properties:
         error:
           type: string
-          description: 'One of invalid_input, not_found, method_not_allowed, uri_too_long, rate_limited, upstream_busy, internal_error.'
+          description: 'One of invalid_input, not_found, method_not_allowed, uri_too_long, rate_limited, upstream_busy, upstream_unreachable, internal_error.'
         message: { type: string }
         available: { type: array, items: { type: string } }
       additionalProperties: false

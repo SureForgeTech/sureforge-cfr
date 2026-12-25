@@ -268,7 +268,19 @@ remain refused by default everywhere else. A renderer 404 means that section
 is absent on that date (and therefore contributes to redline `added` or
 `removed`); a full-title 404 keeps the existing archive/date error contract.
 Appendix reads do not use the section renderer. When both fetch paths fail,
-the original full-title failure is retained.
+the original full-title failure is retained. When the connection to eCFR itself
+failed, the renderer is not asked: it is the same host.
+
+**When eCFR gives no answer.** The dated reads (`historical`, `diff`,
+`redline`) say so instead of failing generically: the CLI prints "eCFR could not
+be reached" or "eCFR did not answer in time" (exit 1), the HTTP API answers
+`504 upstream_unreachable`, and the MCP tools return the same message as the
+API. All attempts at one document together wait at most 15 seconds for an
+answer. A failure in the first 5 seconds is tried again within that time and a
+later one is final; after a timeout, a section read may add the renderer's one
+8-second request. Both dates of a comparison are fetched at the same time, so
+the limits do not add up. An eCFR error status or an unusable body is mapped as
+before, and the index sync keeps its full retries.
 
 **Dated source URL (M2(a)):** every section response carries TWO links to
 the same provision on ecfr.gov: `sourceUrl` points at the CURRENT text
@@ -343,7 +355,7 @@ Sync is a single transaction: the title's slice is replaced (`DELETE FROM sectio
 
 **Stored snapshot comparison.** `cfr-free compare <from_snapshot> <to_snapshot> [--part P] [--title N]` is the CLI twin of the MCP `compare_snapshots` tool: it reads two stored cfr-free index files (typically `cfr-free export` copies) through the same read-only, strict-schema comparison path, prints the changed/added/removed provisions with their recorded dates, dated verification URLs and bounded text summaries, and never contacts eCFR. Both arguments must name regular files — a directory, a device or a FIFO is refused before the file is opened — and a failure names the side that failed rather than the server's path. The output echoes the paths the user typed, not the resolved ones. The whole comparison is bounded by one 200 000-character budget shared by the three category lists — split into three equal shares, none lent to the others — and the output says so when a list was cut. The first entry of each category is always shown, so a pathological entry (one the corpus does not bound) can exceed the budget.
 
-Policies: HTTP timeout 15 s, max response 50 MB, `User-Agent: cfr-free/<version>`, 2 retries (3 attempts) with 250 ms-per-attempt backoff on 5xx/429/timeouts only; no cross-process or persistent cache (cut — §10 row 11). Redirects are refused unless the section-renderer request opts in to at most two same-origin enhanced-content hops; that endpoint uses an 8-second total timeout, an 8 MiB response cap and no retries. The one reuse of an upstream document is the per-process, in-memory memo described in §5.
+Policies: HTTP timeout 15 s, max response 50 MB, `User-Agent: cfr-free/<version>`, 2 retries (3 attempts) with 250 ms-per-attempt backoff on 5xx/429/no answer only (dated reads bound the wait for no answer: see the section above on when eCFR gives no answer); no cross-process or persistent cache (cut — §10 row 11). Redirects are refused unless the section-renderer request opts in to at most two same-origin enhanced-content hops; that endpoint uses an 8-second total timeout, an 8 MiB response cap and no retries. The one reuse of an upstream document is the per-process, in-memory memo described in §5.
 
 ## 4. Storage schema (SQLite, FTS5)
 
