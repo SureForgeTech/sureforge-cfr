@@ -259,8 +259,11 @@ export function registerResources(
                 '1. Call index_status; if the index is stale, say so before concluding.\n' +
                 `2. Call search_regulations with focused keywords${args.title === undefined ? '' : ` and title: ${args.title}`}; check the matches on each hit.\n` +
                 `3. ${titleInstruction} Check truncation and missing images.\n` +
-                '4. Cite each section with its returned sourceUrlAtIndexDate (when present) and issueDate. ' +
-                'If missing or truncated text prevents verification, withhold the affected conclusion.\n' +
+                '4. Answer from the text: quote it, cite the section, and give the index date: ' +
+                'cite each section with its returned sourceUrlAtIndexDate (when present) and issueDate. ' +
+                'Never state that a company is compliant — this index says what the regulation ' +
+                'says, not whether any company meets it. If missing or truncated text prevents ' +
+                'verification, withhold the affected conclusion.\n' +
                 `5. ${UNTRUSTED_DATA_NOTE}`,
             },
           },
