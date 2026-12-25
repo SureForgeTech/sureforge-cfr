@@ -1068,6 +1068,23 @@ export function loadConfigForCommand(env: NodeJS.ProcessEnv, parsed: ParsedComma
 }
 
 /**
+ * Read one value flag (`--name value` or `--name=value`) at `rest[index]`.
+ *
+ * `null` says the argument is not this flag; otherwise the value — which
+ * is absent when a space form ends the command — and the index after it.
+ */
+function readValueFlag(
+  arg: string,
+  flag: string,
+  rest: readonly string[],
+  index: number,
+): { readonly value: string | undefined; readonly next: number } | null {
+  if (arg === flag) return { value: rest[index + 1], next: index + 1 };
+  if (arg.startsWith(`${flag}=`)) return { value: arg.slice(flag.length + 1), next: index };
+  return null;
+}
+
+/**
  * `update [--title N|all] [--preset name]`.
  *
  * `--title` scopes THIS run to one title; `--preset` names the title set
@@ -1084,36 +1101,24 @@ function parseUpdateCommandArgs(rest: readonly string[], name = 'update'): Parse
   let preset: string | undefined;
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index] as string;
-    if (arg === '--title') {
+    const titleFlag = readValueFlag(arg, '--title', rest, index);
+    if (titleFlag !== null) {
       if (title !== undefined) throw unexpected();
-      const value = rest[index + 1];
-      if (value === undefined) throw unexpected();
-      title = value === 'all' ? value : parseCfrTitleNumber(value);
-      index += 1;
+      index = titleFlag.next;
+      if (titleFlag.value === undefined) throw unexpected();
+      title = titleFlag.value === 'all' ? titleFlag.value : parseCfrTitleNumber(titleFlag.value);
       continue;
     }
-    if (arg.startsWith('--title=')) {
-      if (title !== undefined) throw unexpected();
-      const value = arg.slice('--title='.length);
-      title = value === 'all' ? value : parseCfrTitleNumber(value);
-      continue;
-    }
-    if (arg === '--preset') {
+    const presetFlag = readValueFlag(arg, '--preset', rest, index);
+    if (presetFlag !== null) {
       if (preset !== undefined) throw unexpected();
-      const value = rest[index + 1];
+      const value = presetFlag.value;
       if (value === undefined || value.startsWith('-')) {
         throw new CliError(`--preset requires a preset name (known: ${knownPresets()})`);
       }
       presetTitleList(value);
       preset = value;
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith('--preset=')) {
-      if (preset !== undefined) throw unexpected();
-      const value = arg.slice('--preset='.length);
-      presetTitleList(value);
-      preset = value;
+      index = presetFlag.next;
       continue;
     }
     throw unexpected();
