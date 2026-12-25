@@ -92,7 +92,7 @@ describe('a list that a heading hides', () => {
     ['FAR\n1. 52.204-21 Title\n2. 52.212-5 Title', ['FAR 52.204-21', 'FAR 52.212-5']],
     [
       'FAR Required Clauses:\n| 52.204-21 | Basic Safeguarding |\n| 52.212-5 | Terms for Payment |',
-      ['FAR 52.204-21', 'FAR 52.212-5'],
+      [],
     ],
     ['FAR: 9.5-10 hours', []],
     ['FAR:\n15.101', []],
@@ -104,6 +104,14 @@ describe('a list that a heading hides', () => {
     [
       '| FAR 52.215-2 Audit and Records; 52.212-5 Terms | 52.219-8 Small Business |',
       ['FAR 52.215-2', 'FAR 52.212-5'],
+    ],
+    [
+      '| Req ID | Requirement | Source |\n|---|---|---|\n| 3.1-1 | Protect contractor systems | FAR 52.204-21 |\n| 3.1-2 | Report cyber incidents | DFARS 252.204-7012 |\n| 3.1-3 | Flow down terms | FAR 52.212-5 |\n| 3.1-4 | Submit monthly status report | SOW 3.1 |',
+      ['FAR 52.204-21', 'DFARS 252.204-7012', 'FAR 52.212-5'],
+    ],
+    [
+      '| FAR 52.204-21 | Basic Safeguarding |\n| 3.2-1 | Submit monthly report |',
+      ['FAR 52.204-21'],
     ],
     [
       '(i) FAR 52.204-21 Basic\n(ii) 52.212-5 Terms\n(iii) 52.219-8, 19.702 and 4.1903\n(iv) 52.222-50 T',
@@ -222,7 +230,7 @@ describe('a text with many citations', () => {
     expect(colon).toHaveLength(200_000);
     expect(verifyCitationsInStore(temp.store, colon).citations).toHaveLength(0);
     const heading = 'FAR Required Clauses:\n';
-    const row = '| 52.204-21 | Basic Safeguarding |\n';
+    const row = '52.204-21 Basic Safeguarding\n';
     const table = (
       heading + row.repeat(Math.floor((200_000 - heading.length) / row.length))
     ).padEnd(200_000, ' ');

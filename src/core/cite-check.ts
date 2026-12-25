@@ -38,7 +38,7 @@ const CONTINUATION_WINDOW = 200;
 const AGENCY_ENUMERATOR = String.raw`(?:\([a-z0-9]{1,2}\)\s*|(?:\d{1,2}|[a-z])\.\s+)`;
 /** Where a list may pick up its next number: a line start, or a list separator. */
 const AGENCY_ANCHOR_RE = new RegExp(
-  String.raw`\n\s*(?:[-*•|]\s*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\band\b|\bor\b)\s*(?:${AGENCY_ENUMERATOR})?`,
+  String.raw`\n\s*(?:[-*•]\s*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\band\b|\bor\b)\s*(?:${AGENCY_ENUMERATOR})?`,
   'gi',
 );
 /** One heading word, with the indentation that may stand before it. */
@@ -49,7 +49,7 @@ const AGENCY_HEADING_WORD = String.raw`[ \t]{0,8}(?:required|clauses|clause|prov
  * another group, which is what `security/detect-unsafe-regex` asks a pattern to do.
  */
 const AGENCY_HEADING_RE = new RegExp(
-  String.raw`^(?:${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}|${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}|${AGENCY_HEADING_WORD}|)[ \t]{0,8}:?[ \t]{0,8}\r?\n\s{0,20}(?:[-*•|][ \t]{0,8}|(?:\d{1,2}|[a-z])\.[ \t]{1,8}|)(?=\d{1,4}\.\d)`,
+  String.raw`^(?:${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}|${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}|${AGENCY_HEADING_WORD}|)[ \t]{0,8}:?[ \t]{0,8}\r?\n\s{0,20}(?:[-*•][ \t]{0,8}|(?:\d{1,2}|[a-z])\.[ \t]{1,8}|)(?=\d{1,4}\.\d)`,
   'i',
 );
 /** The names that end a list before its next number; a name is read in capitals. */

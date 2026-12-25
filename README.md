@@ -343,13 +343,13 @@ plain word after a number is prose unless that number follows a list separator, 
 three digits after the dot). A clause list after a FAR or DFARS name reaches past each item's title to the next
 hyphenated number that starts a line or follows a list separator, within 200 characters, and ends at the
 closing parenthesis that encloses its name, the next FAR or DFARS name (short or spelled out), a CFR
-citation, or a number outside that regulation's parts. A line that holds only the name, with or without
-words such as "Required Clauses" and a colon, heads a list: the number that opens the next line is its
-first item, when it has a hyphen and is in that regulation's parts. After a bullet, a pipe or an
-enumerator such as 1. it still opens the line. Each citation is reported as verified, missing, in an
-unindexed title, ambiguous, or mismatched; text over 200 000 characters is refused, and extraction stops
-at 100 unique citations with `truncated: true` in the report. The CLI exits 1 when any citation is missing,
-ambiguous or mismatched:
+citation, or a number outside that regulation's parts. A line that holds only the name, optionally
+followed by up to three of the words required, clause(s) and provision(s) and by a colon, heads a list:
+the number that opens the next line, after an optional bullet or an enumerator such as 1., is its first
+item when it has a hyphen and is in that regulation's parts. Each citation is reported as verified,
+missing, in an unindexed title, ambiguous, or mismatched; text over 200 000 characters is refused, and
+extraction stops at 100 unique citations with `truncated: true` in the report. The CLI exits 1 when any
+citation is missing, ambiguous or mismatched:
 
 ```bash
 cfr-free cite-check notes.md
