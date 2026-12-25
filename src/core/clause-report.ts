@@ -102,13 +102,16 @@ function readDatedLine(line: string) {
   return { title: line.slice(0, found.start), date: found.date, ends };
 }
 
-/** Read the title line: `Basic Safeguarding … (NOV 2021)`, before the clause's own words begin. */
+/**
+ * Read the title line: `Basic Safeguarding … (NOV 2021)`, before the clause's own words begin.
+ * Its date is in brackets. A sentence that ends `as of June 12, 2024.` is no title.
+ */
 function readTitleLine(lines: readonly string[]): { title: string; date: ClauseDate | null } {
   for (const line of lines) {
     const { title, date, ends } = readDatedLine(line);
     // `(a) Insert the following clause:` is the prescription, not the clause.
     if (BODY_START_RE.test(line) && !/following (?:clause|provision)/i.test(line)) break;
-    if (ends) return { title, date };
+    if (ends && line.trimEnd().endsWith(')')) return { title, date };
   }
   return { title: '', date: null };
 }
