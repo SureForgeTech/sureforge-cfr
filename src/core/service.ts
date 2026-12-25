@@ -697,7 +697,7 @@ function readCitedScope(query: string, scope: TitleScope) {
 /** The grounding split of a query; an agency name read as a title is never an unmatched word. */
 function groundQuery(query: string, scope: TitleScope, hits: readonly PresentedHit[]) {
   const read = grounding(queryTerms(query, scope), hits);
-  const agency = parseAgencyCitation(query);
+  const agency = parseAgencyCitation(stripParagraphSuffix(query));
   if (agency?.kind !== 'section') return read;
   const { unmatchedTerms } = grounding(queryTerms(agency.citation, scope), hits);
   return { ...read, unmatchedTerms };

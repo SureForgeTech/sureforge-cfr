@@ -41,6 +41,7 @@ describe('searching for a clause by the name contractors write', () => {
   it.each([
     ['FAR 52.204-21', '52.204-21'],
     ['far clause 52.204-21(b)(1)', '52.204-21'],
+    ['FAR 52.204-21(aa)', '52.204-21'],
     ['DFARS 252.204-7012 (MAY 2024)', '252.204-7012'],
   ])('puts the provision %s names first', (query, citation) => {
     const result = service.search({ query });
