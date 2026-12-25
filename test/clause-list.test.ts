@@ -119,6 +119,8 @@ describe('a plain-text clause list', () => {
     );
     expect(deviation?.details).toMatchObject({ words: ['Safeguarding'], deviation: true });
     expect(conflict?.conflict).toContain('FAR covers Title 48 parts 1-99');
+    const [cell] = parseClauseText('| DFARS | 52.204-21 | Safeguarding |');
+    expect(cell?.conflict).toContain('DFARS covers Title 48 parts 200-299');
   });
 });
 
@@ -183,8 +185,12 @@ describe('words that belong to a number', () => {
     [`~~52.204-21 ${T} (NOV 2021)~~`, '(struck out)'],
     [`N/A 52.204-21 ${T} (NOV 2021)`, `N/A / ${T}`],
     [`${T} (NOV 2021), 52.204-21`, `${T} | NOV 2021`],
+    [`I.1 ${T} (52.204-21) (NOV 2021)`, `52.204-21 | ${T} | NOV 2021`],
+    [`52.204-21\nTitle: ${T}\nDate: NOV 2021`, `52.204-21 | ${T} | NOV 2021`],
+    [`52.204-21 ${T} (NOV 2021)\nis read as follows:`, `${T} / is read as follows`],
+    [`52.219-9 Plan (SEP 2023)\n  Alt II${' '.repeat(60)}NOV 2016`, 'SEP 2023 | II NOV 2016'],
     [`52.204-21\n\n${T}`, `52.204-21 | ${T}`],
-    [`52.204-21 ${T} (NOV 2021)${' '.repeat(5_000)}x`, 'unread what follows the first'],
+    [`52.204-21 ${T} (NOV 2021)${' a'.repeat(5_000)}`, 'unread what follows the first'],
     [`52.204-21\n${'word\n'.repeat(40)}`, 'what follows these lines'],
     [`| Clause | Title | Remarks |\n| 52.204-21 | ${T} | tailored`, `${T} / tailored`],
     [`| Clause | Title | Section |\n| 52.204-21 | ${T} | I, tailored`, `${T} / I, tailored`],
@@ -331,6 +337,16 @@ describe('a hostile or very long file', () => {
     parseClauseText(`52.204-21 ${text}`);
     parseClauseText(`${text} 52.204-21 Title (NOV 2021)`);
     // A quadratic scan of this size takes minutes; this bound is for slow machines.
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
+  it.each([
+    ['one line', `${'52.204-21, '.repeat(15_000)}52.204-7 ${'word '.repeat(10_000)}`],
+    ['one table row', `| ${'52.204-21 '.repeat(15_000)}|${' word |'.repeat(10_000)}`],
+    ['one long table entry', `| 52.204-21 | a |\n${'| | b |\n'.repeat(30_000)}`],
+  ])('shares the words of %s out in linear time', (_, text) => {
+    const started = performance.now();
+    expect(parseClauseText(text)[0]?.number).toBe('52.204-21');
     expect(performance.now() - started).toBeLessThan(10_000);
   });
 

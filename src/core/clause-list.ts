@@ -66,11 +66,14 @@ function isTableRow(line: string): boolean {
   return line.indexOf('|') !== line.lastIndexOf('|');
 }
 
+/** A section heading. */
+function isHeading(line: string): boolean {
+  return /^(?:\W*(?:section [a-m]\b(?!\()|part [ivx]+\b)|#{1,6} )/i.test(line);
+}
+
 /** A line that begins something else: a section heading, or the introduction of a list. */
 function isBoundary(line: string): boolean {
-  return (
-    /^(?:\W*(?:section [a-m]\b(?!\()|part [ivx]+\b)|#{1,6} )/i.test(line) || line.endsWith(':')
-  );
+  return isHeading(line) || line.endsWith(':');
 }
 
 /** True when a line holds no number and is no table row, so its words may be another line's. */
@@ -97,10 +100,10 @@ interface TailPlace {
  */
 function belongs(line: string, { gap, heading, alone }: TailPlace): boolean {
   if (startsWithVersion(line)) return true;
-  // A colon ends the introduction of the next list, or the title of a number that has none.
-  if (isBoundary(line)) return line.endsWith(':') && alone();
-  if (!gap || heading || saysChanged(line)) return true;
-  return /^(?:\(a\)|\p{Ll}{2})/u.test(line) || alone();
+  if (isHeading(line)) return false;
+  if (!gap || saysChanged(line) || alone()) return true;
+  // Past an empty line, a colon ends the introduction of the next list.
+  return !line.endsWith(':') && (heading || /^(?:\(a\)|\p{Ll}{2})/u.test(line));
 }
 
 /** The lines after a number that may belong to it, and which of them is the last. */
