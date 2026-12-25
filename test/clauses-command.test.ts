@@ -4,10 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { commandUsage, main, parseArgs } from '../src/cli.js';
-import { parseClauseCsv } from '../src/core/clause-list.js';
+import { parseClauseCsv as parseCsv } from '../src/core/clause-list.js';
 import { csvRow, splitCsv } from '../src/core/csv.js';
 import { EXIT } from '../src/exit-codes.js';
 import { createTestLogger, makeSection, openTempStore } from './helpers.js';
+
+const parseClauseCsv = (text: string) => parseCsv(text).clauses;
 
 /** Made-up lists only. The index holds shortened copies of two clauses. */
 const clause = (citation: string, heading: string, date: string) =>
@@ -85,7 +87,7 @@ describe('cfr-free clauses', () => {
     const { out } = await run([listFile('list.txt', LIST)]);
     expect(out).toContain(
       'Checked 3 clause(s) against Title 48, index date 2026-12-01: 1 match, 1 date differs, ' +
-        '0 title differs, 1 not found, 0 needs a person to look',
+        '0 title differs, 1 not found, 0 needs a person to look; 0 line(s) not read',
     );
     expect(out).toMatch(/^match +52\.204-21 +NOV 2021 +NOV 2021 +Basic Safeguarding/m);
     expect(out).toMatch(/^date differs +52\.204-7 +OCT 2018 +NOV 2024 +System/m);
@@ -126,11 +128,31 @@ describe('cfr-free clauses', () => {
     const list =
       '52.204-7 Wrong Title (NOV 2024) (DEVIATION)\n' +
       '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)\n' +
-      'as 52.204-21 says';
+      '52.204-21';
     const { out } = await run([listFile('titles.txt', list)]);
     expect(out).toContain('listed title: Wrong Title');
     expect(out).toContain('also on line 3');
     expect(out.match(/^ {4}listed title:/gm)).toHaveLength(1);
+  });
+
+  it('shows the lines that go with no clause in every format, bounded and counted', async () => {
+    const list = `=Offer(1) due\n${'Offer due Friday\n'.repeat(120)}\n${LIST}`;
+    const file = listFile('lines.txt', list);
+    const { out } = await run([file]);
+    expect(out).toContain('0 needs a person to look; 121 line(s) not read');
+    expect(out).toContain('    line 1: =Offer(1) due\n    line 2: Offer due Friday');
+    expect(out).toContain('    line 100: Offer due Friday\n    and 21 more lines\n');
+    const csv = splitCsv((await run([file, '--format', 'csv'])).out).filter(
+      ({ length }) => length > 1,
+    );
+    const note = csv[0]?.indexOf('note') ?? -1;
+    const rows = csv.filter(([status]) => status === 'line not read');
+    expect(rows).toHaveLength(101);
+    expect([rows[0]?.[note], rows[0]?.[note + 1]]).toEqual(["'=Offer(1) due", '1']);
+    expect([rows[100]?.[note], rows[100]?.at(-1)]).toEqual(['and 21 more lines', '2026-12-01']);
+    const json = JSON.parse((await run([file, '--format', 'json'])).out);
+    expect(json.linesNotRead.total).toBe(121);
+    expect(json.linesNotRead.lines[1]).toEqual({ line: 2, text: 'Offer due Friday' });
   });
 
   it('reads the plain text that Word saves on Windows', async () => {
@@ -224,18 +246,32 @@ describe('CSV in and out', () => {
       ['52.204-25', []],
     ]);
     expect(read('"252.204-\n7012",Safeguarding')).toEqual([['252.204-7012', ['Safeguarding']]]);
-    expect(read('52,204-21,Basic')).toEqual([['52,204-21', ['Basic']]]);
+  });
+
+  it('gives every row a place: with a clause, neutral, or not read', () => {
+    const { clauses, notRead } = parseCsv(
+      'Offer X,,\n52,204-7,Split\nClause,Title,Date\n52.204-21,Basic,NOV 2021\n' +
+        ',Note 1,waived\nPage 2 of 9,,\n,,\n52.204-7,System,NOV 2024\n,,\n,First,\n,,\n,Second,',
+    );
+    expect(clauses.map(({ details }) => details.words)).toEqual([
+      ['Basic', 'Note 1', 'waived'],
+      ['System', 'First'],
+    ]);
+    expect(notRead).toEqual([
+      { line: 1, text: 'Offer X' },
+      { line: 2, text: '52 | 204-7 | Split' },
+      { line: 12, text: 'Second' },
+    ]);
   });
 
   it('reads the columns that say which version is meant', () => {
     const [deviation, serial] = parseClauseCsv(
       'Clause,Title,Date,Deviation,Alternate,Alternate Date\n' +
-        '52.204-21,Basic,NOV 2021,2099-O0001,,\n52.219-9,Plan,45170,N/A,"I, II",\n',
+        '52.204-21,Basic,NOV 2021,2099-O0001,,\n52.219-9,Plan,45170,N/A,I,\n',
     );
     expect(deviation?.details).toMatchObject({ deviation: true, words: ['Basic'] });
-    expect(serial?.details).toMatchObject({ deviation: false, words: ['Plan'], unread: [] });
-    expect(serial?.details.date).toEqual({ month: 9, year: 2023 });
-    expect(serial?.details.alternates.map(({ name }) => name)).toEqual(['I', 'II']);
+    expect(serial?.details).toMatchObject({ deviation: false, words: ['Plan', '45170'] });
+    expect(serial?.details.alternates).toEqual([{ name: 'I', date: null }]);
     const [headerless] = parseClauseCsv('52.204-21,Basic,NOV 2021,DEVIATION 2099-O0001');
     expect(headerless?.details.deviation).toBe(true);
     const [dated] = parseClauseCsv(

@@ -374,10 +374,17 @@ indexed clause, any alternate, a link, and one status: `match`, `date differs`, 
 `needs a person to look`. A difference is something to check, not an error in the solicitation: an older date
 or a deviation can be intentional, and a local clause is not in the CFR.
 
-`match` is said only when every word listed for the clause was read and agrees; anything else, such as `tailored`
-or a second date, is quoted and left to a person. Something that only looks like a clause number (`52.2O4-21`)
-gets a row as well. Check marks are not read, and an empty line ends an entry unless the next line names a date,
-an alternate or a change.
+`match` means that every word listed for the clause was read and agrees: the words on its line, right under it
+and in the first paragraph after it. Anything else there, such as `tailored`, `waived` or a second date, is quoted
+and left to a person. So are two clauses with titles on one line, and anything that only looks like a clause
+number (`52.2O4-21`, `53.204-21`). The note of a match says when no title or no date was listed, and what was
+seen but not compared: a statute in brackets, or a mark before the number such as `[ ]`.
+
+Every other line is either plainly neutral (a page number, a bare section heading, a table's header or rule,
+`(End of clause)`) or listed at the end as a line that was not read. Look at those: a sentence further up or down
+can change a clause that says `match`. A heading that says it is about deviations, or about tailored, waived or
+deleted clauses, is held against every clause under it, but it is found by such words and one that puts it
+differently is only listed.
 
 Every report carries the index date, and a list is never cut short (a file over 5 MB is refused). The exit code
 is 0 whatever the statuses are, 2 when the file cannot be read or lists no clause, and 3 when Title 48 is not

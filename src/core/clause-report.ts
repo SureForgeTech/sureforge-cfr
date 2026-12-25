@@ -1,4 +1,5 @@
-import type { ListedClause } from './clause-entry.js';
+import { shorten, type ListedClause } from './clause-entry.js';
+import { saysChanged, type ClauseList, type UnreadLine } from './clause-list.js';
 import {
   findClauseDate,
   formatClauseDate,
@@ -15,8 +16,9 @@ import { sourceUrlFor } from './urls.js';
  * The index carries the current CFR text and nothing else, so a difference is
  * something to check and never a verdict: a solicitation may be right to
  * carry an older date, a deviation or a local clause. In the same way, `match`
- * is said only when every word listed for the clause was read and compared;
- * what could not be read is named, and left to a person.
+ * is said only when every word listed for the clause was read and agrees; what
+ * was not read is quoted, and left to a person. A line that belongs to no
+ * clause is not weighed: it is listed in the report, and the reader decides.
  */
 
 /** The FAR and every agency supplement to it. */
@@ -36,7 +38,7 @@ export const CLAUSE_STATUSES: readonly ClauseStatus[] = [
 
 export interface ClauseRow {
   readonly line: number;
-  /** The other lines that repeat this entry, or only name its number. */
+  /** The other lines that say the same, or have nothing but the number. */
   readonly otherLines: readonly number[];
   readonly clause: string;
   readonly status: ClauseStatus;
@@ -61,12 +63,22 @@ export interface ClauseReport {
   readonly counts: Readonly<Record<ClauseStatus, number>>;
   readonly notice: string;
   readonly clauses: readonly ClauseRow[];
+  /** Lines that go with no clause and are no page number, bare heading or the like. */
+  readonly linesNotRead: {
+    readonly total: number;
+    /** The first of them; `total` counts them all. */
+    readonly lines: readonly UnreadLine[];
+  };
 }
+
+/** How many of the lines that were not read a report shows. */
+const MAX_LINES_SHOWN = 100;
 
 export const CLAUSE_NOTICE =
   'This compares the list with the CFR text on the index date. "Date differs" is something to ' +
   'check, not an error in the solicitation: an older date or a deviation can be intentional. ' +
-  '"Match" means that every word read for the clause agrees with that text.';
+  '"Match" means that the words listed for the clause, on its line and right under it, agree with ' +
+  'that text. It does not weigh the lines that were not read: look at those yourself.';
 
 /** What the indexed clause prints about itself. */
 interface PrintedClause {
@@ -169,8 +181,9 @@ function readTitle(listed: ListedClause, printed: PrintedClause | null): Reading
     const title = words.slice(start, end).join(' ');
     return { details, title, titleFits: true, unread: [...rest, ...unread] };
   }
-  // Words around a number in a sentence (`52.204-21 applies to …`) are not a title.
-  const prose = !listed.entry || !/^\P{Ll}.*\p{L}{3}/u.test(words[0] ?? '');
+  // `52.204-21 applies to …`, `Under 52.204-21` and `52.204-21 Deleted` give no title.
+  const [first = ''] = words;
+  const prose = !listed.entry || !/^\P{Ll}.*\p{L}{3}/u.test(first) || saysChanged(first);
   const runs = prose ? 0 : Math.min(words.length, Math.max(titleRuns, 1));
   return {
     details,
@@ -231,10 +244,11 @@ function dateNotes(details: ListedDetails, printed: PrintedClause): string[] {
 }
 
 /** What a matching entry did not list, so nobody takes it for compared. */
-function gapNotes({ details, title }: Reading): string[] {
+function gapNotes({ details, title }: Reading, mark: string | null): string[] {
   const { date, alternates, statute } = details;
+  const marked = mark === null ? [] : [`what the mark "${mark}" before it means was not read`];
   if (title === '' && date === null && alternates.length === 0) {
-    return ['only the number was listed, so nothing else was compared'];
+    return ['only the number was listed, so nothing else was compared', ...marked];
   }
   const undated = alternates.filter((alternate) => alternate.date === null);
   const notes = undated.map(({ name }) => `no date was listed for Alternate ${name}`);
@@ -242,14 +256,16 @@ function gapNotes({ details, title }: Reading): string[] {
   if (date === null && undated.length === alternates.length) notes.unshift('no date was listed');
   if (title === '') notes.unshift('no title was listed');
   if (statute) notes.push('the statute named beside it was not compared');
-  return notes;
+  return [...notes, ...marked];
+}
+
+interface Verdict {
+  readonly status: ClauseStatus;
+  readonly notes: readonly string[];
 }
 
 /** The status of a clause that is in the index, and what to say about it. */
-function judge(
-  reading: Reading,
-  printed: PrintedClause,
-): { readonly status: ClauseStatus; readonly notes: readonly string[] } {
+function judge(reading: Reading, printed: PrintedClause, mark: string | null): Verdict {
   const review = reviewNotes(reading, printed);
   const titles =
     reading.title === '' || reading.titleFits
@@ -262,7 +278,7 @@ function judge(
   if (dates.length > 0) {
     return { status: 'date differs', notes: [...notes, 'an older date can be intentional'] };
   }
-  return { status: 'match', notes: gapNotes(reading) };
+  return { status: 'match', notes: gapNotes(reading, mark) };
 }
 
 const NOT_FOUND_NOTE =
@@ -270,33 +286,13 @@ const NOT_FOUND_NOTE =
   'removed or renumbered';
 const UNREADABLE_NOTE = 'looks like a clause number, but cannot be read as one';
 
-interface Compared {
-  readonly row: ClauseRow;
-  /** True when the entry adds nothing to one that lists the same clause in full. */
-  readonly onlyNamed: boolean;
-  /** True when every word of the entry has been accounted for. */
-  readonly settled: boolean;
-}
-
-/** Give a number that stands alone the line above as its title, unless an earlier entry used it. */
-function withLineAbove(listed: ListedClause, earlierSettled: boolean): ListedClause {
-  if (listed.above === '' || (listed.aboveShared && earlierSettled)) return listed;
-  const words = [listed.above];
-  return { ...listed, entry: false, details: { ...listed.details, words, titleRuns: 0 } };
-}
-
 /** Compare one list entry with the clause it names, or with nothing when there is none. */
-function compareClause(
-  written: ListedClause,
-  indexed: PrintedClause | null,
-  earlierSettled: boolean,
-): Compared {
-  const listed = written.mention ? written : withLineAbove(written, earlierSettled);
+function compareClause(listed: ListedClause, indexed: PrintedClause | null): ClauseRow {
   const printed = listed.conflict === null && listed.readable ? indexed : null;
   const reading = readTitle(listed, printed);
-  const { details, title, unread } = reading;
+  const { details, title } = reading;
   const { status, notes } = verdictOn(listed, reading, printed);
-  const row: ClauseRow = {
+  return {
     line: listed.line,
     otherLines: [],
     clause: listed.number,
@@ -308,26 +304,10 @@ function compareClause(
     ...indexedSide(listed.number, details, printed),
     note: notes.join('; ') || null,
   };
-  return {
-    row,
-    onlyNamed: isOnlyNamed(listed, reading),
-    settled: unread.length === 0 && (title === '' || reading.titleFits),
-  };
 }
 
-/** True for a mention or a bare number: nothing in it names a version of the clause. */
-function isOnlyNamed(listed: ListedClause, { details, title, unread }: Reading): boolean {
-  if (listed.conflict !== null || !listed.readable) return false;
-  if (details.deviation || details.alternates.length > 0) return false;
-  return listed.mention || (title === '' && details.date === null && unread.length === 0);
-}
-
-function verdictOn(
-  listed: ListedClause,
-  reading: Reading,
-  printed: PrintedClause | null,
-): { readonly status: ClauseStatus; readonly notes: readonly string[] } {
-  if (printed !== null) return judge(reading, printed);
+function verdictOn(listed: ListedClause, reading: Reading, printed: PrintedClause | null): Verdict {
+  if (printed !== null) return judge(reading, printed, listed.mark);
   const unread = unreadNote(reading.unread);
   if (listed.conflict !== null || !listed.readable) {
     const reason = listed.conflict ?? UNREADABLE_NOTE;
@@ -362,69 +342,57 @@ function indexedSide(number: string, details: ListedDetails, printed: PrintedCla
   };
 }
 
-/** One row, and the lines that say the same or only name its number. */
-interface Group {
-  readonly row: ClauseRow;
-  readonly repeats: number[];
-  readonly mentions: number[];
+/** True for an entry that is a number and nothing else. */
+function isBare({ readable, conflict, mark, details }: ListedClause): boolean {
+  const { words, alternates, unread, date, deviation, statute } = details;
+  const said = words.length + alternates.length + unread.length > 0 || deviation || statute;
+  return readable && !said && date === null && conflict === null && mark === null;
 }
 
 /**
- * Bring the entries that say the same into one row, and a number that is only
- * named into the first row of the entry that lists it. A row keeps every line.
+ * Bring the entries that say the same into one row, and a bare number into the
+ * first row of its clause that says more. A row keeps every line it stands for.
  */
-function groupRows(compared: readonly Compared[]): ClauseRow[] {
-  const listing = new Map<string, number>();
-  for (const [at, { row, onlyNamed }] of compared.entries()) {
-    if (!onlyNamed && !listing.has(row.clause)) listing.set(row.clause, at);
+function groupRows(rows: readonly ClauseRow[], bare: readonly boolean[]): ClauseRow[] {
+  const keys = rows.map((row) => JSON.stringify({ ...row, line: 0 }));
+  const homes = new Map<string, string>();
+  const groups = new Map<string, { readonly row: ClauseRow; readonly lines: Set<number> }>();
+  for (const [at, row] of rows.entries()) {
+    if (bare[at] === false && !homes.has(row.clause)) homes.set(row.clause, keys[at] ?? '');
   }
-  const groups = compared.map(({ row }): Group => ({ row, repeats: [], mentions: [] }));
-  const first = new Map<string, number>();
-  const kept = groups.filter(({ row }, at) => {
-    const home = listing.get(row.clause) ?? at;
-    if (compared[at]?.onlyNamed === true && !listing.has(row.clause)) listing.set(row.clause, at);
-    if (compared[at]?.onlyNamed === true && home !== at) {
-      groups[home]?.mentions.push(row.line);
-      return false;
-    }
-    const key = JSON.stringify({ ...row, line: 0 });
-    const same = first.get(key);
-    if (same === undefined) first.set(key, at);
-    else groups[same]?.repeats.push(row.line);
-    return same === undefined;
+  const homeOf = (at: number, clause: string) => (bare[at] ? homes.get(clause) : undefined);
+  for (const [at, row] of rows.entries()) {
+    const key = keys[at] ?? '';
+    if (homeOf(at, row.clause) !== undefined) continue;
+    const group = groups.get(key) ?? { row, lines: new Set() };
+    groups.set(key, group);
+    group.lines.add(row.line);
+  }
+  for (const [at, { clause, line }] of rows.entries()) {
+    groups.get(homeOf(at, clause) ?? '')?.lines.add(line);
+  }
+  return [...groups.values()].map(({ row, lines }) => {
+    lines.delete(row.line);
+    return { ...row, otherLines: [...lines].sort((left, right) => left - right) };
   });
-  return kept.map(finishRow);
-}
-
-function finishRow({ row, repeats, mentions }: Group): ClauseRow {
-  if (repeats.length + mentions.length === 0) return row;
-  const others = new Set([...repeats, ...mentions]);
-  others.delete(row.line);
-  const otherLines = [...others].sort((left, right) => left - right);
-  if (mentions.length === 0) return { ...row, otherLines };
-  const note = 'its number is also named elsewhere, where the words around it were not compared';
-  return { ...row, otherLines, note: row.note === null ? note : `${row.note}; ${note}` };
 }
 
 /**
  * Check a whole clause list against the index: every clause is reported, in
  * the order of the list, and every line that names one is in the report.
  */
-export function checkClauses(store: Store, listed: readonly ListedClause[]): ClauseReport {
+export function checkClauses(store: Store, { clauses: listed, notRead }: ClauseList): ClauseReport {
   const indexed = new Map<string, PrintedClause | null>();
-  let settled = true;
-  const compared = listed.map((entry) => {
+  const rows = listed.map((entry) => {
     let printed = indexed.get(entry.number);
     if (printed === undefined) {
       const row = store.getSection(entry.number, 'section', CLAUSE_TITLE);
       printed = row === null ? null : readPrinted(row);
       indexed.set(entry.number, printed);
     }
-    const result = compareClause(entry, printed, settled);
-    settled = result.settled;
-    return result;
+    return compareClause(entry, printed);
   });
-  const clauses = groupRows(compared);
+  const clauses = groupRows(rows, listed.map(isBare));
   const count = (status: ClauseStatus): number =>
     clauses.filter((row) => row.status === status).length;
   return {
@@ -440,5 +408,11 @@ export function checkClauses(store: Store, listed: readonly ListedClause[]): Cla
     },
     notice: CLAUSE_NOTICE,
     clauses,
+    linesNotRead: {
+      total: notRead.length,
+      lines: notRead
+        .slice(0, MAX_LINES_SHOWN)
+        .map(({ line, text }) => ({ line, text: shorten(text) })),
+    },
   };
 }

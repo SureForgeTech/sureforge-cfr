@@ -81,7 +81,7 @@ export function runClausesCommand(config: AppConfig, filePath: string): ClauseRe
   const text = readListFile(filePath);
   const listed =
     path.extname(filePath).toLowerCase() === '.csv' ? parseClauseCsv(text) : parseClauseText(text);
-  if (listed.length === 0) {
+  if (listed.clauses.length === 0) {
     throw new ServiceError(
       `no clause number such as 52.204-21 or 252.204-7012 found in ${filePath}`,
       'invalid_input',
@@ -122,14 +122,28 @@ const CSV_COLUMNS: readonly (readonly [string, (row: ClauseRow) => string | numb
   ['other_lines', (row) => row.otherLines.join(' ')],
 ];
 
+/** The lines that were not read, and a last word on how many of them are not shown. */
+function linesNotRead({ linesNotRead: { total, lines } }: ClauseReport) {
+  const more = total - lines.length;
+  return [...lines, ...(more > 0 ? [{ line: null, text: `and ${more} more lines` }] : [])];
+}
+
 function formatCsv(report: ClauseReport): string {
+  const date = report.indexDate ?? 'unknown';
+  const names = CSV_COLUMNS.map(([name]) => name);
   const rows = report.clauses.map((row) =>
-    csvRow([
-      ...CSV_COLUMNS.map(([, read]) => String(read(row) ?? '')),
-      report.indexDate ?? 'unknown',
-    ]),
+    csvRow([...CSV_COLUMNS.map(([, read]) => String(read(row) ?? '')), date]),
   );
-  return [csvRow([...CSV_COLUMNS.map(([name]) => name), 'index_date']), ...rows].join('');
+  // A spreadsheet has one table, so a line that was not read is a row with its own status.
+  for (const { line, text } of linesNotRead(report)) {
+    const cells = new Map([
+      ['status', 'line not read'],
+      ['note', text],
+      ['line', String(line ?? '')],
+    ]);
+    rows.push(csvRow([...names.map((name) => cells.get(name) ?? ''), date]));
+  }
+  return [csvRow([...names, 'index_date']), ...rows].join('');
 }
 
 /** True when a title was listed that the indexed heading in the table does not show. */
@@ -166,12 +180,17 @@ function tableRow(row: ClauseRow): string[] {
 
 function formatTable(report: ClauseReport): string {
   const counts = CLAUSE_STATUSES.map((status) => `${report.counts[status]} ${status}`).join(', ');
+  const { total } = report.linesNotRead;
   const lines = [
-    `Checked ${report.total} clause(s) against Title ${report.title}, index date ${report.indexDate ?? 'unknown'}: ${counts}`,
+    `Checked ${report.total} clause(s) against Title ${report.title}, index date ${report.indexDate ?? 'unknown'}: ${counts}; ${total} line(s) not read`,
     '',
     tableCells(['STATUS', 'CLAUSE', 'LISTED', 'INDEXED', 'TITLE']),
     ...report.clauses.flatMap(tableRow),
   ];
+  if (total > 0) lines.push('', 'LINES NOT READ (they go with no clause above, so look at them)');
+  for (const { line, text } of linesNotRead(report)) {
+    lines.push(line === null ? `    ${text}` : `    line ${line}: ${text}`);
+  }
   return `${[...lines, '', report.notice].join('\n')}\n`;
 }
 

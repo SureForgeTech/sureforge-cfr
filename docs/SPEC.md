@@ -95,15 +95,20 @@ looks like one is reported as unreadable. Each distinct entry
 gets one status: `match`, `date differs`, `title differs`, `not found` or `needs a person to
 look` (a deviation, a reserved section, an alternate or a date the indexed text does not
 print, a FAR/DFARS name on the other's number, an unreadable number, or words that were not read).
-`match` needs every word listed for the clause to be read and to agree: the words left over are quoted
-in the note, and a match says what was not listed (`no date was listed`) or not compared (a statute in
-brackets). An entry reaches to the next number: over the lines right under it, and past an empty
-line only to one that names a date, an alternate, a deviation or a change, goes on in lower case,
-begins the clause's own text, or may be the title of a number that has none. The line above belongs
-to a number without words. A table's header names its columns; a cell in no known column is
-part of the entry, and one that only places the clause (`Section`, `Page`) is not unless it says something changed. Check marks are not read. Titles are compared by their words, and
-dates by month and year, each alternate's date apart from the clause's. Entries that repeat, and
-numbers that running text only mentions, are kept as `other_lines` of the row that lists the clause.
+`match` needs every word listed for the clause to be read and to agree; words left over are quoted in the note,
+and a match says what was not listed (`no date was listed`) or not compared (a statute in brackets, a mark before
+the number). Every line (in CSV, every row) that is not blank has one of three places. It goes with the clause
+above it: the lines right under the number, and the lines after an empty line up to and including the first
+paragraph that is not its title or date. Or it is one of a short list of neutral shapes: a page number, a heading made only of words
+such as `Section I`, `contract` and `clauses`, a table's header or rule, `(End of clause)`. Or it is reported in
+`linesNotRead` (all counted, the first 100 shown, 200 characters each). A line above a clause that goes with no
+other clause also counts for it when no empty line is between, unless it ends with a colon, and a heading, an introduction or
+the paragraph above that names a deviation, tailoring, a waiver, a deletion or the like counts for the clauses under it.
+Two or more numbers on one line are left to a person unless the line is a bare list of numbers. A table's
+header can say what a cell means (`I` under `Alternate`; any mark under `Deviation`), but a cell under
+`Section`, `Type` and the like is left out only when it holds what such a column holds. Titles are compared by
+their words, and dates by month and year, each alternate's date apart from the clause's. Entries that say the
+same, and bare numbers, are kept as `other_lines` of the row that lists the clause.
 A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
 a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and
@@ -134,11 +139,11 @@ src/
     changes.ts        sync change report: hash diff between syncs
     citations.ts      parse/normalize "38 CFR 4.125", "38 C.F.R. § 4.125", "§ 4.125", "4.125"
     cite-check.ts     offline CFR citation scanner (explicit, bare § and FAR/DFARS-named citations)
-    clause-entry.ts   one listed clause, and which words of a line belong to which number
-    clause-list.ts    reads the clause list out of a solicitation (text, Markdown, CSV)
+    clause-entry.ts   one line with clause numbers: its numbers, marks and words
+    clause-list.ts    gives every line of a solicitation a place: with a clause, neutral, or not read
     clause-number.ts  finds clause numbers, and what only looks like one
     clause-report.ts  compares a listed clause with the indexed one: one plain status each
-    clause-table.ts   reads the rows of a clause table
+    clause-table.ts   turns a table row into a line, by what its header says
     clause-words.ts   reads the dates, alternates and deviations out of a clause's words
     csv.ts            CSV in and out; a cell that would run as a formula is written as text
     demo-data.ts      offline fixture store populated with core Title 38 provisions
