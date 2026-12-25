@@ -1547,6 +1547,24 @@ export class Store {
   }
 
   /**
+   * One page of the provisions inside a scope, in the order the CFR prints
+   * them (a sync stores rows in document order). No query term has to match:
+   * this answers a citation that names a whole part.
+   */
+  listProvisions(query: SearchQuery): { rows: SectionRow[]; total: number } {
+    const { clause, params } = scopeClause(query.title ?? DEFAULT_TITLE, presentFilters(query));
+    const where = `FROM sections s WHERE 1 = 1${clause}`;
+    const counted = this.stmt(`SELECT count(*) AS n ${where}`).get(...params);
+    const offset = (Math.max(1, query.page) - 1) * query.perPage;
+    const rows = this.stmt(`SELECT s.* ${where} ORDER BY s.id LIMIT ? OFFSET ?`).all(
+      ...params,
+      query.perPage,
+      offset,
+    ) as Record<string, unknown>[];
+    return { rows: rows.map(toSectionRow), total: Number(counted?.['n'] ?? 0) };
+  }
+
+  /**
    * Every stored key this citation was part-scoped into, across titles.
    *
    * A read of the bare upstream name (`4.125`) when the index holds

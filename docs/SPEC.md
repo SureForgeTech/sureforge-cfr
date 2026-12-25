@@ -591,7 +591,15 @@ every read names the authority it answers with:
   `title=all` is a search-only scope.
 - **The authority a citation names.** A citation that names its own title
   (`32 CFR § 70.1`) settles the ambiguity on its own; a citation that names
-  a different title than the read asked for is refused.
+  a different title than the read asked for is refused. `FAR` and `DFARS`
+  name Title 48 (parts 1-99 and 200-299) wherever a citation is read: section
+  reads, the search pin, `historical` and `redline` (a number with two hyphens,
+  `DFARS 215.404-71-1`, in section reads only). A search for a whole part
+  (`FAR Part 15`) lists that part's provisions in document order, each with
+  `score: 0` and no `matches`; a title scope or `part` filter that contradicts
+  it wins. A name whose part belongs elsewhere (`FAR 252.204-7012`), and
+  another codified supplement's name (`GSAR 552.212-4`), is refused by a read
+  and explained in a search's `notice`; neither is corrected.
 - **The display form names the authority**: Title 38 keeps its published form
   (`38 C.F.R. § 4.130`), every other title uses `32 CFR § 70.1`. An APPENDIX
   carries its title alongside its

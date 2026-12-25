@@ -96,6 +96,9 @@ export function normalizeCitation(input: string): ParsedCitation | null {
  * what a citation body is; they differ only in the title prefix they
  * accept.
  *
+ * An agency name stands for a title, so `FAR 52.204-21` names Title 48 here
+ * too; a name this tool cannot follow is explained by {@link agencyProblem}.
+ *
  * @returns `null` when the input names no title, or names one that is not
  *   a CFR title.
  */
@@ -103,7 +106,10 @@ export function normalizeTitledCitation(input: string): TitledCitation | null {
   const trimmed = collapseWhitespace(input);
   if (trimmed.length === 0 || trimmed.length > MAX_CITATION_LENGTH) return null;
   const match = /^(\d{1,2})\s+c\.?f\.?r\.?\.?\s*(.*)$/i.exec(trimmed);
-  if (match === null) return null;
+  if (match === null) {
+    const agency = parseAgencyCitation(trimmed);
+    return agency?.kind === 'section' ? agency : null;
+  }
   const title = Number(match[1]);
   if (!Number.isInteger(title) || title < MIN_TITLE || title > MAX_TITLE) return null;
   const body = parseCitationBody(match[2] ?? '');
@@ -131,6 +137,17 @@ const AGENCY_RANGES = new Map<string, { title: number; firstPart: number; lastPa
 /** The agency name and the provision it names. */
 const AGENCY_PREFIX_RE = /^(FAR|DFARS)\s+(.*)$/i;
 
+/** `FAR Part 15`: a whole part, which is a scope to list and not a provision to read. */
+const AGENCY_PART_RE = /^(FAR|DFARS)\s+part\s+(\d{1,4})\.?$/i;
+
+/**
+ * The other agency supplements codified in Title 48. Their names are
+ * recognised only to be refused with a reason. A number from part 300 up has
+ * to follow, because `CAR`, `TAR` and `JAR` are words too.
+ */
+const OTHER_SUPPLEMENT_RE =
+  /^(HHSAR|AGAR|GSAR|DOSAR|AIDAR|VAAR|DEAR|DTAR|TAR|CAR|DIAR|EPAAR|FEHBAR|NFS|IAAR|NRCAR|LIFAR|SSAR|HUDAR|NSFAR|JAR|DOLAR|HSAR|EDAR) (?:clause )?§? ?(part \d{3,4}|\d{3,4}\.\d[\w-]*)/i;
+
 /** The `clause` word a contractor writes between the name and the number. */
 const CLAUSE_WORD_RE = /^clause\s+/i;
 
@@ -150,6 +167,54 @@ function stripTrailingQualifiers(text: string): string {
     if (next === stripped) return stripped;
     stripped = next;
   }
+}
+
+/** Why a name and the part it carries disagree, or `undefined` when they agree. */
+function partDisagreement(
+  name: string,
+  part: number,
+  cited = 'the citation names',
+): string | undefined {
+  const range = AGENCY_RANGES.get(name);
+  if (range === undefined || (part >= range.firstPart && part <= range.lastPart)) return undefined;
+  return (
+    `${name} covers Title ${range.title} parts ${range.firstPart}-${range.lastPart}, ` +
+    `but ${cited} part ${part} — the prefix and the part disagree`
+  );
+}
+
+/** The Title 48 part a whole-part citation (`FAR Part 15`) names, when the name covers it. */
+export function parseAgencyPart(input: string): { title: number; part: string } | null {
+  const match = AGENCY_PART_RE.exec(collapseWhitespace(input));
+  if (match === null) return null;
+  const part = Number(match[2]);
+  const name = (match[1] ?? '').toUpperCase();
+  if (partDisagreement(name, part) !== undefined) return null;
+  return { title: 48, part: String(part) };
+}
+
+/**
+ * Why a citation written with an agency name cannot be followed: its part
+ * belongs to another regulation, or the name is one this tool does not read.
+ * `undefined` when the text is not such a citation.
+ */
+export function agencyProblem(input: string): string | undefined {
+  const trimmed = collapseWhitespace(input);
+  const agency = parseAgencyCitation(trimmed);
+  if (agency?.kind === 'mismatch') return agency.message;
+  const part = AGENCY_PART_RE.exec(trimmed);
+  if (part !== null) {
+    const number = Number(part[2]);
+    return partDisagreement((part[1] ?? '').toUpperCase(), number);
+  }
+  const other = OTHER_SUPPLEMENT_RE.exec(trimmed);
+  if (other === null) return undefined;
+  const name = (other[1] ?? '').toUpperCase();
+  const number = (other[2] ?? '').toLowerCase();
+  return (
+    `${name} is not a name this tool reads (only FAR and DFARS are) — ` +
+    `use the Title 48 number instead: ${number.startsWith('part') ? `Title 48 ${number}` : `48 CFR ${number}`}`
+  );
 }
 
 /**
@@ -177,12 +242,8 @@ export function parseAgencyCitation(input: string): AgencyCitation | null {
   // The part the name claims: the leading digits are the part; a bare fragment claims none.
   const citation = body === null ? stripped.replace(/^§\s*/, '') : body.citation;
   const part = Number.parseInt(citation, 10);
-  if (citation.includes('.') && (part < range.firstPart || part > range.lastPart)) {
-    const message =
-      `${name} covers Title ${range.title} parts ${range.firstPart}-${range.lastPart}, ` +
-      `but ${citation} is part ${part} — the prefix and the part disagree`;
-    return { kind: 'mismatch', message };
-  }
+  const message = Number.isNaN(part) ? undefined : partDisagreement(name, part, `${citation} is`);
+  if (citation.includes('.') && message !== undefined) return { kind: 'mismatch', message };
   if (body === null) return { kind: 'loose', body: stripped, title: range.title };
   return { kind: 'section', citation: body.citation, title: range.title };
 }

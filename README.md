@@ -321,10 +321,15 @@ Contractors write acquisitions clauses by the name of their regulation, and
 `get` reads them in that form: the FAR is Title 48 parts 1-99, the DFARS
 parts 200-299. A name that disagrees with the part it carries
 (`FAR 252.204-7012`) is reported with the reason, never silently corrected.
+Search reads them too, on the web page, the HTTP API and MCP as well as here,
+and `FAR Part 15` lists that whole part in order. `historical` and `redline`
+take section names such as `FAR 52.204-21`. Other agency supplements (`GSAR 552.212-4`) are
+not read by name; the answer gives the Title 48 number to use instead.
 
 ```bash
 cfr-free get "FAR 52.204-21"
 cfr-free get "DFARS clause 252.204-7012"
+cfr-free search "FAR Part 15"
 ```
 
 `cfr-free refs` reshapes the same provision into its citation graph —

@@ -587,9 +587,10 @@ export function registerTools(
         '`kind` to restrict results to one provision kind ("section" or "appendix"), and ' +
         '`chapter` to scope to one chapter by its Roman-numeral identifier (e.g. "I"; exact, case-sensitive). ' +
         'Follow up with get_section to read a hit in full. ' +
-        'If the query itself is a citation (e.g. "4.130" or "38 CFR 4.16"), matching ' +
+        'If the query itself is a citation (e.g. "4.130", "38 CFR 4.16" or "FAR 52.204-21"), matching ' +
         'sections in scope are pinned to the top of page 1 (totals include pins on every page) ' +
-        "and marked `direct: true`. A citation that names a title pins only that title's section. The pinned hit's " +
+        'and marked `direct: true`. "FAR Part 15" lists that whole part in order. ' +
+        "A citation that names a title pins only that title's section. The pinned hit's " +
         '`inResults` flag reports whether it also matched the ranked results. ' +
         'Quoted spans (e.g. "exact regulatory language") are emitted as FTS5 phrase queries — the last token gets a prefix wildcard (so "language" also matches "languages"); earlier tokens are matched exactly. ' +
         'Hits are ranked by LEXICAL OVERLAP with the query, not by legal authority: the first hit is the provision sharing the most words with the query, which is often not the provision that governs the question. ' +
@@ -675,7 +676,7 @@ export function registerTools(
       title: 'Read a CFR section',
       description:
         'Fetch the full text of one CFR section or appendix as markdown. Accepts flexible citations: ' +
-        '"4.125", "§ 4.125", "38 CFR 4.125", or appendix names like "Appendix A to Part 4". ' +
+        '"4.125", "§ 4.125", "38 CFR 4.125", "FAR 52.204-21", or appendix names like "Appendix A to Part 4". ' +
         'Returns heading, hierarchy path, issue date, the CFR title the provision belongs to, ' +
         'and an ecfr.gov permalink — or null plus `sourceUrlGap` when no exact official link exists. ' +
         'A bare citation must resolve uniquely across the local index. ' +
