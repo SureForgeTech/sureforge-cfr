@@ -45,6 +45,28 @@ One measured run (version 0.2.6, December 2026) took about 4 minutes and used
 an AI app:** 0.2.6 does not answer the app until the first download has
 finished, and the app may give up first.
 
+### A contractor's setup in one step
+
+`cfr-free update --preset contractor` chooses Titles 2, 32 and 48 — the
+contractor set — in one step. It is the same choice `CFR_TITLES=2,32,48`
+makes, through the same setting, so the index keeps those titles for every
+later command exactly as it does for that variable:
+
+```bash
+npx -y cfr-free update --preset contractor   # Titles 2, 32 and 48, remembered for later commands
+npx -y cfr-free search "basic safeguarding of covered contractor information systems"
+```
+
+`CFR_TITLES` keeps working unchanged. If both are set and name different
+titles the command fails with a message naming both, instead of guessing;
+an unknown preset name fails the same way.
+
+Ask your connected assistant, for example: _"What does FAR 52.204-21
+require, and where does it say so?"_ Its answer should quote the
+regulation text, cite the section, give the index date, and never state
+that a company is compliant — the index says what the regulation says, not
+whether any company meets it.
+
 Next: [connect an AI app](#use-with-claude-mcp), or follow
 [First 10 minutes](docs/first-ten-minutes.md).
 
@@ -673,19 +695,19 @@ angle-bracket autolinks in the Markdown body. Bare URLs are preserved.
 All configuration is environment variables (flags are deliberately avoided so
 MCP client configs stay uniform):
 
-| Variable              | Default                    | Meaning                                                                                           |
-| --------------------- | -------------------------- | ------------------------------------------------------------------------------------------------- |
-| `CFR_INDEX_PATH`      | `~/.cfr-free/index.sqlite` | SQLite index location                                                                             |
-| `CFR_TITLES`          | titles chosen, else `all`  | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
-| `CFR_MAX_AGE_DAYS`    | `7`                        | Index older than this is reported stale                                                           |
-| `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when the index is empty, stale or missing a configured title                      |
-| `CFR_REFRESH_HOURS`   | `0`                        | Hours between background refreshes while serving (0 = off)                                        |
-| `CFR_HOST`            | `127.0.0.1`                | HTTP bind address                                                                                 |
-| `CFR_PORT`            | `8787`                     | HTTP bind port                                                                                    |
-| `CFR_ALLOW_REMOTE`    | unset                      | Set `1` to permit non-loopback binds                                                              |
-| `CFR_ALLOWED_HOSTS`   | unset                      | Host names the server answers to besides loopback (a proxy); setting it also guards a remote bind |
-| `CFR_TRUSTED_PROXIES` | unset                      | Comma-separated proxy IPs trusted to forward client addresses for rate limiting                   |
-| `CFR_LOG_LEVEL`       | `info`                     | `debug` \| `info` \| `warn` \| `error`                                                            |
+| Variable              | Default                    | Meaning                                                                                                                                                            |
+| --------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `CFR_INDEX_PATH`      | `~/.cfr-free/index.sqlite` | SQLite index location                                                                                                                                              |
+| `CFR_TITLES`          | titles chosen, else `all`  | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority. `cfr-free update --preset contractor` names 2, 32 and 48 from the command line |
+| `CFR_MAX_AGE_DAYS`    | `7`                        | Index older than this is reported stale                                                                                                                            |
+| `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when the index is empty, stale or missing a configured title                                                                                       |
+| `CFR_REFRESH_HOURS`   | `0`                        | Hours between background refreshes while serving (0 = off)                                                                                                         |
+| `CFR_HOST`            | `127.0.0.1`                | HTTP bind address                                                                                                                                                  |
+| `CFR_PORT`            | `8787`                     | HTTP bind port                                                                                                                                                     |
+| `CFR_ALLOW_REMOTE`    | unset                      | Set `1` to permit non-loopback binds                                                                                                                               |
+| `CFR_ALLOWED_HOSTS`   | unset                      | Host names the server answers to besides loopback (a proxy); setting it also guards a remote bind                                                                  |
+| `CFR_TRUSTED_PROXIES` | unset                      | Comma-separated proxy IPs trusted to forward client addresses for rate limiting                                                                                    |
+| `CFR_LOG_LEVEL`       | `info`                     | `debug` \| `info` \| `warn` \| `error`                                                                                                                             |
 
 Logs go to **stderr** only — stdout is reserved for MCP's JSON-RPC protocol.
 They are structured JSON lines, except when stderr is a terminal and
