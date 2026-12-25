@@ -1,6 +1,18 @@
-import { listClause, shareWords, startsEntry, type ListedClause } from './clause-entry.js';
+import {
+  listClause,
+  shareWords,
+  shortWords,
+  startsEntry,
+  type ListedClause,
+} from './clause-entry.js';
 import { findNumbers, type FoundNumber } from './clause-number.js';
-import { formatClauseDate, hasWords, namesVersion, saysChanged } from './clause-words.js';
+import {
+  clipWords,
+  formatClauseDate,
+  hasWords,
+  namesVersion,
+  saysChanged,
+} from './clause-words.js';
 
 /**
  * Read the rows of a table or a CSV file. The first clause number in a row is
@@ -81,7 +93,7 @@ function withoutNumber(cell: string, found: readonly FoundNumber[], number: stri
 }
 
 /** The words of a row beside the cell its number stands in, in the order they are read. */
-function wordsBeside(cells: readonly string[], home: number, columns: TableColumns): string[] {
+function wordsBeside(cells: readonly string[], home: number, columns: TableColumns): string {
   const take = (column: number): string => (column === home ? '' : (cells[column] ?? ''));
   const alternateDate = dateCell(take(columns.alternateDate));
   const alternate = alternateCell(take(columns.alternate));
@@ -100,8 +112,9 @@ function wordsBeside(cells: readonly string[], home: number, columns: TableColum
     return !columns.aside.has(index) || saysChanged(cell) || namesVersion(cell);
   });
   // A date cell belongs to the clause, so it is read before an alternate's cell.
-  const alternates = others.filter((cell) => /^\W*alt/i.test(cell));
-  return [...named, ...others.filter((cell) => !alternates.includes(cell)), ...alternates];
+  const isAlternate = (cell: string): boolean => /^\W*alt/i.test(cell);
+  const ordered = [...others.filter((cell) => !isAlternate(cell)), ...others.filter(isAlternate)];
+  return clipWords([...named, ...ordered].join(' | '));
 }
 
 /** `DFARS` in a cell of its own before a number of the FAR. */
@@ -119,13 +132,14 @@ function readRow({ cells, line }: TableRow, columns: TableColumns): ListedClause
     index === home ? cell : withoutNumber(cell, numbers[index] ?? [], first.number),
   );
   const beside = wordsBeside(plain, home, columns);
+  const besideOthers = shortWords(beside);
   return numbers.flatMap((found, index) => {
     const shares = shareWords(cells[index] ?? '', found);
     return found.flatMap((item, at) => {
       const share = shares[at];
       if (share === undefined || (index !== home && item.number === first.number)) return [];
       if (index !== home) return [listClause(item, line, share)];
-      const words = [share.words, ...beside].join(' | ');
+      const words = `${share.words} | ${at === 0 ? beside : besideOthers}`;
       // Two numbers in one cell: the rest of the row may be about either.
       const named = { ...item, conflict: item.conflict ?? conflictBeside(cells[home - 1], item) };
       return [listClause(named, line, { words, entry: share.entry && at === 0, mention: false })];
@@ -139,31 +153,45 @@ function continues(cells: readonly string[], home: number): boolean {
   return hasWords(text) && ((cells[home] ?? '') === '' || namesVersion(text));
 }
 
-/** The row above and the row that goes on with it, cell by cell. */
-function mergeRows(above: readonly string[], row: readonly string[]): string[] {
-  const longer = above.length > row.length ? above : row;
-  return longer.map((_, index) => [above[index], row[index]].filter(Boolean).join('\n'));
+/** One entry of a table: its row, and the rows that go on with it. */
+interface TableEntry {
+  readonly rows: TableRow[];
+  /** The cell its number stands in. */
+  readonly home: number;
+  readonly columns: TableColumns;
+}
+
+/** Bring the rows of an entry into one, cell by cell. */
+function mergeRows({ rows }: TableEntry): TableRow {
+  const merged: string[][] = [];
+  for (const { cells } of rows) {
+    for (const [index, cell] of cells.entries()) {
+      const above = (merged[index] ??= []);
+      if (cell !== '') above.push(cell);
+    }
+  }
+  return { line: rows[0]?.line ?? 0, cells: merged.map((parts) => parts.join('\n')) };
 }
 
 /** Read every row, with or without a header; `after` is a line under the table that goes with it. */
 export function readTable(rows: readonly TableRow[], after = ''): ListedClause[] {
-  const entries: { row: TableRow; home: number; columns: TableColumns }[] = [];
+  const entries: TableEntry[] = [];
   let columns = NO_COLUMNS;
   for (const row of rows) {
     const home = row.cells.findIndex((cell) => findNumbers(cell).length > 0);
     const last = entries.at(-1);
     if (home >= 0) {
-      entries.push({ row, home, columns });
+      entries.push({ rows: [row], home, columns });
     } else if (last !== undefined && continues(row.cells, last.home)) {
       // A long title, or a deviation, on a row of its own.
-      last.row = { line: last.row.line, cells: mergeRows(last.row.cells, row.cells) };
+      last.rows.push(row);
     } else if (row.cells.some(hasWords)) {
       columns = columnsOf(row.cells) ?? columns;
     }
   }
-  const last = entries.at(-1);
-  if (last !== undefined && after !== '') {
-    last.row = { line: last.row.line, cells: [...last.row.cells, after] };
-  }
-  return entries.flatMap((entry) => readRow(entry.row, entry.columns));
+  return entries.flatMap((entry, at) => {
+    const { line, cells } = mergeRows(entry);
+    const more = at === entries.length - 1 && after !== '' ? [after] : [];
+    return readRow({ line, cells: [...cells, ...more] }, entry.columns);
+  });
 }

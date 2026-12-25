@@ -229,32 +229,41 @@ function takeStatutes(text: string): string {
 function trimRun(text: string): string {
   let start = 0;
   let end = text.length;
-  while (start < end && ' ,;:.|)[]-–—"*†‡'.includes(text.charAt(start))) start += 1;
-  while (end > start && ' ,;:.|([]-–—"*†‡'.includes(text.charAt(end - 1))) end -= 1;
+  while (start < end && ' ,;:.|)[]-–—"/*†‡'.includes(text.charAt(start))) start += 1;
+  while (end > start && ' ,;:.|([]-–—"/*†‡'.includes(text.charAt(end - 1))) end -= 1;
   return text.slice(start, end);
 }
 
 const JOINER_RE = new RegExp(`,? (?:with|and) ?(?=${TAKEN})`, 'gi');
 const RUN_END_RE = new RegExp(`[|\\n${TAKEN}]`);
 
+/** `Title:` and the like, where an entry is written as a form. */
+const LABEL_RE = /^\W*(?:title|name|description|date|effective date) ?:/i;
+
 /** The runs of words in what is left, but for those that only join or close an entry. */
 function runsOf(text: string): string[] {
   return text
     .replace(JOINER_RE, '')
     .split(RUN_END_RE)
-    .map((run) => trimRun(run.replace(/\s+/g, ' ')))
+    .map((run) => trimRun(run.replace(LABEL_RE, '')))
     .filter(hasWords)
     .filter(
       (run) =>
-        !/^(?:with|and|or|of|end of (?:clause|provision)|(?:incorporated )?by reference)$/i.test(
+        !/^\(?(?:with|and|or|of|end of (?:clause|provision)|(?:incorporated )?by reference)\)?$/i.test(
           run,
         ),
     );
 }
 
+/** As much of the text as is read, and one character more to tell that there was more. */
+export function clipWords(text: string): string {
+  return text.replace(/ {2,}/g, ' ').slice(0, MAX_WORDS_CHARS + 1);
+}
+
 /** Read the words listed for a clause. */
 export function readDetails(raw: string): ListedDetails {
-  const text = raw.slice(0, MAX_WORDS_CHARS).replaceAll(TAKEN, ' ');
+  const whole = clipWords(raw);
+  const text = whole.slice(0, MAX_WORDS_CHARS).replaceAll(TAKEN, ' ');
   const named = takeStatutes(text);
   const plain = named.replace(DEVIATION_RE, TAKEN);
   const alternates = takeAlternates(plain);
@@ -273,7 +282,7 @@ export function readDetails(raw: string): ListedDetails {
       ...alternates.unread,
       ...dates.unread,
       ...(footnote === null ? [] : [footnote[0]]),
-      ...(raw.length > MAX_WORDS_CHARS ? ['what follows the first 4,000 characters'] : []),
+      ...(whole.length > MAX_WORDS_CHARS ? ['what follows the first 4,000 characters'] : []),
     ],
   };
 }

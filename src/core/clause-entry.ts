@@ -37,7 +37,7 @@ const LEAD_WORDS_RE = new RegExp(
   'gi',
 );
 const ENUMERATOR_RE =
-  /^[\W_]*(?:\((?:[ivxl]+|[a-z]{1,2}|\d{1,3})\)|(?:[ivxl]+|[a-z]|\d{1,3})[.)] |x )/i;
+  /^[\W_]*(?:\((?:[ivxl]+|[a-z]{1,2}|\d{1,3})\)|(?:[ivxl]+|[a-z]|\d{1,3})[.)] |[a-z\d]{1,4}\.[\d.]{1,8} |x )/i;
 const PROSE_LEAD_RE = new RegExp(
   `\\b(?:at|with|of|by|in|on|see|to|under|per|from|than|for|the|and|or|is|are|clauses?|provisions?)\\W*(?:${REGULATION})?\\W*$`,
   'i',
@@ -82,6 +82,12 @@ function shareLeading(lead: string, between: readonly string[]): string[] {
   });
 }
 
+/** The beginning of words that another number has in full; what is cut leaves a word to be reported. */
+export function shortWords(text: string): string {
+  const words = text.replace(/ {2,}/g, ' ');
+  return words.length > 300 ? `${words.slice(0, 300)} and more` : words;
+}
+
 /** `number Title (DATE); number Title (DATE)`: the words follow. */
 function shareFollowing(between: readonly string[]): { words: string; own: boolean }[] {
   const shared: { words: string; own: boolean }[] = [];
@@ -93,7 +99,7 @@ function shareFollowing(between: readonly string[]): { words: string; own: boole
     const closed = !hasWords(previous) || /(?:[;,/&|)]|\band|\bor|\d{4})\s*$/i.test(previous);
     // `52.219-6 and 52.219-7 (NOV 2020)`: so may the words after.
     const bare = /^\W*(?:and|or)?\W*$/i.test(after.slice(0, 40)) && !hasWords(after.slice(40));
-    if (!bare) later = after;
+    if (!bare) later = shortWords(after);
     const words = `${closed ? '' : `${previous} | `}${after}${bare ? ` | ${later}` : ''}`;
     shared.push({ words, own: closed && !(bare && hasWords(later)) });
   }
