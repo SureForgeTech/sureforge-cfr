@@ -38,7 +38,7 @@ const CONTINUATION_WINDOW = 200;
 const AGENCY_ENUMERATOR = String.raw`(?:\([a-z0-9]{1,2}\)\s*|(?:\d{1,2}|[a-z])\.\s+)`;
 /** Where a list may pick up its next number: a line start, or a list separator. */
 const AGENCY_ANCHOR_RE = new RegExp(
-  String.raw`\n\s*(?:[-*•|]\s*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\and\b|\bor\b)\s*(?:${AGENCY_ENUMERATOR})?`,
+  String.raw`\n\s*(?:[-*•|]\s*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\band\b|\bor\b)\s*(?:${AGENCY_ENUMERATOR})?`,
   'gi',
 );
 /** One heading word, with the indentation that may stand before it. */
