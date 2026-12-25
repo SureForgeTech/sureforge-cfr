@@ -123,7 +123,7 @@ src/
     part-number.ts    canonical part-number spelling for filters
     path-shape.ts     one path classification before SQLite opens it
     point-in-time.ts  the "a date is a selector, not a stamp" notice, shared by the change views
-    query.ts          the query language: tokenizer, synonyms, FTS5 fragments, stopwords
+    query.ts          the query language: tokenizer, synonyms, title-scoped readings, FTS5 fragments, stopwords
     redline.ts        per-provision line redline between two issue dates
     renderer.ts       bounded HTML section-renderer fallback for historical and redline reads
     references.ts     same-title and cross-title reference extraction

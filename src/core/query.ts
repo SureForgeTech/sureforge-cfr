@@ -5,8 +5,9 @@
  * WHY THIS FILE EXISTS. CR-32 found `store.ts` carrying two independently
  * evolvable concerns. Between the SQL constants and the `Store` class sat a
  * self-contained query interpreter — the tokenizer, the curated synonym
- * table, the FTS5 fragment builder, the stopword list, the "did this hit
- * answer the question" rules — with no SQLite dependency at all.
+ * table, the title-scoped readings (the contractor shorthand of
+ * `titles.ts`), the FTS5 fragment builder, the stopword list, the "did
+ * this hit answer the question" rules — with no SQLite dependency at all.
  *
  * Every function here was small, documented and single-purpose, which is
  * exactly why the overload went unnoticed: CR-15 could arise (the FTS query
