@@ -495,8 +495,10 @@ contract) and reports `or`, the only candidate tier.
 **The order of the hits** (this exact order):
 
 1. **the heading-phrase key** DESC — a hit whose HEADING carries the
-   query's CONTENT terms as a phrase (or the corpus phrase a synonym stands
-   for) outranks the body-only hits. The delivery log's §13 row 4 promises that
+   query's CONTENT terms as a phrase (or the phrase a curated expansion
+   stands for — the claims synonym in a Title 38 search, the contractor
+   phrase in a title that owns the word) outranks the body-only hits. The
+   delivery log's §13 row 4 promises that
    "citation/heading matches outrank body-only hits", and the bm25 column
    weights (citation 10, heading 5, text 1) do NOT deliver it: bm25 weighs
    term frequency WITHIN a column, so a section whose body repeats the

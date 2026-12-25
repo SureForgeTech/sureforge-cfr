@@ -69,18 +69,19 @@ export function readsClaimsShorthand(scope: TitleScope | undefined): boolean {
 
 /**
  * One contractor shorthand word: the regulatory phrase it stands for, and
- * the CFR titles in which it means exactly that.
+ * the CFR titles in which a search for the word also finds that phrase.
  */
 export interface ContractorShorthand {
   /** The phrase the acronym stands for ("cmmc" → "cybersecurity maturity model certification"). */
   readonly phrase: string;
-  /** The titles in which the acronym has that one clear meaning. */
+  /** The titles in which a search for the acronym also finds the phrase. */
   readonly titles: readonly number[];
 }
 
 /**
- * Contractor shorthand: the abbreviations a federal contractor writes, and
- * the titles each one has ONE clear meaning in.
+ * Contractor shorthand: the abbreviations a federal contractor writes, the
+ * phrase each one stands for, and the titles in which a search for it also
+ * finds that phrase.
  *
  * WHY THIS FILE EXISTS. The claims shorthand above is Title 38's, and its
  * words mean something else elsewhere ("dic" in Title 12 is not

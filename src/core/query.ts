@@ -131,7 +131,8 @@ export function expandAbbreviationsIn(text: string): string {
  *   phrase — the tokenizer would drop "A&A" to two single letters. Only a
  *   STANDALONE abbreviation counts: "VA&A" is a different word.
  * - Every other word is a token, expanded through the curated synonym map
- *   when the corpus spells the concept differently.
+ *   when the corpus spells the concept differently, or through the
+ *   contractor table when the scope is a title that owns the word.
  *
  * Spans (quoted or substituted) come first, then the bare tokens — the
  * order the FTS builder has always emitted them in.
@@ -208,8 +209,8 @@ export function queryTerms(raw: string, scope: TitleScope = DEFAULT_TITLE): read
     const claims =
       shorthand && Object.hasOwn(SYNONYM_PHRASES, token) ? SYNONYM_PHRASES[token] : undefined;
     // The contractor table is scoped by TITLE, not by the claims reading:
-    // each word expands only in the titles where it has one clear meaning,
-    // and nowhere else.
+    // each word expands only in the titles the table names, and nowhere
+    // else.
     const contractor = contractorShorthand(scope, token);
     const expansions: string[] = [];
     if (claims !== undefined) {
@@ -295,7 +296,8 @@ export function buildFtsQueries(terms: readonly QueryTerm[]): FtsQueries | null 
  * Quoted spans become phrase queries (exact token sequence, prefix on the
  * last token) so verbatim regulatory language can be searched as written.
  * Every other token is emitted as a quoted prefix (`"tok"*`), optionally
- * grouped with a curated claims-language synonym phrase. User input can
+ * grouped with a curated expansion phrase — the claims-language synonym in
+ * a Title 38 search, the contractor phrase in a title that owns the word. User input can
  * never introduce FTS5 operators: every emitted piece is alphanumeric
  * tokens wrapped in quotes, and the result is always passed to SQLite as a
  * bound parameter, never concatenated into SQL.
