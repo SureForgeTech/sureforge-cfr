@@ -301,4 +301,17 @@ describe('the option and the assistant wording are documented', () => {
     expect(flatReadme).toContain('fails with a message naming both');
     expect(flatReadme).toContain('an unknown preset name fails');
   });
+
+  it('says what ends the remembered choice of titles', () => {
+    // The index keeps the titles it holds only until every title is asked
+    // for: a full-catalog sync ends the choice for good, and later commands
+    // cover every title again. The docs must not promise more than that.
+    const flatUsage = USAGE.replace(/\s+/g, ' ');
+    expect(flatUsage).toContain(
+      'kept for later commands until a full-catalog sync ends that choice',
+    );
+    expect(flatReadme).toContain('until every title has been asked for');
+    expect(flatReadme).toContain('update --title all');
+    expect(spec).toContain('a full-catalog sync ends that choice for good');
+  });
 });
