@@ -1,307 +1,201 @@
-import { normalizeTitledCitation, parseAgencyCitation } from './citations.js';
+import { listClause, shareWords, trimLead, type ListedClause } from './clause-entry.js';
+import { cleanLine, findNumbers, joinSplitNumbers, type FoundNumber } from './clause-number.js';
+import { readTable, type TableRow } from './clause-table.js';
+import { hasWords, readDetails, saysChanged, startsWithVersion } from './clause-words.js';
 import { splitCsv } from './csv.js';
 
 /**
- * Read the clause list out of a solicitation: plain text, Markdown or CSV.
+ * Read the clause list out of a solicitation: plain text or Markdown.
  *
- * Every step walks its input once, and the patterns that look at free text
- * only ever see a slice of {@link MAX_ENTRY_CHARS}, so a hostile file costs
- * time in proportion to its size. Nothing here is capped in COUNT: a list
- * comes back whole.
+ * Every number comes back, and with it every word that may belong to it, so
+ * that the comparison can tell "all of this was read" from "something here
+ * was not". Each step walks its input once and the words read for one clause
+ * are bounded, so a hostile file costs time in proportion to its size.
+ * Nothing here is capped in COUNT: a list comes back whole.
  */
 
-/** A month and a year, the only date a clause carries. */
-export interface ClauseDate {
-  readonly month: number;
-  readonly year: number;
+/** How many lines after a number may belong to it. */
+const MAX_TAIL_LINES = 12;
+/** How much of a line is looked at for what its number belongs to. */
+const MAX_LINE_CHARS = 600;
+
+/** A page number on a line of its own. */
+const PAGE_RE = /^(?:\W*|\W*page\W*)\d{1,3}(?:\W*|\W*of\W*\d{1,3}\W*)$/i;
+
+/** An HTML tag, the address of a Markdown link, or an address by itself. */
+const LINK_RE =
+  /<\/?(?:a|b|br|code|div|em|font|h\d|i|li|ol|p|small|span|strong|su[bp]|table|tbody|t[dhr]|thead|u|ul)\b[^<>]{0,300}>|\]\([^()\s]*\)|(?<![^\s(<])https?:[^\s|)\]>"',;]+/gi;
+
+/** The lines of a document, and what each is. */
+interface Document {
+  readonly lines: readonly string[];
+  readonly numbers: readonly (readonly FoundNumber[])[];
+  /** For each line, the next one with words on it that is not a page number. */
+  readonly nextWords: readonly number[];
 }
 
-/** What the words after a clause number say. Empty `title` means none was listed. */
-export interface ListedDetails {
-  readonly title: string;
-  readonly date: ClauseDate | null;
-  /** `I`, `II`, … when the entry names an alternate. */
-  readonly alternate: string | null;
-  readonly alternateDate: ClauseDate | null;
-  /** True when the entry says it is a deviation. */
-  readonly deviation: boolean;
+/** Take the Markdown marks off a line, and keep what they say. */
+function plainLine(line: string): string {
+  if (line === '') return line;
+  const text = cleanLine(line).replace(/\\(?=[-.*_[\]()|])/g, '');
+  const read = text
+    .replace(/~~|<\/?(?:del|s|strike)>/gi, ' (struck out) ')
+    .replace(LINK_RE, (link) => (/deviation/i.test(link) ? ' deviation ' : ' '))
+    .replace(/(?<!\w)(\*{1,3}|_{1,3}|`{1,3})(?=\S)([^*_`]+)\1(?!\w)/g, '$2');
+  if (read === text) return read;
+  // A number that stands only in a link's address is still a listed number.
+  const shown = new Set(findNumbers(read).map(({ number }) => number));
+  const linked = new Set(findNumbers(text).map(({ number }) => number));
+  return [read, ...[...linked].filter((number) => !shown.has(number))].join(' ');
 }
 
-/** One listed clause. */
-export interface ListedClause {
-  /** The clause number as Title 48 spells it, for example `52.204-21`. */
-  readonly number: string;
-  /** 1-based line (in CSV, the row) the number stands on. */
-  readonly line: number;
-  /** Set when the entry says FAR or DFARS and the number belongs to the other. */
-  readonly conflict: string | null;
-  /**
-   * The ways to read the entry, shortest first: its own line, then that line
-   * joined with the few after it. A title may wrap, and only the
-   * indexed heading can say whether it did.
-   */
-  readonly readings: readonly ListedDetails[];
-  /** False for a number met in running text: the words after it may be prose. */
-  readonly entry: boolean;
+function readDocument(text: string): Document {
+  const lines = joinSplitNumbers(text.split(/\r\n|\r|\n/).map(plainLine)).map((line) =>
+    line.trim(),
+  );
+  const nextWords = Array.from(lines, () => lines.length);
+  for (let index = lines.length - 2; index >= 0; index -= 1) {
+    const next = lines[index + 1] ?? '';
+    const words = hasWords(next) && !PAGE_RE.test(next);
+    nextWords[index] = words ? index + 1 : (nextWords[index + 1] ?? lines.length);
+  }
+  return { lines, nextWords, numbers: lines.map(findNumbers) };
 }
 
-/** How much of an entry is read for its title, dates and alternate. */
-const MAX_ENTRY_CHARS = 600;
-/** How much text before a number may still be a bullet, an enumerator or a name. */
-const MAX_LEAD_CHARS = 40;
-/** How many wrapped lines may belong to one entry. */
-const MAX_WRAPPED_LINES = 3;
-
-/** Solicitation provisions and clauses live in part 52 of the FAR and of every supplement. */
-const CLAUSE_NUMBER_RE = /(?<!\d|\d[.-])\d{0,2}52\.2\d\d-\d{1,4}(?!\d|-\d)/g;
-
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const MONTH_NAME =
-  '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
-/** `NOV 2021`, `Nov. 8, 2021`, `NOV/2021`, Excel's `Nov-21`, `11/2021`, `11/8/2021`, `2021-11-08`. */
-const DATE_RE = new RegExp(
-  String.raw`\(?\b(?:${MONTH_NAME}(?:\.?[ /-]?(?: ?\d{1,2}, ?)?((?:19|20)\d\d)|-(\d\d))|(\d{1,2})/(?:\d{1,2}/)?((?:19|20)\d\d)|((?:19|20)\d\d)-(\d\d)(?:-\d\d)?)\b\)?`,
-  'i',
-);
-const ALTERNATE_RE = /\balt(?:ernate|\.)? ?([ivx]{1,5})\b/i;
-const DEVIATION_RE = /\(?\bdeviation\b[^()]{0,60}\)?/i;
-
-/** The month and year in a DATE_RE match, or null for a month that does not exist. */
-function dateFrom(match: RegExpExecArray): ClauseDate | null {
-  const [, name, longYear, shortYear, slashMonth, slashYear, isoYear, isoMonth] = match;
-  const month =
-    name === undefined
-      ? Number(slashMonth ?? isoMonth)
-      : MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
-  // Excel rewrites `NOV 2021` as `Nov-21`. The FAR began in 1984.
-  const short = Number(shortYear);
-  const year = Number(longYear ?? slashYear ?? isoYear ?? short + (short >= 84 ? 1900 : 2000));
-  return month >= 1 && month <= 12 ? { month, year } : null;
+function isTableRow(line: string): boolean {
+  return line.indexOf('|') !== line.lastIndexOf('|');
 }
 
-/** The first month-and-year in `text` and where it stands. */
-export function findClauseDate(
-  text: string,
-): { readonly date: ClauseDate; readonly start: number; readonly end: number } | null {
-  const match = DATE_RE.exec(text);
-  const date = match === null ? null : dateFrom(match);
-  if (match === null || date === null) return null;
-  return { date, start: match.index, end: match.index + match[0].length };
-}
-
-/** `NOV 2021`: the form the FAR prints. */
-export function formatClauseDate(date: ClauseDate): string {
-  return `${(MONTHS[date.month - 1] ?? '').toUpperCase()} ${date.year}`;
-}
-
-/** Drop the punctuation that separates a title from its number and date. */
-function trimTitle(text: string): string {
-  let start = 0;
-  let end = text.length;
-  while (start < end && ' ,;:.|)[]-–—"'.includes(text.charAt(start))) start += 1;
-  while (end > start && ' ,;:.|([]-–—"'.includes(text.charAt(end - 1))) end -= 1;
-  return text.slice(start, end).replace(/,? with$/i, '');
-}
-
-/** Split an entry at the alternate it names, if any. */
-function splitAlternate(text: string): { before: string; name: string | null; after: string } {
-  const match = ALTERNATE_RE.exec(text);
-  if (match === null) return { before: text, name: null, after: '' };
-  return {
-    before: text.slice(0, match.index),
-    name: (match[1] ?? '').toUpperCase(),
-    after: text.slice(match.index + match[0].length),
-  };
-}
-
-/** Read the title, dates and alternate out of the words that follow a number. */
-function readDetails(raw: string): ListedDetails {
-  const text = raw.slice(0, MAX_ENTRY_CHARS).replace(/\s+/g, ' ').trim();
-  // A date before the alternate is the clause's own; one after it is the alternate's.
-  const { before, name, after } = splitAlternate(text);
-  const own = findClauseDate(before);
-  // A layout may put the date first: then the title is what follows it.
-  const title =
-    own === null
-      ? readTitle(before)
-      : readTitle(before.slice(0, own.start)) || readTitle(before.slice(own.end));
-  return {
-    title,
-    date: own?.date ?? null,
-    alternate: name,
-    alternateDate: findClauseDate(after)?.date ?? null,
-    deviation: DEVIATION_RE.test(text),
-  };
-}
-
-/** The words before a deviation's marker, without the punctuation around them. */
-function readTitle(text: string): string {
-  return trimTitle(text.slice(0, DEVIATION_RE.exec(text)?.index));
-}
-
-/** One spelling for spaces and dashes; no control character survives into a report. */
-function cleanLine(line: string): string {
-  return line.replace(/[\p{Cc}\u00a0]/gu, ' ').replace(/[\u2010-\u2013\u2212]/g, '-');
-}
-
-/** True when only a bullet, a check box, an enumerator or a regulation's name stands before. */
-function startsEntry(lead: string): boolean {
-  if (lead.length > MAX_LEAD_CHARS) return false;
-  return !/[a-z]{3}/i.test(
-    lead.replace(/\b(?:[ivx]+|[A-Z]{1,6}ARS?|CFR|clause|provision)\b/gi, ''),
+/** A line that begins something else: a section heading, or the introduction of a list. */
+function isBoundary(line: string): boolean {
+  return (
+    /^(?:\W*(?:section [a-m]\b(?!\()|part [ivx]+\b)|#{1,6} )/i.test(line) || line.endsWith(':')
   );
 }
 
-interface FoundNumber {
-  readonly number: string;
-  readonly conflict: string | null;
-  readonly start: number;
-  readonly end: number;
+/** True when a line holds no number and is no table row, so its words may be another line's. */
+function isLoose(doc: Document, index: number): boolean {
+  const line = doc.lines[index] ?? '';
+  return line !== '' && (doc.numbers[index]?.length ?? 0) === 0 && !isTableRow(line);
 }
 
-/** Every clause number in a line, with the disagreement a FAR or DFARS name before it causes. */
-function findNumbers(line: string): FoundNumber[] {
-  const found: FoundNumber[] = [];
-  for (const match of line.matchAll(CLAUSE_NUMBER_RE)) {
-    const start = match.index;
-    const lead = line.slice(Math.max(0, start - 20), start);
-    const name = /\b(FAR|DFARS) (?:(?:clause|provision) )?$/i.exec(lead)?.[1];
-    const named = name === undefined ? null : parseAgencyCitation(`${name} ${match[0]}`);
-    found.push({
-      number: normalizeTitledCitation(`48 CFR ${match[0]}`)?.citation ?? match[0],
-      conflict: named?.kind === 'mismatch' ? named.message : null,
-      start,
-      end: start + match[0].length,
-    });
-  }
-  return found;
-}
-
-/** Where a table's header says the title, the date and the alternate are; -1 when it does not. */
-interface TableColumns {
-  readonly title: number;
-  readonly date: number;
-  readonly alternate: number;
-}
-
-const NO_COLUMNS: TableColumns = { title: -1, date: -1, alternate: -1 };
-
-function columnsOf(header: readonly string[]): TableColumns {
-  const at = (name: RegExp): number => header.findIndex((cell) => name.test(cell));
-  return {
-    title: at(/title|name|description|subject/i),
-    date: at(/date|effective/i),
-    alternate: at(/\balt/i),
-  };
-}
-
-/** True when a cell holds a date and nothing else. */
-function isDateCell(cell: string): boolean {
-  const found = findClauseDate(cell);
-  return found !== null && found.end - found.start === cell.length;
+/** Where a line stands to the number before it. */
+interface TailPlace {
+  /** True when an empty line comes between. */
+  readonly gap: boolean;
+  /** True when the number stands in a Markdown heading. */
+  readonly heading: boolean;
+  /** True when the number has no words so far. */
+  readonly alone: () => boolean;
 }
 
 /**
- * Read one table row. The first clause number is the row's entry; any other
- * number in the row is kept as a number met in text, so none is lost.
+ * True when a line may belong to the number before it: any line right under it
+ * does, and past an empty line one that names a date, an alternate, a
+ * deviation or a change, one that goes on in lower case or with the clause's
+ * own text, or, when the number has no words so far, one that may be its title.
  */
-function readRow(cells: readonly string[], columns: TableColumns, line: number): ListedClause[] {
-  const numbers = cells.map(findNumbers);
-  const home = numbers.findIndex((found) => found.length > 0);
-  const first = numbers[home]?.[0];
-  if (first === undefined) return [];
-  const rest = (cells[home] ?? '').slice(first.end, numbers[home]?.[1]?.start);
-  // With no header to go by, a cell is known by its look.
-  const pick = (column: number, looksRight: (cell: string) => boolean): string =>
-    column >= 0 && column !== home
-      ? (cells[column] ?? '')
-      : (cells.find((cell, index) => index !== home && looksRight(cell)) ?? '');
-  const title =
-    columns.title < 0 && /[a-z]{3}/i.test(rest)
-      ? ''
-      : pick(columns.title, (cell) => /[a-z]{4}/i.test(cell) && !isDateCell(cell));
-  const alternate = pick(columns.alternate, (cell) => /^alt/i.test(cell));
-  const entry = [
-    rest,
-    title === alternate ? '' : title,
-    pick(columns.date, isDateCell),
-    /^[ivx]+$/i.test(alternate) ? `Alternate ${alternate}` : alternate,
-  ].join(' | ');
-  const { number, conflict } = first;
-  const others = numbers.flat().slice(1);
-  return [
-    { number, line, conflict, readings: [readDetails(entry)], entry: true },
-    ...others.map((item) => numberOnly(item, line)),
-  ];
+function belongs(line: string, { gap, heading, alone }: TailPlace): boolean {
+  if (startsWithVersion(line)) return true;
+  // A colon ends the introduction of the next list, or the title of a number that has none.
+  if (isBoundary(line)) return line.endsWith(':') && alone();
+  if (!gap || heading || saysChanged(line)) return true;
+  return /^(?:\(a\)|\p{Ll}{2})/u.test(line) || alone();
 }
 
-function numberOnly({ number, conflict }: FoundNumber, line: number): ListedClause {
-  return { number, line, conflict, readings: [readDetails('')], entry: false };
+/** The lines after a number that may belong to it, and which of them is the last. */
+function tailOf(doc: Document, index: number, own: string): { words: string[]; last: number } {
+  const words: string[] = [];
+  const heading = /^#{1,6} /.test(doc.lines[index] ?? '');
+  const alone = (): boolean => readDetails([own, ...words].join('\n')).words.length === 0;
+  let last = index;
+  while (words.length < MAX_TAIL_LINES) {
+    const next = doc.nextWords[last] ?? doc.lines.length;
+    const line = doc.lines[next] ?? '';
+    // `Alternate I (MAR 2020) of` goes on with the number under it.
+    const leadsOn = /\bof$/i.test(line) && (doc.numbers[next + 1]?.length ?? 0) > 0;
+    if (leadsOn || !isLoose(doc, next)) break;
+    if (!belongs(line, { gap: next > last + 1, heading, alone })) break;
+    words.push(line);
+    last = next;
+  }
+  if (words.length === MAX_TAIL_LINES) words.push('what follows these lines');
+  return { words, last };
+}
+
+/** Read one line that is not a table row; it may run on to the next lines. */
+function readLine(
+  doc: Document,
+  index: number,
+  taken: number,
+): { readonly clauses: ListedClause[]; readonly last: number } {
+  const line = doc.lines[index] ?? '';
+  const found = doc.numbers[index] ?? [];
+  const lastFound = found.at(-1);
+  if (lastFound === undefined) return { clauses: [], last: taken };
+  const tail = tailOf(doc, index, line.slice(lastFound.end).slice(0, MAX_LINE_CHARS));
+  const above = isLoose(doc, index - 1) ? (doc.lines[index - 1] ?? '').slice(-MAX_LINE_CHARS) : '';
+  const shared = index - 1 <= taken;
+  // `Alternate I of`, or a deviation, on a line of its own above the number.
+  const versionAbove =
+    !shared && (startsWithVersion(above) || (saysChanged(above) && !isBoundary(above)));
+  const title = { text: versionAbove || isBoundary(above) ? '' : above, shared };
+  // The line above tells whether the number stands in a sentence that wraps.
+  const clauses = shareWords(line, found, above).flatMap((share, at): ListedClause[] => {
+    const item = found[at];
+    if (item === undefined) return [];
+    const more = [
+      ...(item === lastFound ? tail.words : []),
+      ...(at === 0 && versionAbove ? [trimLead(above)] : []),
+    ];
+    const words = [share.words, ...more].join('\n');
+    const mention = share.mention && !more.some(startsWithVersion);
+    const own = { words, entry: share.entry, mention };
+    return [listClause(item, index + 1, own, at === 0 ? title : undefined)];
+  });
+  return { clauses, last: tail.last };
+}
+
+/** The line under a table when it says something about the table's last row. */
+function noteUnder(doc: Document, index: number): string {
+  const next = doc.nextWords[index] ?? doc.lines.length;
+  const line = isLoose(doc, next) ? (doc.lines[next] ?? '') : '';
+  return startsWithVersion(line) ? line : '';
 }
 
 /** Read plain text or Markdown: one entry a line, or one a table row. */
 export function parseClauseText(text: string): ListedClause[] {
-  // Markdown emphasis and link targets are not part of a title.
-  const lines = text.split(/\r\n|\r|\n/).map((line) =>
-    cleanLine(line)
-      .replace(/[*_`]+/g, '')
-      .replace(/\]\([^()\s]*\)/g, ' '),
-  );
-  const numbers = lines.map(findNumbers);
+  const doc = readDocument(text);
   const clauses: ListedClause[] = [];
-  let columns: TableColumns | null = null;
-  for (const [index, line] of lines.entries()) {
-    const cells = line.split('|').map((cell) => cell.trim());
-    if (cells.length > 2) {
-      columns ??= (numbers[index]?.length ?? 0) > 0 ? NO_COLUMNS : columnsOf(cells);
-      for (const clause of readRow(cells, columns, index + 1)) clauses.push(clause);
+  let rows: TableRow[] = [];
+  let taken = -1;
+  for (const [index, line] of doc.lines.entries()) {
+    if (isTableRow(line)) {
+      rows.push({ line: index + 1, cells: line.split('|').map((cell) => cell.trim()) });
+      if (isTableRow(doc.lines[index + 1] ?? '')) continue;
+      for (const clause of readTable(rows, noteUnder(doc, index))) clauses.push(clause);
+      rows = [];
     } else {
-      columns = null;
-      for (const clause of readLine(lines, numbers, index)) clauses.push(clause);
+      const read = readLine(doc, index, taken);
+      for (const clause of read.clauses) clauses.push(clause);
+      taken = read.last;
     }
   }
   return clauses;
 }
 
-/** Read one line that is not a table row; it may run on to the next lines. */
-function readLine(
-  lines: readonly string[],
-  numbers: readonly (readonly FoundNumber[])[],
-  index: number,
-): ListedClause[] {
-  const line = lines[index] ?? '';
-  const found = numbers[index] ?? [];
-  return found.map((item, position): ListedClause => {
-    const next = found[position + 1];
-    let words = line.slice(item.end, next?.start).slice(0, MAX_ENTRY_CHARS);
-    const own = readDetails(words);
-    const readings = [own];
-    for (let extra = 1; next === undefined && extra <= MAX_WRAPPED_LINES; extra += 1) {
-      const wrapped = (lines[index + extra] ?? '').slice(0, MAX_ENTRY_CHARS).trim();
-      if (wrapped === '' || (numbers[index + extra]?.length ?? 0) > 0) break;
-      words = `${words} ${wrapped}`;
-      if (/^\W{0,8}(?:with )?alt(?:ernate)?\b/i.test(wrapped)) {
-        // `ALTERNATE I (APR 1984)` on its own line belongs to the reading before it.
-        readings.splice(-1, 1, readDetails(words));
-      } else if (own.date === null) {
-        readings.push(readDetails(words));
-      } else {
-        // In columns, the title wraps under itself while the date stays on the first line.
-        const title = trimTitle(`${readings.at(-1)?.title ?? ''} ${wrapped}`);
-        readings.push({ ...(readings.at(-1) ?? own), title });
-      }
-    }
-    const entry = position === 0 && startsEntry(line.slice(0, item.start));
-    return { number: item.number, line: index + 1, conflict: item.conflict, readings, entry };
-  });
-}
-
 /** Read CSV, with or without a header row. `line` is the row number, the header included. */
 export function parseClauseCsv(text: string): ListedClause[] {
-  const rows = splitCsv(text).map((row) => row.map((cell) => cleanLine(cell).trim()));
-  const header = rows[0] ?? [];
-  const columns = header.some((cell) => findNumbers(cell).length > 0)
-    ? NO_COLUMNS
-    : columnsOf(header);
-  return rows.flatMap((row, index) => readRow(row, columns, index + 1));
+  const rows = splitCsv(text).map((row, index): TableRow => {
+    const cells = row.map((cell) =>
+      joinSplitNumbers(cell.split(/\r\n|\r|\n/).map(cleanLine))
+        .map((line) => line.trim())
+        .join('\n')
+        .trim(),
+    );
+    // `52,204-21` in a comma-separated file falls apart into cells.
+    const whole = cells.some((cell) => findNumbers(cell).length > 0) ? '' : cells.join(',');
+    return { line: index + 1, cells: findNumbers(whole).length > 0 ? [whole] : cells };
+  });
+  return readTable(rows);
 }

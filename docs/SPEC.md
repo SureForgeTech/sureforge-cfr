@@ -89,12 +89,22 @@ falls back to the existing rows);
 checks the clause list of a solicitation (text, Markdown or CSV by its `.csv` name; PDF and
 Word are refused) against Title 48 in the local index. It never syncs or refreshes, so it
 makes no network request; the report carries the index date. A clause number is any
-`52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …). Each distinct entry
+`52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …), `752.70nn` or
+`970.52nn-n`; spaces, a line break or an invisible character inside one are read through, and what only
+looks like one is reported as unreadable. Each distinct entry
 gets one status: `match`, `date differs`, `title differs`, `not found` or `needs a person to
 look` (a deviation, a reserved section, an alternate or a date the indexed text does not
-print, or a FAR/DFARS name on the other's number). Titles are compared by their words, and
-dates by month and year, the alternate's date apart from the clause's. A difference is
-something to check, so the exit code is 0 for every completed report. Lists are not capped;
+print, a FAR/DFARS name on the other's number, an unreadable number, or words that were not read).
+`match` needs every word listed for the clause to be read and to agree: the words left over are quoted
+in the note, and a match says what was not listed (`no date was listed`) or not compared (a statute in
+brackets). An entry reaches to the next number: over the lines right under it, and past an empty
+line only to one that names a date, an alternate, a deviation or a change, goes on in lower case,
+begins the clause's own text, or may be the title of a number that has none. The line above belongs
+to a number without words. A table's header names its columns; a cell in no known column is
+part of the entry, and one that only places the clause (`Section`, `Page`) is not unless it says something changed. Check marks are not read. Titles are compared by their words, and
+dates by month and year, each alternate's date apart from the clause's. Entries that repeat, and
+numbers that running text only mentions, are kept as `other_lines` of the row that lists the clause.
+A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
 a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and
 MCP client configuration, exiting 1 on an error check.
@@ -124,8 +134,12 @@ src/
     changes.ts        sync change report: hash diff between syncs
     citations.ts      parse/normalize "38 CFR 4.125", "38 C.F.R. § 4.125", "§ 4.125", "4.125"
     cite-check.ts     offline CFR citation scanner (explicit, bare § and FAR/DFARS-named citations)
+    clause-entry.ts   one listed clause, and which words of a line belong to which number
     clause-list.ts    reads the clause list out of a solicitation (text, Markdown, CSV)
+    clause-number.ts  finds clause numbers, and what only looks like one
     clause-report.ts  compares a listed clause with the indexed one: one plain status each
+    clause-table.ts   reads the rows of a clause table
+    clause-words.ts   reads the dates, alternates and deviations out of a clause's words
     csv.ts            CSV in and out; a cell that would run as a formula is written as text
     demo-data.ts      offline fixture store populated with core Title 38 provisions
     diff.ts           point-in-time diff (no local index): fetch two issue dates, hash per citation
