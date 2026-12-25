@@ -111,6 +111,7 @@ src/
     changes.ts        sync change report: hash diff between syncs
     citations.ts      parse/normalize "38 CFR 4.125", "38 C.F.R. § 4.125", "§ 4.125", "4.125"
     cite-check.ts     offline CFR citation scanner (explicit, bare § and FAR/DFARS-named citations)
+    clause-list.ts    reads the clause list out of a solicitation (text, Markdown)
     demo-data.ts      offline fixture store populated with core Title 38 provisions
     diff.ts           point-in-time diff (no local index): fetch two issue dates, hash per citation
     ecfr.ts           eCFR endpoints: dates, structure, full-title XML, section renderer, search
