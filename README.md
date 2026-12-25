@@ -50,16 +50,24 @@ finished, and the app may give up first.
 `cfr-free update --preset contractor` chooses Titles 2, 32 and 48 — the
 contractor set — in one step. It is the same choice `CFR_TITLES=2,32,48`
 makes, through the same setting, so the index keeps those titles for every
-later command exactly as it does for that variable:
+later command exactly as it does for that variable — until every title has
+been asked for (see below):
 
 ```bash
-npx -y cfr-free update --preset contractor   # Titles 2, 32 and 48, remembered for later commands
+npx -y cfr-free update --preset contractor   # Titles 2, 32 and 48, remembered until a full sync
 npx -y cfr-free search "basic safeguarding of covered contractor information systems"
 ```
 
 `CFR_TITLES` keeps working unchanged. If both are set and name different
 titles the command fails with a message naming both, instead of guessing;
 an unknown preset name fails the same way.
+
+The remembered choice ends for good once every title has been asked for:
+`update --title all` (or `CFR_TITLES=all`) saves the full catalog, and from
+then on later commands without `CFR_TITLES` cover every title again. A preset
+run after that only refreshes three titles inside the wider index. Run the
+preset before any full-catalog sync, or keep `CFR_TITLES=2,32,48` set in every
+later command.
 
 Ask your connected assistant, for example: _"What does FAR 52.204-21
 require, and where does it say so?"_ Its answer should quote the
