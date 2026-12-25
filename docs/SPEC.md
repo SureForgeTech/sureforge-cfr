@@ -582,7 +582,8 @@ every read names the authority it answers with:
   clinical mapping (`--semantic` / `semantic=1`) are Title 38 language, so
   they apply only to a Title 38 search (`title=38`). In any
   other title, and in `title=all` (including an omitted title), every word is searched as written —
-  `dic` in Title 12 is not "dependency and indemnity compensation" — except the contractor shorthand below, which is scoped by title. A
+  `dic` in Title 12 is not "dependency and indemnity compensation" — except the
+  contractor shorthand below, which is scoped by title. A
   `semantic` request there runs without the mapping (the CLI says so in
   `notice`). The CONTRACTOR shorthand is the one table scoped by TITLE
   instead of by language: `cui` expands to "controlled unclassified

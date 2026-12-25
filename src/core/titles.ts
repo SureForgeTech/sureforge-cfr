@@ -83,14 +83,14 @@ export interface ContractorShorthand {
  * phrase each one stands for, and the titles in which a search for it also
  * finds that phrase.
  *
- * WHY THIS FILE EXISTS. The claims shorthand above is Title 38's, and its
- * words mean something else elsewhere ("dic" in Title 12 is not
- * "dependency and indemnity compensation"). The contractor words are the
- * mirror image: each stands for one phrase, and the table has to say WHICH
- * titles, because "cui" is "controlled unclassified information" in Titles
- * 2, 32 and 48 and whatever Title 38 means by it everywhere else. ONE
- * table, read by the query interpreter, so the search and the
- * documentation cannot disagree about where a word expands.
+ * The claims shorthand above is Title 38's, and its words mean something
+ * else elsewhere ("dic" in Title 12 is not "dependency and indemnity
+ * compensation"). The contractor words are the mirror image: each stands
+ * for one phrase, and the table has to say WHICH titles, because "cui" is
+ * "controlled unclassified information" in Titles 2, 32 and 48, and is
+ * searched as written in every other title. ONE table, read by the query
+ * interpreter, so the search and the documentation cannot disagree about
+ * where a word expands.
  *
  * Each entry says WHERE the abbreviation is searched as the phrase. The
  * set is curated, not derived from the corpus: "controlled unclassified

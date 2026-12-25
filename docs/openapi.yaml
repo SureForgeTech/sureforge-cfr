@@ -1081,7 +1081,7 @@ components:
         matches:
           type: array
           items: { type: string }
-          description: 'Query terms this hit answered — the term itself, or the phrase a curated expansion stands for: in a Title 38 search the claims-shorthand phrase (a hit that matched "special monthly compensation" answers the term "smc"), and in Titles 2, 32 and 48 the contractor phrase (a hit that matched "cybersecurity maturity model certification" answers the term "cmmc"). Every other title, and `all`, read every term as written, so the same hit does not answer "smc" or "cmmc" there.'
+          description: 'Query terms this hit answered — the term itself, or the phrase a curated expansion stands for: in a Title 38 search the claims-shorthand phrase (a hit that matched "special monthly compensation" answers the term "smc"), and in the titles that own the word the contractor phrase (a hit that matched "cybersecurity maturity model certification" answers the term "cmmc" in Titles 32 and 48; a hit that matched "controlled unclassified information" answers the term "cui" in Titles 2, 32 and 48). Every other title, and `all`, read every term as written, so the same hit does not answer "smc" or "cmmc" there.'
         citationDisplay: { type: string, description: 'Paste-ready form, e.g. 38 C.F.R. § 4.130.' }
         sourceUrl:
           type: [string, 'null']
