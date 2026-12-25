@@ -60,8 +60,10 @@ Usage:
   cfr-free update [--title N|all] [--preset contractor]  Get the latest regulations (all active
                             titles, or your choice). --preset contractor chooses Titles 2, 32 and
                             48 in one step: the same list CFR_TITLES=2,32,48 names, kept for later
-                            commands. If both are set they must name the same titles.
-  cfr-free sync [--title N|all]  Old name for update; will be removed in ${SYNC_REMOVED_IN}
+                            commands. If --preset and CFR_TITLES are both set they must name the
+                            same titles.
+  cfr-free sync [--title N|all] [--preset contractor]  Old name for update; will be removed in
+                            ${SYNC_REMOVED_IN}
   cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
                              (to defaults to the selected title's indexed issue date)
   cfr-free compare <from_snapshot> <to_snapshot>  Offline comparison of two stored
@@ -1008,7 +1010,7 @@ function parseServeCommandArgs(rest: readonly string[]): ParsedCommand {
  * scope, the saved choice (`titles_chosen`) and every later command follow
  * the one path they already follow.
  */
-export const UPDATE_PRESETS = new Map<string, string>([['contractor', '2,32,48']]);
+const UPDATE_PRESETS = new Map<string, string>([['contractor', '2,32,48']]);
 
 /** The known preset names, for the messages that must list them. */
 function knownPresets(): string {
