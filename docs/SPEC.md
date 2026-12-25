@@ -581,7 +581,7 @@ every read names the authority it answers with:
   `semantic` request there runs without the mapping (the CLI says so in
   `notice`). The FTS query, each hit's `matches` and the
   `matchedTerms`/`unmatchedTerms` split all read the query under the same
-  scope. A citation that names its title pins only
+  scope; an agency name read as a title is never an unmatched term. A citation that names its title pins only
   that title’s provision when it is in scope. When it names a title outside the
   scope, `notice` suggests passing `title=N` alongside any stale-index warning.
   An untitled citation pins each matching provision in scope.

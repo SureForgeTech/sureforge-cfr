@@ -1002,7 +1002,7 @@ components:
         perPage: { type: integer }
         total:
           type: integer
-          description: 'Size of the candidate set: every provision matching at least one query term, plus the pinned citation when the candidate set did not already hold it. For a whole part (FAR Part 15), every provision listed. The increment is identical on every page.'
+          description: 'Size of the candidate set: every provision matching at least one query term, plus the pinned citation when the candidate set did not already hold it. The increment is identical on every page. For a whole part (FAR Part 15), the number of provisions listed.'
         matchMode:
           type: string
           enum: [and, or]

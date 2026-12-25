@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Logger } from '../logger.js';
 import { CHANGE_LIST_CAP, CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
 import { diffIssues } from '../core/diff.js';
-import { normalizeTitledCitation } from '../core/citations.js';
+import { agencyReadProblem, normalizeTitledCitation } from '../core/citations.js';
 import type { EcfrApi } from '../core/ecfr.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection } from '../core/redline.js';
@@ -559,7 +559,8 @@ export function registerTools(
       const title = named.title ?? normalizeTitledCitation(named.citation ?? '')?.title;
       if (!complete && title === undefined) {
         throw new ServiceError(
-          'the index is not complete yet, so name the CFR title for this call',
+          agencyReadProblem(named.citation ?? '') ??
+            'the index is not complete yet, so name the CFR title for this call',
           'invalid_input',
         );
       }

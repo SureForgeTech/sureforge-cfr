@@ -152,7 +152,7 @@ const OTHER_SUPPLEMENTS = new Map<string, number>([
   ...Object.entries({ NRCAR: 20, LIFAR: 21, SSAR: 23, HUDAR: 24, NSFAR: 25, JAR: 28, DOLAR: 29 }),
   ...Object.entries({ HSAR: 30, EDAR: 34 }),
 ]);
-const OTHER_SUPPLEMENT_RE = /^([a-z]{3,6}) (?:clause )?§? ?(part )?(\d{3,4})(\.\d[\w-]*|)/i;
+const OTHER_SUPPLEMENT_RE = /^([a-z]{3,6}) (?:clause )?§? ?(part )?(\d{3,4})(\.\d[\w-]*|)$/i;
 
 /** An agency name and a section number, with nothing after it. */
 const AGENCY_SECTION_RE = /^[a-z]+ (?:clause )?§? ?\d{1,4}\.\d[\w-]*$/i;
@@ -209,20 +209,21 @@ export function parseAgencyPart(input: string): { title: number; part: string } 
  */
 export function agencyProblem(input: string): string | undefined {
   const trimmed = collapseWhitespace(input);
+  // The citation has to be the whole text: `far 150 ft. visibility` is prose.
+  const whole = stripTrailingQualifiers(trimmed.replace(/\.$/, ''));
   const agency = parseAgencyCitation(trimmed);
   if (agency?.kind === 'mismatch') {
-    // `far 150 ft. visibility` is prose, not a citation that disagrees.
-    return AGENCY_SECTION_RE.test(stripTrailingQualifiers(trimmed)) ? agency.message : undefined;
+    return AGENCY_SECTION_RE.test(whole) ? agency.message : undefined;
   }
   const part = AGENCY_PART_RE.exec(trimmed);
   if (part !== null) return partDisagreement((part[1] ?? '').toUpperCase(), Number(part[2]));
-  const [, written = '', whole, digits = '', rest = ''] = OTHER_SUPPLEMENT_RE.exec(trimmed) ?? [];
+  const [, written = '', part48, digits = '', rest = ''] = OTHER_SUPPLEMENT_RE.exec(whole) ?? [];
   const name = written.toUpperCase();
   if (OTHER_SUPPLEMENTS.get(name) !== Math.floor(Number(digits) / 100)) return undefined;
-  if (whole === undefined && rest === '') return undefined;
+  if ((part48 === undefined) === (rest === '')) return undefined;
   return (
     `${name} is not a name this tool reads (only FAR and DFARS are) — use the Title 48 number ` +
-    `instead: ${whole === undefined ? '48 CFR' : 'Title 48 part'} ${digits}${rest.toLowerCase()}`
+    `instead: ${part48 === undefined ? '48 CFR' : 'Title 48 part'} ${digits}${rest.toLowerCase()}`
   );
 }
 

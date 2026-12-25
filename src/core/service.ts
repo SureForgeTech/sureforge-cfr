@@ -694,10 +694,13 @@ function readCitedScope(query: string, scope: TitleScope) {
   return { citation, namedPart, citedTitle, scopeNotice };
 }
 
-/** An agency name was read as a title, so it is not a word the hits must hold. */
-function wordsToGround(query: string, scope: TitleScope): readonly QueryTerm[] {
+/** The grounding split of a query; an agency name read as a title is never an unmatched word. */
+function groundQuery(query: string, scope: TitleScope, hits: readonly PresentedHit[]) {
+  const read = grounding(queryTerms(query, scope), hits);
   const agency = parseAgencyCitation(query);
-  return queryTerms(agency?.kind === 'section' ? agency.citation : query, scope);
+  if (agency?.kind !== 'section') return read;
+  const { unmatchedTerms } = grounding(queryTerms(agency.citation, scope), hits);
+  return { ...read, unmatchedTerms };
 }
 
 /** First sentence(s) of a section's text, capped at ~200 chars on a boundary. */
@@ -919,8 +922,8 @@ export class CFRService {
     const unlisted =
       namedPart === null || listed || scopeNotice !== null
         ? null
-        : `Title 48 part ${namedPart.part} has nothing to list here, so this is an ordinary keyword search`;
-    const groundingTerms = grounding(listed ? [] : wordsToGround(query, scope), hits);
+        : `Title 48 part ${namedPart.part} has nothing to list in this index, or with the filters given, so this is an ordinary keyword search`;
+    const groundingTerms = listed ? grounding([], hits) : groundQuery(query, scope, hits);
     return {
       query,
       page,

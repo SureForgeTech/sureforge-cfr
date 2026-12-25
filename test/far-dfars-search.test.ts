@@ -77,13 +77,16 @@ describe('searching for a whole part', () => {
     expect(citations({ query: 'FAR Part 15', kind: 'appendix' })).toEqual([]);
     expect(service.search({ query: 'FAR Part 15', chapter: 'II' }).notice).toContain('to list');
     expect(citations({ query: 'FAR Part 15', part: '52' })).not.toContain('48:15.2');
-    expect(service.search({ query: 'FAR Part 15', title: 38 }).notice).toContain('names Title 48');
+    const elsewhere = service.search({ query: 'FAR Part 15', title: 38 });
+    expect(elsewhere.notice).toContain('names Title 48');
+    expect(elsewhere.notice).not.toContain('to list');
+    expect(elsewhere.hits.every((hit) => hit.title === 38)).toBe(true);
   });
 
   it('searches as before for a part Title 48 does not have, and says so', () => {
     const result = service.search({ query: 'FAR Part 91' });
     expect(result.hits[0]).toMatchObject({ title: 14, citation: '91.113' });
-    expect(result.notice).toContain('Title 48 part 91 has nothing to list here');
+    expect(result.notice).toContain('Title 48 part 91 has nothing to list');
   });
 
   it('says when the index does not hold Title 48', () => {
@@ -104,6 +107,7 @@ describe('searching for a whole part', () => {
 describe('a name that cannot be followed', () => {
   const cases: [string, string][] = [
     ['FAR 252.204-7012', 'FAR covers Title 48 parts 1-99, but 252.204-7012 is part 252'],
+    ['FAR 252.204-7012.', 'the prefix and the part disagree'],
     ['FAR Part 215', 'FAR covers Title 48 parts 1-99, but the citation names part 215'],
     ['DFARS Part 15', 'DFARS covers Title 48 parts 200-299'],
     ['GSAR 552.212-4', 'use the Title 48 number instead: 48 CFR 552.212-4'],
@@ -121,6 +125,7 @@ describe('a name that cannot be followed', () => {
     ...['FAR 52.204-21', 'FAR Part 15', 'far away', 'far 150 ft. visibility', 'far 100.5 miles'],
     // A number that is not the supplement's own is another title's, or prose.
     ...['agar 184.1115', 'car 571.208', 'car part 121', 'tar 100.5', 'GSAR 252.204-7012', '4.130'],
+    ...['dear 950.00 dollars owed', 'car part 1310000', 'GSAR Part 552.212-4'],
   ])('has nothing to say about %s', (input) => {
     expect(agencyProblem(input)).toBeUndefined();
   });
