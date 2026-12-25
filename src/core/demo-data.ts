@@ -356,55 +356,11 @@ export const DEMO_CONTRACTOR_SECTIONS: readonly RawSection[] = [
   },
 ];
 
-/** The demo tree, derived from the demo provisions' paths: browse works. */
-const DEMO_STRUCTURE = {
-  type: 'title',
-  identifier: '38',
-  label: 'Title 38 — Pensions, Bonuses, and Veterans\u2019 Relief (demo)',
-  children: [
-    {
-      type: 'chapter',
-      identifier: 'I',
-      label: 'Chapter I — Department of Veterans Affairs (demo)',
-      children: [
-        {
-          type: 'part',
-          identifier: '3',
-          label: 'Part 3 — Adjudication (demo)',
-          children: [
-            {
-              type: 'subpart',
-              identifier: 'A',
-              label: 'Subpart A — Pension, Compensation, and Dependency (demo)',
-              children: [],
-            },
-          ],
-        },
-        {
-          type: 'part',
-          identifier: '4',
-          label: 'Part 4 — Schedule for Rating Disabilities (demo)',
-          children: [
-            {
-              type: 'subpart',
-              identifier: 'B',
-              label: 'Subpart B — Disability Ratings (demo)',
-              children: [],
-            },
-          ],
-        },
-      ],
-    },
-  ],
-};
-
 /**
- * The contractor demo trees, one per title, in the shape browse reads:
- * title, subtitle, chapter, subchapter, part, subpart. The labels are the
- * eCFR's own (structure JSON of 2026-12-22) with the demo marker added.
+ * One node of a demo tree.
  *
- * The two trees are written with this helper because a literal tree of the
- * same shape costs more lines than the regulation text it points at.
+ * The label carries the demo marker, so every row a reader sees in the
+ * browser says what it is.
  */
 const demoNode = (
   type: string,
@@ -413,6 +369,77 @@ const demoNode = (
   children: readonly StructureNode[] = [],
 ): StructureNode => ({ type, identifier, label, children });
 
+/**
+ * The section nodes of ONE subpart, derived from the demo provisions
+ * themselves: every provision whose own part and subpart match becomes a
+ * child of that subpart.
+ *
+ * The tree cannot drift from the excerpts it points at: a subpart with no
+ * section child is a dead end in Browse, and a section child with no
+ * provision opens nothing. Deriving the children keeps the two in step.
+ */
+const demoSectionNodes = (
+  sections: readonly RawSection[],
+  part: string,
+  subpart: string,
+): readonly StructureNode[] =>
+  sections
+    .filter((section) => section.part === part && section.subpart === subpart)
+    .map((section) =>
+      demoNode('section', section.citation, `§ ${section.citation} ${section.heading} (demo)`),
+    );
+
+/**
+ * The Title 38 demo tree, derived from the demo provisions' own paths and
+ * subparts: browse works, down to every excerpt.
+ */
+const DEMO_STRUCTURE = demoNode(
+  'title',
+  '38',
+  'Title 38 — Pensions, Bonuses, and Veterans\u2019 Relief (demo)',
+  [
+    demoNode('chapter', 'I', 'Chapter I — Department of Veterans Affairs (demo)', [
+      demoNode('part', '3', 'Part 3 — Adjudication (demo)', [
+        demoNode(
+          'subpart',
+          'A',
+          'Subpart A — Pension, Compensation, and Dependency (demo)',
+          demoSectionNodes(DEMO_SECTIONS, '3', 'A'),
+        ),
+      ]),
+      demoNode('part', '4', 'Part 4 — Schedule for Rating Disabilities (demo)', [
+        demoNode(
+          'subpart',
+          'B',
+          'Subpart B — Disability Ratings (demo)',
+          demoSectionNodes(DEMO_SECTIONS, '4', 'B'),
+        ),
+      ]),
+    ]),
+  ],
+);
+
+/** The Title 32 contractor excerpts, the ones the Title 32 tree points at. */
+const DEMO_CONTRACTOR_SECTIONS_32 = DEMO_CONTRACTOR_SECTIONS.filter(
+  (section) => section.title === 32,
+);
+
+/** The Title 48 contractor excerpts, the ones the Title 48 tree points at. */
+const DEMO_CONTRACTOR_SECTIONS_48 = DEMO_CONTRACTOR_SECTIONS.filter(
+  (section) => section.title === 48,
+);
+
+/**
+ * The contractor demo trees, one per title, in the shape browse reads:
+ * title, subtitle, chapter, subchapter, part, subpart, section. The labels
+ * are the eCFR's own (structure JSON of 2026-12-22) with the demo marker
+ * added.
+ *
+ * The two trees are written with the demoNode helper because a literal tree
+ * of the same shape costs more lines than the regulation text it points at.
+ * Each subpart's section children are derived from the excerpts themselves,
+ * so every indexed provision is reachable by browsing down to it.
+ */
 const DEMO_CONTRACTOR_STRUCTURE_32 = demoNode('title', '32', 'Title 32 — National Defense (demo)', [
   demoNode('subtitle', 'A', 'Subtitle A — Department of Defense (demo)', [
     demoNode('chapter', 'I', 'Chapter I — Office of the Secretary of Defense (demo)', [
@@ -422,8 +449,18 @@ const DEMO_CONTRACTOR_STRUCTURE_32 = demoNode('title', '32', 'Title 32 — Natio
           '170',
           'Part 170 — Cybersecurity Maturity Model Certification (CMMC) Program (demo)',
           [
-            demoNode('subpart', 'A', 'Subpart A — General Information (demo)'),
-            demoNode('subpart', 'D', 'Subpart D — Key Elements of the CMMC Program (demo)'),
+            demoNode(
+              'subpart',
+              'A',
+              'Subpart A — General Information (demo)',
+              demoSectionNodes(DEMO_CONTRACTOR_SECTIONS_32, '170', 'A'),
+            ),
+            demoNode(
+              'subpart',
+              'D',
+              'Subpart D — Key Elements of the CMMC Program (demo)',
+              demoSectionNodes(DEMO_CONTRACTOR_SECTIONS_32, '170', 'D'),
+            ),
           ],
         ),
       ]),
@@ -439,7 +476,12 @@ const DEMO_CONTRACTOR_STRUCTURE_48 = demoNode(
     demoNode('chapter', '1', 'Chapter 1 — Federal Acquisition Regulation (demo)', [
       demoNode('subchapter', 'H', 'Subchapter H — Clauses and Forms (demo)', [
         demoNode('part', '52', 'Part 52 — Solicitation Provisions and Contract Clauses (demo)', [
-          demoNode('subpart', '52.2', 'Subpart 52.2 — Text of Provisions and Clauses (demo)'),
+          demoNode(
+            'subpart',
+            '52.2',
+            'Subpart 52.2 — Text of Provisions and Clauses (demo)',
+            demoSectionNodes(DEMO_CONTRACTOR_SECTIONS_48, '52', '52.2'),
+          ),
         ]),
       ]),
     ]),
@@ -453,7 +495,14 @@ const DEMO_CONTRACTOR_STRUCTURE_48 = demoNode(
             'part',
             '252',
             'Part 252 — Solicitation Provisions and Contract Clauses (demo)',
-            [demoNode('subpart', '252.2', 'Subpart 252.2 — Text of Provisions and Clauses (demo)')],
+            [
+              demoNode(
+                'subpart',
+                '252.2',
+                'Subpart 252.2 — Text of Provisions and Clauses (demo)',
+                demoSectionNodes(DEMO_CONTRACTOR_SECTIONS_48, '252', '252.2'),
+              ),
+            ],
           ),
         ]),
       ],

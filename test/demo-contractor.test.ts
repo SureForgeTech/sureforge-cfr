@@ -7,6 +7,7 @@ import {
   openDemoStore,
 } from '../src/core/demo-data.js';
 import { CFRService } from '../src/core/service.js';
+import { browseSectionCitations } from './helpers.js';
 
 /**
  * The sha256 of every contractor excerpt's stored text, with the source it
@@ -133,6 +134,83 @@ describe('the contractor demo excerpts', () => {
       // The digests cover every contractor excerpt, so a new one cannot slip
       // in without one.
       expect(DEMO_CONTRACTOR_SECTIONS).toHaveLength(CONTRACTOR_SOURCES.length);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('reaches every contractor excerpt by browsing down to it', () => {
+    const store = openDemoStore();
+    const service = new CFRService(store, 7, undefined, undefined, { demo: true });
+    try {
+      for (const title of [32, 48]) {
+        const indexed = store
+          .allSections()
+          .filter((row) => row.title === title && row.kind === 'section');
+        expect(indexed.length).toBeGreaterThan(0);
+
+        // Browsing down the stored tree reaches EVERY indexed excerpt: the
+        // tree's subparts carry the sections as children, so the walk never
+        // dead-ends on an empty subpart.
+        const reachable = browseSectionCitations(service, title);
+        expect([...reachable].sort()).toEqual(indexed.map((row) => row.citation).sort());
+
+        // And each excerpt the walk reached opens: it names its own title
+        // and carries the text that was indexed.
+        for (const row of indexed) {
+          const opened = service.getSection(row.citation, title);
+          expect(opened.title, `${title} CFR ${row.citation}`).toBe(title);
+          expect(opened.text).toBe(row.text);
+          expect(opened.issueDate).toBe(DEMO_CONTRACTOR_ISSUE_DATE);
+        }
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('lists the contractor provisions under their own subpart in the demo tree', () => {
+    const store = openDemoStore();
+    const service = new CFRService(store, 7, undefined, undefined, { demo: true });
+    try {
+      const cmmcGeneral = service.browse({
+        title: 32,
+        subtitle: 'A',
+        chapter: 'I',
+        subchapter: 'G',
+        part: '170',
+        subpart: 'A',
+      });
+      expect(cmmcGeneral.children.map((child) => child.identifier)).toEqual(['170.1', '170.3']);
+      expect(cmmcGeneral.children.every((child) => child.type === 'section')).toBe(true);
+
+      const cmmcElements = service.browse({
+        title: 32,
+        subtitle: 'A',
+        chapter: 'I',
+        subchapter: 'G',
+        part: '170',
+        subpart: 'D',
+      });
+      expect(cmmcElements.children.map((child) => child.identifier)).toEqual(['170.23']);
+
+      const far = service.browse({
+        title: 48,
+        chapter: '1',
+        subchapter: 'H',
+        part: '52',
+        subpart: '52.2',
+      });
+      expect(far.children.map((child) => child.identifier)).toEqual(['52.204-21']);
+
+      const dfars = service.browse({
+        title: 48,
+        chapter: '2',
+        subchapter: 'H',
+        part: '252',
+        subpart: '252.2',
+      });
+      expect(dfars.children.map((child) => child.identifier)).toEqual(['252.204-7012']);
     } finally {
       store.close();
     }
