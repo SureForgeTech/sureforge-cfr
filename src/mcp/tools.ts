@@ -4,6 +4,7 @@ import type { Logger } from '../logger.js';
 import { CHANGE_LIST_CAP, CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
 import { diffIssues } from '../core/diff.js';
 import { normalizeTitledCitation } from '../core/citations.js';
+import { codifiedTextNoticeSchema } from '../core/codified-text.js';
 import type { EcfrApi } from '../core/ecfr.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection } from '../core/redline.js';
@@ -89,6 +90,16 @@ const indexNoticeField = {
     ),
 };
 
+/** On a search hit or a section whose codified text an agency deviation may replace. */
+const codifiedTextNoticeField = {
+  codifiedTextNotice: codifiedTextNoticeSchema
+    .optional()
+    .describe(
+      'present when this is codified CFR text that an agency deviation may replace, as with the ' +
+        'FAR and DFARS; pass it on to the reader with its link. Absent otherwise',
+    ),
+};
+
 const searchOutputSchema = z.object({
   query: z.string(),
   page: z.number(),
@@ -140,6 +151,7 @@ const searchOutputSchema = z.object({
       score: z.number(),
       matches: z.array(z.string()),
       inResults: z.boolean(),
+      ...codifiedTextNoticeField,
     }),
   ),
 });
@@ -211,6 +223,7 @@ const sectionOutputSchema = z.object({
     ),
   indexStale: z.boolean(),
   notice: z.string().nullable(),
+  ...codifiedTextNoticeField,
   demo: z
     .boolean()
     .describe(

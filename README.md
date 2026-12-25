@@ -568,6 +568,13 @@ readers of the same date share one upstream fetch. Search and section
 responses carry a freshness envelope (`indexStale` + a `notice` when the local
 index has aged out) so a client can never unknowingly quote a lapsed version.
 
+FAR and DFARS results (48 CFR chapters 1 and 2) also carry a
+`codifiedTextNotice`, on the command line and the web page too: the text is the
+codified CFR version, an agency deviation may apply, and the solicitation and
+the contracting officer control. It links to the official deviation page and
+gives the date that page was last checked. The deviation text itself is not
+included.
+
 Beyond tools, the server exposes four MCP **resource** entries that clients
 can read directly — `cfr://index/status` (freshness JSON: issue date, last
 sync, row counts, staleness, drift, corpus receipt hash), `cfr://title38/parts`

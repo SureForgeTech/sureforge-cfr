@@ -884,13 +884,18 @@ describe('the build copies the UI assets', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'cfr-assets-'));
     try {
       mkdirSync(path.join(dir, 'scripts'), { recursive: true });
-      mkdirSync(path.join(dir, 'src', 'titan'), { recursive: true });
+      const assets = [
+        path.join('titan', 'ui-client.js'),
+        path.join('titan', 'ui-client.css'),
+        path.join('core', 'codified-text-notices.json'),
+      ];
       copyFileSync(
         path.join(ROOT, 'scripts', 'copy-assets.mjs'),
         path.join(dir, 'scripts', 'copy-assets.mjs'),
       );
-      for (const asset of ['ui-client.js', 'ui-client.css']) {
-        copyFileSync(path.join(ROOT, 'src', 'titan', asset), path.join(dir, 'src', 'titan', asset));
+      for (const asset of assets) {
+        mkdirSync(path.dirname(path.join(dir, 'src', asset)), { recursive: true });
+        copyFileSync(path.join(ROOT, 'src', asset), path.join(dir, 'src', asset));
       }
 
       const out = execFileSync(process.execPath, [path.join(dir, 'scripts', 'copy-assets.mjs')], {
@@ -905,11 +910,11 @@ describe('the build copies the UI assets', () => {
       // tell a broken package from a broken parser.
       expect(out, 'the copy script must not write to stdout').toBe('');
 
-      for (const asset of ['ui-client.js', 'ui-client.css']) {
-        const copied = path.join(dir, 'dist', 'titan', asset);
-        expect(existsSync(copied), `${asset} was not copied into dist/titan/`).toBe(true);
+      for (const asset of assets) {
+        const copied = path.join(dir, 'dist', asset);
+        expect(existsSync(copied), `${asset} was not copied into dist/`).toBe(true);
         // Byte for byte: a truncated or transformed copy is not the asset.
-        expect(readFileSync(copied)).toEqual(readFileSync(path.join(ROOT, 'src', 'titan', asset)));
+        expect(readFileSync(copied)).toEqual(readFileSync(path.join(ROOT, 'src', asset)));
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });

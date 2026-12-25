@@ -1116,6 +1116,30 @@ components:
             type: [string, 'null'],
             description: 'The part title from the index structure tree, without the "Part N—" prefix; null when unknown.',
           }
+        codifiedTextNotice: { $ref: '#/components/schemas/CodifiedTextNotice' }
+      additionalProperties: false
+    CodifiedTextNotice:
+      type: object
+      description: >-
+        Present only on a provision that is codified CFR text an agency
+        deviation may replace: today the FAR (48 CFR chapter 1) and the DFARS
+        (chapter 2). Absent on every other record. The words, links and
+        date come from a data file shipped with the program and are never
+        fetched.
+      required: [text, checkedOn, links]
+      properties:
+        text: { type: string }
+        checkedOn:
+          { type: string, format: date, description: When the linked pages were last read. }
+        links:
+          type: array
+          items:
+            type: object
+            required: [label, url]
+            properties:
+              label: { type: string }
+              url: { type: string, format: uri }
+            additionalProperties: false
       additionalProperties: false
     BatchSectionsResponse:
       type: object
@@ -1280,6 +1304,7 @@ components:
             never affects search ranking or candidate sets.
         indexStale: { type: boolean }
         notice: { type: [string, 'null'] }
+        codifiedTextNotice: { $ref: '#/components/schemas/CodifiedTextNotice' }
         demo:
           {
             type: boolean,

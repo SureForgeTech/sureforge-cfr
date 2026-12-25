@@ -51,7 +51,13 @@ import type { FetchLike } from '../src/core/http-client.js';
 import { CFRService } from '../src/core/service.js';
 import { syncIndex } from '../src/core/sync.js';
 import { createHttpServer } from '../src/titan/http-server.js';
-import { FIXTURE_STRUCTURE, createTestLogger, openTempStore, type TempStore } from './helpers.js';
+import {
+  FIXTURE_STRUCTURE,
+  createTestLogger,
+  makeSection,
+  openTempStore,
+  type TempStore,
+} from './helpers.js';
 
 // ---------------------------------------------------------------------------
 // Spec loading: the real YAML, parsed in-process by the `yaml` package.
@@ -407,6 +413,9 @@ const CONDITIONAL_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // disk fields and browse's `available`.
   RedlineResult: ['fromText', 'toText'],
   SearchResponse: ['semanticMatches'],
+  // Only on codified text an agency deviation may replace (48 CFR chapters 1 and 2).
+  SearchHit: ['codifiedTextNotice'],
+  SectionDetail: ['codifiedTextNotice'],
 };
 
 describe('OpenAPI spec well-formedness (docs/openapi.yaml)', () => {
@@ -1069,6 +1078,43 @@ function makeSyncFetch(): FetchLike {
     return new Response('not found', { status: 404 });
   };
 }
+
+describe('OpenAPI conformance: a FAR record (codifiedTextNotice present)', () => {
+  it.each([
+    ['/api/v1/sections/{citation}', '/api/v1/sections/52.204-21'],
+    ['/api/v1/sections/batch', '/api/v1/sections/batch?citations=52.204-21'],
+    ['/api/v1/search', '/api/v1/search?q=52.204-21'],
+  ])('%s matches the spec with the notice', async (specPath, url) => {
+    const temp = openTempStore({
+      sections: [
+        makeSection({
+          title: 48,
+          citation: '52.204-21',
+          chapter: '1',
+          part: '52',
+          path: '/title:48/subtitle:A/chapter:1/part:52',
+        }),
+      ],
+    });
+    const server = createHttpServer(new CFRService(temp.store, 7), createTestLogger());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const response = await fetch(`http://127.0.0.1:${port}${url}`);
+      const text = await response.text();
+      expect(text).toContain('"codifiedTextNotice":{');
+      const ok200 = responseFor(operationOf(specPath, 'get'), '200');
+      if (ok200 === undefined) throw new Error(`${specPath}: no 200 response in the spec`);
+      assertBodyConforms(url, ok200, response.headers, text);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+      temp.cleanup();
+    }
+  });
+});
 
 describe('OpenAPI conformance: sync-seeded /health (lastChanges non-null branch)', () => {
   it('validates the recorded SyncChanges against the Health schema', async () => {

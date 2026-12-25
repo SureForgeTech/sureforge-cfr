@@ -127,6 +127,7 @@ function shell(demoNotice: string): string {
         <h2 id="section-heading" tabindex="-1"></h2>
         <p id="section-path" class="breadcrumb"></p>
         <p id="section-meta" class="breadcrumb"></p>
+        <div id="section-codified" role="note"></div>
         <p id="section-date-mismatch" role="status" hidden></p>
         <p id="section-link-row"><label for="section-link">Link to this provision</label>
           <input id="section-link" type="text" readonly size="72"></p>

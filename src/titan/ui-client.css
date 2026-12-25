@@ -150,6 +150,11 @@ button:disabled {
   margin: 0;
 }
 
+.codified-notice {
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+}
+
 .badge {
   margin-left: 0.5rem;
   padding: 0.05rem 0.4rem;

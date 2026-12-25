@@ -54,6 +54,7 @@
   const citationBlock = byId('citation-block');
   const sectionPath = byId('section-path');
   const sectionMeta = byId('section-meta');
+  const sectionCodified = byId('section-codified');
   const sectionText = byId('section-text');
   const sectionReferences = byId('section-references');
   const refPreview = byId('ref-preview');
@@ -529,6 +530,39 @@
     }
   }
 
+  /**
+   * The notice that this is codified text an agency deviation may replace.
+   * Its words, links and date come from the server; without one, nothing shows.
+   */
+  function appendCodifiedNotice(container, record) {
+    const notice = record.codifiedTextNotice;
+    if (container === null || notice === null || typeof notice !== 'object') return;
+    const line = el('p', 'codified-notice', String(notice.text));
+    for (const entry of Array.isArray(notice.links) ? notice.links : []) {
+      if (!String(entry.url).startsWith('https://')) continue;
+      line.appendChild(document.createTextNode(' '));
+      const link = document.createElement('a');
+      link.href = entry.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = String(entry.label);
+      line.appendChild(link);
+    }
+    line.appendChild(document.createTextNode(' (checked on ' + String(notice.checkedOn) + ')'));
+    container.appendChild(line);
+  }
+
+  /** The same notice as plain lines, so a copied citation keeps the warning. */
+  function codifiedNoticeLines(record) {
+    const notice = record.codifiedTextNotice;
+    if (notice === null || typeof notice !== 'object') return [];
+    const links = Array.isArray(notice.links) ? notice.links : [];
+    return [
+      'NOTE: ' + String(notice.text) + ' (checked on ' + String(notice.checkedOn) + ')',
+      ...links.map((entry) => String(entry.label) + ': ' + String(entry.url)),
+    ];
+  }
+
   function appendHit(hit) {
     const item = document.createElement('li');
     item.className = 'hit';
@@ -559,6 +593,7 @@
     const snippet = el('p', 'hit-snippet', '');
     markMatches(snippet, String(hit.snippet), Array.isArray(hit.matches) ? hit.matches : []);
     item.appendChild(snippet);
+    appendCodifiedNotice(item, hit);
     hitsList.appendChild(item);
   }
 
@@ -1167,6 +1202,7 @@
     if (typeof section.notice === 'string' && section.notice !== '') {
       sectionMeta.appendChild(document.createTextNode(' — ' + section.notice));
     }
+    appendCodifiedNotice(sectionCodified, section);
     // The markdown is the structured rendering — the one with the rating
     // tables intact. The text is the fallback, for a payload that does not
     // carry it. A markdown body that is only whitespace carries nothing
@@ -1402,6 +1438,7 @@
         'NOTE: STALE COPY — this local index is older than its freshness window, so this text may not be the current regulation; verify against the current eCFR before relying on this citation.',
       );
     }
+    lines.push(...codifiedNoticeLines(section));
     // The demo limitation goes BEFORE the verification link, so a copied
     // citation cannot carry a link that makes an abbreviated excerpt read
     // like sourced verbatim text.
@@ -1462,6 +1499,7 @@
     sectionHeading.textContent = citation;
     sectionPath.textContent = '';
     sectionMeta.textContent = '';
+    if (sectionCodified !== null) clear(sectionCodified);
     if (sectionDateMismatch !== null) {
       clear(sectionDateMismatch);
       sectionDateMismatch.textContent = '';
@@ -1849,6 +1887,7 @@
     const rawText = String(section.text || '').trim();
     const excerpt = rawText.length > 240 ? rawText.slice(0, 240).trimEnd() + '…' : rawText;
     refPreview.appendChild(el('p', '', excerpt));
+    appendCodifiedNotice(refPreview, section);
     const metaParts = ['Preview from local index (as of ' + section.issueDate + ')'];
     if (section.demo === true) metaParts.push('demo material — verify against eCFR');
     else if (section.indexStale === true) metaParts.push('stale index');
