@@ -28,6 +28,12 @@
  */
 export const DEFAULT_TITLE = 38;
 
+// Offline startup uses the published catalog set. Explicit and background sync
+// refresh their selection from eCFR. Title 35 is currently reserved.
+export const ACTIVE_TITLES = Array.from({ length: 50 }, (_, index) => index + 1).filter(
+  (title) => title !== 35,
+);
+
 /**
  * The CFR title a read is scoped to: one title number, or the literal `all`
  * (every stored title — a search-only scope; a section read names ONE

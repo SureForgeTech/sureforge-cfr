@@ -577,13 +577,13 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
   const downgradeError = (version: number): StoreError =>
     new StoreError(
       `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — ` +
-        'downgrade is unsupported; delete the index file and run `cfr-free sync`',
+        'downgrade is unsupported; delete the index file and run `cfr-free update`',
     );
   const version = readVersion();
   if (version > SCHEMA_VERSION) throw downgradeError(version);
   if (version !== 0 && version < SCHEMA_VERSION && !allowSchemaUpgrade) {
     throw new StoreError(
-      `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — rebuild it with \`cfr-free sync\``,
+      `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — rebuild it with \`cfr-free update\``,
     );
   }
   // Gate passed: only now may this open write to the file.
@@ -1364,12 +1364,15 @@ export class Store {
     return row ? Number(row['n'] ?? 0) : 0;
   }
 
-  /** Titles that have indexed provisions, using the covering title/citation index. */
+  /** Whether a title has any rows, without counting them. */
+  holdsTitle(title: number): boolean {
+    return this.stmt('SELECT 1 FROM sections WHERE title = ? LIMIT 1').get(title) !== undefined;
+  }
+
+  /** Titles that have indexed provisions, in order: one index probe for each possible title. */
   indexedTitles(): number[] {
-    const rows = this.stmt('SELECT DISTINCT title FROM sections ORDER BY title').all() as {
-      title: number;
-    }[];
-    return rows.map((row) => row.title);
+    const possible = Array.from({ length: 50 }, (_, index) => index + 1);
+    return possible.filter((title) => this.holdsTitle(title));
   }
 
   /**
@@ -1452,6 +1455,20 @@ export class Store {
   saveActiveTitleCatalog(titles: readonly number[]): void {
     const sorted = [...new Set(titles)].sort((left, right) => left - right);
     this.stmt(UPSERT_META_SQL).run('active_title_catalog', sorted.join(','));
+  }
+
+  /**
+   * The titles this index is kept to: the ones it holds, once any was synced
+   * by choice. A full sync ends that for good.
+   */
+  chosenTitles(): readonly number[] | undefined {
+    const chosen = this.getMeta('titles_chosen') !== null && !this.activeTitleCatalog();
+    return chosen ? this.indexedTitles() : undefined;
+  }
+
+  /** Record that a title was synced by choice. Call it only once its rows are in. */
+  markTitlesChosen(): void {
+    if (!this.activeTitleCatalog()) this.stmt(UPSERT_META_SQL).run('titles_chosen', '1');
   }
 
   getMeta(key: string): string | null {

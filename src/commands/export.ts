@@ -307,7 +307,7 @@ export function runExportCommand(
 ): ExportReport {
   if (!existsSync(config.indexPath)) {
     throw new CommandError(
-      `no index at ${config.indexPath} — run \`cfr-free sync\` first`,
+      `no index at ${config.indexPath} — run \`cfr-free update\` first`,
       EXIT.INDEX_UNAVAILABLE,
     );
   }

@@ -5,17 +5,19 @@ import { decodeNumericEntities, parseTitleXml } from '../src/core/xml.js';
 /**
  * Regulatory-text fidelity fixtures (delivery log §13).
  *
- * Every fragment below is VERBATIM from the eCFR versioner API:
+ * The Title 38 fragments below are VERBATIM from the eCFR versioner API:
  *
  *   https://www.ecfr.gov/api/versioner/v1/full/2026-10-09/title-38.xml?part=4
  *
- * (title 38 issue date 2026-10-09, retrieved 2026-10-14). Nothing is
- * hand-written: attributes, whitespace, entities (`&#xA7;` → §, `&#x2014;`
- * → —) and even upstream typos are preserved as served. The goldens were
- * derived block-by-block from the XML and verified against the parser, so
- * any change to rendering of rating tables, paragraph structure, footnotes,
- * source credits or cross-reference decoding fails here — before it can
- * reach an adjudicator.
+ * (title 38 issue date 2026-10-09, retrieved 2026-10-14). Their attributes,
+ * whitespace, entities (`&#xA7;` → §, `&#x2014;` → —) and even upstream
+ * typos are preserved as served. The non-Title-38 sections are explicitly
+ * synthetic: they pin parser behaviour for the hierarchy and the rendering
+ * shapes of Titles 48, 26 and 12, and are not verbatim corpus captures. The
+ * Title 38 goldens were derived block-by-block and verified against the
+ * parser, so any change to rendering of rating tables, paragraph structure,
+ * footnotes, source credits or cross-reference decoding fails here — before
+ * it can reach an adjudicator.
  *
  * Covered constructs:
  * - § 4.30   — paragraph designators, `<FP>` footnote, entity-encoded §
@@ -487,6 +489,33 @@ describe('construct classes survive the parser (M1 inventory, behaviour only)', 
     // And a provision with block children keeps its paragraph separation.
     const [simple] = parseTitleXml(SECTION_1_916_FOOTNOTE);
     expect(simple?.text).toContain('(a) When an agency discloses information');
+  });
+});
+
+describe('synthetic non-Title-38 fidelity fixture', () => {
+  it('parses a hyphenated Title 48 FAR section and its inherited part authority', () => {
+    // Deliberately synthetic: this offline fixture pins parser behavior, not
+    // the wording or hierarchy of a particular eCFR snapshot.
+    const xml =
+      '<ECFR><DIV1 N="48" TYPE="TITLE"><HEAD>Title 48</HEAD>' +
+      '<DIV2 N="A" TYPE="SUBTITLE"><HEAD>Subtitle A</HEAD>' +
+      '<DIV3 N="1" TYPE="CHAPTER"><HEAD>Chapter 1</HEAD>' +
+      '<DIV4 N="C" TYPE="SUBCHAPTER"><HEAD>Subchapter C</HEAD>' +
+      '<DIV5 N="52" TYPE="PART"><HEAD>Part 52</HEAD>' +
+      '<SECAUTH TYPE="N">(Authority: 41 U.S.C. 1303)</SECAUTH>' +
+      '<DIV8 N="52.219-9" TYPE="SECTION">' +
+      '<HEAD>§ 52.219-9 Small business subcontracting plan.</HEAD>' +
+      '<P>Offerors must comply with § 52.219-9 and 48 CFR 52.219-9.</P>' +
+      '</DIV8></DIV5></DIV4></DIV3></DIV2></DIV1></ECFR>';
+    const [section] = parseTitleXml(xml);
+
+    expect(section?.citation).toBe('52.219-9');
+    expect(section?.heading).toBe('Small business subcontracting plan.');
+    expect(section?.path).toBe('/title:48/subtitle:A/chapter:1/subchapter:C/part:52');
+    expect(section?.text).toBe('Offerors must comply with § 52.219-9 and 48 CFR 52.219-9.');
+    expect(section?.markdown).toBe('Offerors must comply with § 52.219-9 and 48 CFR 52.219-9.');
+    expect(extractReferences(section?.text ?? '', 48)).toEqual(['52.219-9']);
+    expect(section?.partAuthority).toBe('(Authority: 41 U.S.C. 1303)');
   });
 });
 

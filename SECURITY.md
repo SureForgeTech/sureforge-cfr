@@ -19,10 +19,10 @@ Design choices that keep the attack surface small:
 
 - **Read-only by construction.** All MCP tools and HTTP routes are `GET`
   over the local index. There are no write paths exposed at runtime; the only
-  writer is the `sync` command, which fetches from a fixed first-party URL.
+  writer is the `update` command, which fetches from a fixed first-party URL.
 - **No SSRF surface.** The eCFR base URL is hard-coded; request URLs are
-  built from validated `YYYY-MM-DD` dates only. User input never reaches a
-  fetch URL.
+  built only from validated parts: `YYYY-MM-DD` dates, title numbers 1–50 and,
+  for one historical section, its citation.
 - **No SQL injection surface.** Every query is a prepared statement with
   bound parameters. Free-text search terms are sanitized into quoted FTS5
   prefix terms (max 12 tokens); user input can never introduce FTS5/SQL
@@ -47,7 +47,8 @@ Design choices that keep the attack surface small:
   HTTP response carries `Cross-Origin-Resource-Policy: same-origin`, so
   browsers refuse to load these endpoints from foreign origins.
 - **Protocol hygiene.** MCP stdout carries JSON-RPC only; all logging goes to
-  stderr as JSON lines. Error messages returned to HTTP clients are
+  stderr, as JSON lines or, at a terminal, as plain text with control
+  characters removed. Error messages returned to HTTP clients are
   sanitized (no stack traces, no raw upstream bodies, no query strings).
 - **Dependency discipline.** Three runtime dependencies, all pinned to
   audited ranges; `npm audit` gates CI; Dependabot opens weekly update PRs;

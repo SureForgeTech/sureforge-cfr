@@ -34,15 +34,15 @@ your machine:
 | A compiler, and you want the git tree without a checkout | [GitHub](../README.md#4-from-github-no-publish-step)                 | the first run compiles the project                     |
 | You intend to change the code                            | [Source checkout](../README.md#5-from-a-source-checkout)             | `npm ci` and a build                                   |
 
-Three things the README records, kept here so they are not lost along the way:
+Three things to know before you choose:
 
 - **Node ≥ 22.16 is required** by every route but Docker — the index runs on
   the built-in `node:sqlite` module.
 - **`npm install -g github:SureForgeTech/sureforge-cfr` does not work.** npm itself
-  leaves a command on PATH that does not run (measured; the README has the
-  details). Use `npx`, a project-local install, the npm route or Docker.
+  leaves a command on PATH that does not run. Use `npx`, a project-local
+  install, the npm route or Docker.
 - **The routes are not all the same version of the tool**: npm gives the
-  latest **published** release (`0.2.5`, checked 2026-12-19, which syncs every
+  latest **published** release (`0.2.6`, checked 2026-12-23, which syncs every
   active title by default), the GitHub route compiles the default branch
   (the version in that tree's `package.json`, including multi-title sync,
   search, section reads, and export via `CFR_TITLES`), a checkout runs the
@@ -66,7 +66,7 @@ README’s [Docker section](../README.md#docker).
 ## 2. Build the local index
 
 ```bash
-npx -y cfr-free sync
+npx -y cfr-free update
 ```
 
 This is the step that downloads the corpus: it pulls every active title by
@@ -75,20 +75,42 @@ as `CFR_TITLES=38,32`, to scope it down) from the
 [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1) and writes one
 SQLite file — `~/.cfr-free/index.sqlite` by default (`CFR_INDEX_PATH` moves
 it; see [Configuration](../README.md#configuration)). How long that takes
-depends on the title set and your network; scoped to one title it is a
-single full-title fetch, and the full-catalog
-measurement is tracked on issue #307.
+depends on the title set and your network. All 49 titles took about 4 minutes
+and 1.8 GB of disk in one measured run (0.2.6, December 2026); a small title
+takes seconds.
 
-The command writes one line to stdout:
+From 0.2.7 on, the index remembers a choice of titles: later commands without
+`CFR_TITLES` keep to the titles it holds. There are three exceptions:
+
+- If the first title you choose fails to download, nothing is remembered yet, so
+  repeat that command before a plain `update`.
+- An index built by 0.2.6 has no remembered choice. After an upgrade, a command
+  without `CFR_TITLES` downloads every title, unless you first sync one by
+  choice with the new version.
+- Once every title was asked for, the index keeps covering every title.
+
+`npx -y cfr-free update --title N` adds a title, and
+`npx -y cfr-free update --title all` switches to every title. With 0.2.6, keep
+`CFR_TITLES` set for every command.
+
+For a single title the command writes one line to stdout:
 
 ```text
 synced <sections> sections + <appendices> appendices (issue date <YYYY-MM-DD>; <what changed>; <duration> ms; corpus hash <sha256>)
 ```
 
-That line is the whole of stdout, but it is not the whole of the output: the
-progress log (`resolving eCFR issue date`, `fetching title structure`,
-`fetching full title XML`, `index rebuilt`) goes to stderr, one JSON object
-per line. Redirecting stdout leaves the summary on its own.
+With several titles, a terminal shows the totals and the titles that changed;
+redirected output keeps one such line per title. From 0.2.7 on, if some titles
+fail, a terminal names every title that was updated.
+
+That is the whole of stdout, but it is not the whole of the output: progress
+goes to stderr. At a terminal it is one line that updates in place; otherwise,
+or with `CFR_LOG_LEVEL` set, it is a log (`resolving eCFR issue date`,
+`fetching title structure`, `fetching full title XML`, `index rebuilt`), one
+JSON object per line. Redirecting stdout leaves the summary on its own.
+
+`update` was called `sync` up to 0.2.5. The old name still works, with a
+notice, and is removed in 0.2.8.
 
 Four parts of that line matter. The **issue date** is the eCFR revision your
 index holds — every search result, and every citation you take from it, is
@@ -115,9 +137,10 @@ the index is then reported by a warning that names it, and the titles that
 are indexed keep serving. Only
 `CFR_REFRESH_HOURS` arms a periodic timer — and only `serve` and `mcp`
 arm it, re-syncing every N hours while they run (default 0 = off, so no
-timer at all). The local-index reads — `search`, a section read, the
-index-backed MCP tools — do not refresh the index in the background by
-default: with a fresh index the auto-sync has nothing to do.
+timer at all). `mcp` answers its client without waiting for a download, which
+runs in the background; until the index is ready, its tools say how far it is.
+The local-index reads — `search`, a section read, the index-backed MCP tools —
+do not refresh the index in the background by default: with a fresh index the auto-sync has nothing to do.
 
 A third kind is on demand: the answer comes from eCFR at call time, not from
 the index on disk. `serve`'s `/api/v1/diff` and `/api/v1/redline` routes, the
@@ -137,11 +160,10 @@ status object — for the fields below, ask the server.
 npx -y cfr-free serve
 ```
 
-`serve` prints nothing on stdout — the ready line is a structured log on
-stderr. When you see the line below, it is serving:
+When you see the line below, it is serving:
 
 ```text
-{"time":"…","level":"info","message":"http api listening","url":"http://127.0.0.1:8787","freshness":"fresh"}
+Serving on http://127.0.0.1:8787
 ```
 
 Leave the server running. Open a second terminal for the remaining commands,
@@ -257,7 +279,7 @@ section reads and copy-a-citation over the same JSON API.
   `claude mcp add cfr-free -- npx -y cfr-free mcp`.
 - **Your own scripts**: the [HTTP API](../README.md#http-api) and its
   [OpenAPI contract](openapi.yaml).
-- **Other assistants**: the eleven [MCP tools](../README.md#mcp-tools) — eight
+- **Other assistants**: the thirteen [MCP tools](../README.md#mcp-tools) — ten
   offline index-backed ones, three that fetch from eCFR per call.
 - **Backups**: `cfr-free export ./backup.sqlite` writes a consistent snapshot
   of the index; it refuses to overwrite an existing file (exit 5).
@@ -271,7 +293,7 @@ section reads and copy-a-citation over the same JSON API.
 
 | What you see                                                 | Exit | What it means                                          | What to do                                        |
 | ------------------------------------------------------------ | ---- | ------------------------------------------------------ | ------------------------------------------------- |
-| ``index at … is empty — run `cfr-free sync` first``          | 3    | no index yet, and auto-sync is off (`CFR_AUTO_SYNC=0`) | run `cfr-free sync`, or unset `CFR_AUTO_SYNC`     |
+| ``index at … is empty — run `cfr-free update` first``        | 3    | no index yet, and auto-sync is off (`CFR_AUTO_SYNC=0`) | run `cfr-free update`, or unset `CFR_AUTO_SYNC`   |
 | `unknown option for search: --bogus`                         | 2    | unrecognized CLI option                                | run `cfr-free help` to see supported options      |
 | `the search query needs at least 3 characters`               | 2    | the query is too short (checked before opening index)  | use a longer query                                |
 | `port 8787 is already in use`                                | 4    | the bind failed                                        | set `CFR_PORT`                                    |
@@ -285,21 +307,10 @@ The README’s [exit codes](../README.md#exit-codes) table is the full list.
 
 ## What this guide does not claim
 
-- **No timings.** Sync fetches every active title by default, so duration
-  and transfer size depend on the title scope and your network; scoped to
-  Title 38 it is one full-title fetch.
+- **No timing promise.** The one measured run in step 2 is an example;
+  duration and size depend on the titles you choose and your network.
 - **No usability testing.** Neither this guide nor the routes it lists were
-  tested with people. The README’s
-  [smoke checklist](../README.md#verify-the-install-smoke-checklist) ran its
-  command sequence against a provisioned checkout (`node dist/cli.js`) and
-  measured the install routes separately: a clean global install of the packed
-  tarball into a throwaway prefix, the GitHub Release asset route end to end
-  in a scratch repository, this repository’s own `v0.2.1` release, a
-  project-local `npm install github:deffenda/cfr-free`, and
-  `npx -y github:deffenda/cfr-free` with MCP over stdio. It also measured
-  the failing route, `npm install -g github:…`. It did not exercise Docker,
-  an install from the npm registry, or an install with no npm cache and no
-  network beyond the first fetch.
+  tested with people.
 - **The quoted outputs are examples.** The search output came from a real
   run of this repository’s build (2026-11-01, index issue date 2026-10-27)
   and will differ in counts, dates and ranking on your index. The command

@@ -11,6 +11,8 @@ import {
   failureMessage,
   main,
   parseArgs,
+  detectTerminal,
+  SYNC_REMOVED_IN,
   USAGE,
 } from '../src/cli.js';
 import { HttpError } from '../src/core/http-client.js';
@@ -283,16 +285,16 @@ describe('parseArgs', () => {
     [['-v'], 'version'],
     [['--version'], 'version'],
     [['mcp'], 'mcp'],
-    [['sync'], 'sync'],
+    [['update'], 'update'],
     [['serve'], 'serve'],
   ])('parses %j', (argv, expected) => {
     expect(parseArgs(argv)).toEqual({ command: expected });
   });
 
   it('selects an individual title or the active catalog for sync', () => {
-    expect(parseArgs(['sync', '--title=32'])).toEqual({ command: 'sync', title: 32 });
-    expect(parseArgs(['sync', '--title', 'all'])).toEqual({ command: 'sync', title: 'all' });
-    expect(() => parseArgs(['sync', '--title=0'])).toThrow(/title/);
+    expect(parseArgs(['update', '--title=32'])).toEqual({ command: 'update', title: 32 });
+    expect(parseArgs(['update', '--title', 'all'])).toEqual({ command: 'update', title: 'all' });
+    expect(() => parseArgs(['update', '--title=0'])).toThrow(/title/);
   });
 
   it('parses export with its target path', () => {
@@ -318,7 +320,7 @@ describe('parseArgs', () => {
   it('rejects unknown commands and options', () => {
     expect(() => parseArgs(['bogus'])).toThrow(CliError);
     expect(() => parseArgs(['--frobnicate'])).toThrow(CliError);
-    expect(() => parseArgs(['sync', 'extra'])).toThrow(/unexpected arguments/);
+    expect(() => parseArgs(['update', 'extra'])).toThrow(/unexpected arguments/);
   });
 
   it('rejects an unknown command even when it asks for help', () => {
@@ -538,7 +540,7 @@ describe('main', () => {
 
   it('fails loudly when the server exits for another reason', { timeout: 30_000 }, async () => {
     // Only a bind that lost the race for the port is retried. An empty
-    // index with auto-sync off is the CLI's own "run `cfr-free sync`
+    // index with auto-sync off is the CLI's own "run `cfr-free update`
     // first" failure (exit 3), and a retry must not swallow it: the
     // failure names the code and carries the CLI's own explanation — the
     // words of that explanation are the CLI's, so the assertion pins the
@@ -573,9 +575,9 @@ describe('main', () => {
 
   it('answers -h after a command as well', async () => {
     const { out, io } = makeIo();
-    const code = await main(['sync', '-h'], io);
+    const code = await main(['update', '-h'], io);
     expect(code).toBe(0);
-    expect(out.join('')).toContain('cfr-free sync');
+    expect(out.join('')).toContain('cfr-free update');
     expect(out.join('')).not.toContain('cfr-free export <path>');
   });
 
@@ -965,7 +967,7 @@ describe('main', () => {
 
   it('reports usage errors from commands with extra args', async () => {
     const { err, io } = makeIo();
-    const code = await main(['sync', '--force'], io);
+    const code = await main(['update', '--force'], io);
     expect(code).toBe(2);
     expect(err.join('')).toContain('unexpected arguments');
   });
@@ -980,7 +982,7 @@ describe('main', () => {
     try {
       const code = await main(['mcp'], io);
       expect(code).toBe(3);
-      expect(err.join('')).toContain('cfr-free sync');
+      expect(err.join('')).toContain('cfr-free update');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1102,8 +1104,8 @@ describe('main', () => {
     }
   });
 
-  it('does not tell the reader to run `cfr-free sync` when they ARE running it', async () => {
-    // The reader invoked `cfr-free sync`; advice to run `cfr-free sync`
+  it('does not tell the reader to run `cfr-free update` when they ARE running it', async () => {
+    // The reader invoked `cfr-free update`; advice to run `cfr-free update`
     // again is circular and sends them nowhere.
     const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-cli-sync-'));
     vi.stubGlobal('fetch', async () => new Response('upstream said no', { status: 400 }));
@@ -1112,11 +1114,11 @@ describe('main', () => {
       createTestLogger(),
     );
     try {
-      const code = await main(['sync', '--title', '38'], io);
+      const code = await main(['update', '--title', '38'], io);
       expect(code).toBe(1);
       expect(err.join('')).toContain('could not build the index from eCFR');
       expect(err.join('')).toContain('eCFR answered HTTP 400');
-      expect(err.join('')).not.toContain('cfr-free sync');
+      expect(err.join('')).not.toContain('cfr-free update');
     } finally {
       vi.unstubAllGlobals();
       rmSync(dir, { recursive: true, force: true });
@@ -1237,7 +1239,7 @@ describe('main: sync output', () => {
       CFR_LOG_LEVEL: 'error',
     });
     try {
-      expect(await main(['sync'], io)).toBe(0);
+      expect(await main(['update'], io)).toBe(0);
       const printed = out.join('');
       // Explicit lists keep the original Title 38 priority.
       expect(printed).toMatch(
@@ -1275,13 +1277,13 @@ describe('main: sync output', () => {
     });
     try {
       // Baseline (no previous index) and identical re-sync: 0/0/0 by design.
-      expect(await main(['sync'], io)).toBe(0);
+      expect(await main(['update'], io)).toBe(0);
       expect(out.join('')).toMatch(/; no provision changes; \d+ ms; corpus hash [0-9a-f]{64}\)\n$/);
-      expect(await main(['sync'], io)).toBe(0);
+      expect(await main(['update'], io)).toBe(0);
       expect(out.join('')).toMatch(/; no provision changes; \d+ ms; corpus hash [0-9a-f]{64}\)\n$/);
       // Amended upstream: 4.125 changed, 4.130 added, Appendix A removed.
       xml = SYNC_XML_V2;
-      expect(await main(['sync'], io)).toBe(0);
+      expect(await main(['update'], io)).toBe(0);
       expect(out.join('')).toMatch(
         /synced 2 sections \+ 0 appendices \(issue date 2026-10-09; 1 changed, 1 added, 1 removed; \d+ ms; corpus hash [0-9a-f]{64}\)\n$/,
       );
@@ -1289,6 +1291,195 @@ describe('main: sync output', () => {
       vi.unstubAllGlobals();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('main: at a terminal', () => {
+  /** A terminal on every stream; `screen` collects stdout and stderr together. */
+  function atTerminal(env: NodeJS.ProcessEnv): {
+    out: string[];
+    err: string[];
+    io: Parameters<typeof main>[1];
+  } {
+    const { out, err, io } = makeIo(env);
+    const stderr = { write: (chunk: string) => void err.push(chunk) };
+    return { out, err, io: { ...io, terminal: { stdin: true, stdout: true, stderr } } };
+  }
+
+  async function withIndex(run: (indexPath: string) => Promise<void>): Promise<void> {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-cli-terminal-'));
+    try {
+      await run(path.join(dir, 'index.sqlite'));
+    } finally {
+      vi.unstubAllGlobals();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('bare cfr-free prepares the index, says what to do next, and exits', async () => {
+    await withIndex(async (indexPath) => {
+      vi.stubGlobal('fetch', makeMultiTitleSyncFetch());
+      const { out, err, io } = atTerminal({ CFR_INDEX_PATH: indexPath, CFR_TITLES: '38,32' });
+      expect(await main([], io)).toBe(0);
+      // The older of the two issue dates: true of both titles.
+      expect(out.join('')).toContain(
+        'Ready: 3 provisions in 2 titles, current through 2026-10-09.',
+      );
+      expect(out.join('')).toContain('cfr-free serve');
+      expect(err.join('')).toContain('Done: 2 titles ready');
+      expect(err.join('')).not.toContain('{"time"');
+    });
+  });
+
+  it.each([
+    ['nothing', undefined],
+    ['stdin only', { stdin: true, stdout: false }],
+    ['stdout only', { stdin: false, stdout: true }],
+    ['stderr only', { stdin: false, stdout: false, stderr: { write: () => undefined } }],
+  ])('bare cfr-free stays the MCP server with a terminal on %s', async (_name, terminal) => {
+    await withIndex(async (indexPath) => {
+      // An empty index with auto-sync off stops the server before it takes
+      // over this process's stdio; the welcome screen would print first.
+      const { out, io } = makeIo({ CFR_INDEX_PATH: indexPath, CFR_AUTO_SYNC: '0' });
+      const code = await main([], terminal === undefined ? io : { ...io, terminal });
+      expect(code).toBe(EXIT.INDEX_UNAVAILABLE);
+      expect(out).toEqual([]);
+    });
+  });
+
+  it('reads each stream on its own, and a pipe is not a terminal', () => {
+    const write = (): void => undefined;
+    const tty = { isTTY: true, write };
+    expect(detectTerminal({ stdin: {}, stdout: {}, stderr: { write } })).toEqual({
+      stdin: false,
+      stdout: false,
+    });
+    expect(detectTerminal({ stdin: tty, stdout: {}, stderr: tty })).toEqual({
+      stdin: true,
+      stdout: false,
+      stderr: tty,
+    });
+  });
+
+  it('explains an unreachable title list the same way as an unreachable title', async () => {
+    await withIndex(async (indexPath) => {
+      vi.stubGlobal('fetch', async () => {
+        throw new TypeError('fetch failed');
+      });
+      const { err, io } = atTerminal({ CFR_INDEX_PATH: indexPath });
+      expect(await main([], io)).toBe(1);
+      expect(err.join('')).toContain('could not build the index from eCFR');
+      expect(err.join('')).not.toContain('/api/versioner');
+    });
+  }, 30_000);
+
+  it('reports a failed first download in plain words, once', async () => {
+    await withIndex(async (indexPath) => {
+      vi.stubGlobal('fetch', async () => {
+        throw new TypeError('fetch failed');
+      });
+      const { out, err, io } = atTerminal({ CFR_INDEX_PATH: indexPath, CFR_TITLES: '38' });
+      expect(await main([], io)).toBe(1);
+      expect(out.join('')).not.toContain('Ready');
+      expect(err.join('').match(/could not build the index/g)).toHaveLength(1);
+      expect(err.join('')).not.toContain('/api/versioner');
+    });
+  }, 30_000);
+
+  it('update sums up several titles instead of printing one receipt per title', async () => {
+    await withIndex(async (indexPath) => {
+      vi.stubGlobal('fetch', makeMultiTitleSyncFetch());
+      const { out, io } = atTerminal({ CFR_INDEX_PATH: indexPath, CFR_TITLES: '38,32' });
+      expect(await main(['update'], io)).toBe(0);
+      expect(out.join('')).toBe(
+        '2 sections and 1 appendix in 2 titles (eCFR issue date 2026-10-09, 2026-11-06)\n',
+      );
+    });
+  });
+
+  it('a partly failed update names the title it did rebuild, without the receipt', async () => {
+    await withIndex(async (indexPath) => {
+      const all = makeMultiTitleSyncFetch();
+      const fetchWithout32: FetchLike = async (input, init) => {
+        if (String(input).includes('title-32')) throw new TypeError('fetch failed');
+        return await all(input, init);
+      };
+      vi.stubGlobal('fetch', fetchWithout32);
+      const { out, err, io } = atTerminal({ CFR_INDEX_PATH: indexPath, CFR_TITLES: '38,32' });
+      expect(await main(['update'], io)).toBe(1);
+      expect(out.join('')).toContain(
+        'in 1 title (eCFR issue date 2026-10-09)\nUpdated: Title 38\n',
+      );
+      expect(out.join('')).not.toContain('corpus hash');
+      expect(err.join('')).toContain('cfr-free: Title 32: could not build the index from eCFR');
+    });
+  }, 30_000);
+
+  it('says so when some titles could not be downloaded, instead of Ready', async () => {
+    await withIndex(async (indexPath) => {
+      const all = makeMultiTitleSyncFetch();
+      const fetchWithout32: FetchLike = async (input, init) => {
+        if (String(input).includes('title-32')) throw new TypeError('fetch failed');
+        return await all(input, init);
+      };
+      vi.stubGlobal('fetch', fetchWithout32);
+      const { out, err, io } = atTerminal({ CFR_INDEX_PATH: indexPath, CFR_TITLES: '38,32' });
+      expect(await main([], io)).toBe(0);
+      expect(out.join('')).toContain(
+        'Usable, but some titles are missing or out of date: 2 provisions in 1 title',
+      );
+      expect(out.join('')).toContain('Run `cfr-free update` to finish.');
+      expect(out.join('')).not.toContain('Ready');
+      expect(err.join('')).toContain('could not update Title 32');
+    });
+  }, 30_000);
+
+  it('CFR_LOG_LEVEL asks for the JSON log, at that level, even at a terminal', async () => {
+    await withIndex(async (indexPath) => {
+      vi.stubGlobal('fetch', makeMultiTitleSyncFetch());
+      const logged: string[] = [];
+      const spy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+        logged.push(String(chunk));
+        return true;
+      });
+      try {
+        const env = { CFR_INDEX_PATH: indexPath, CFR_TITLES: '38' };
+        const info = atTerminal({ ...env, CFR_LOG_LEVEL: 'info' });
+        expect(await main(['update'], info.io)).toBe(0);
+        const messages = logged.map((line) => (JSON.parse(line) as { message: string }).message);
+        expect(messages).toContain('index rebuilt');
+        expect(info.err.join('')).toBe('');
+
+        logged.length = 0;
+        const error = atTerminal({ ...env, CFR_LOG_LEVEL: 'error' });
+        expect(await main(['update'], error.io)).toBe(0);
+        expect(logged).toEqual([]);
+        expect(error.err.join('')).toBe('');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+});
+
+describe('main: the old sync command', () => {
+  it('still updates the index, and says when it goes away', async () => {
+    expect(parseArgs(['sync', '--title', '5'])).toEqual({ command: 'update', title: 5 });
+    const { err, io } = makeIo({ CFR_INDEX_PATH: '/nonexistent/x.sqlite', CFR_TITLES: '0' });
+    await main(['sync'], io);
+    expect(err[0]).toBe(
+      `cfr-free: 'sync' is now 'update'; the old name stops working in version ${SYNC_REMOVED_IN}\n`,
+    );
+    const renamed = makeIo({ CFR_TITLES: '0' });
+    await main(['update'], renamed.io);
+    expect(renamed.err.join('')).not.toContain('old name');
+  });
+
+  it('is gone by the release that promised to remove it', () => {
+    const order = (version: string): number =>
+      version.split('.').reduce((sum, part) => sum * 1000 + Number.parseInt(part, 10), 0);
+    if (order(VERSION) >= order(SYNC_REMOVED_IN)) expect(COMMAND_NAMES).not.toContain('sync');
+    else expect(COMMAND_NAMES).toContain('sync');
   });
 });
 
@@ -1412,7 +1603,7 @@ describe('main: diff output', () => {
     });
     try {
       // Sync first: the index records issue date 2026-06-09 (up_to_date_as_of).
-      expect(await main(['sync'], io)).toBe(0);
+      expect(await main(['update'], io)).toBe(0);
       out.length = 0;
       // Single-date diff: `to` resolves from the index's issue_date meta.
       expect(await main(['diff', DIFF_FROM], io)).toBe(0);
@@ -1435,7 +1626,7 @@ describe('main: diff output', () => {
     try {
       const code = await main(['diff', DIFF_FROM], io);
       expect(code).toBe(3);
-      expect(err.join('')).toContain('cfr-free sync');
+      expect(err.join('')).toContain('cfr-free update');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

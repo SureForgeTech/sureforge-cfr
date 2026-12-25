@@ -104,17 +104,17 @@ establish the privacy properties of a separately chosen AI client.
 
 ### Delivery order and exit gates
 
-| Stage                     | Work                | Exit evidence                                                                                                                               |
-| ------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| A: trustworthy baseline   | P1-01 through P1-04 | Four fixing PRs, reviewed SHAs, gate tails; no silent loss of graphics or stale-route repaint.                                              |
-| B: reproducible retrieval | M1, M2, M3          | Offline fidelity fixtures, dated provenance, frozen retrieval evaluation and measured baseline.                                             |
-| C: usable distribution    | M4, M5              | Verified onboarding and one end-to-end research/export workflow; reuse already queued E-items.                                              |
-| D: validate demand        | M6                  | The practitioner study was dropped by operator decision (2026-11-13); demand signal is user feedback through GitHub issues and discussions. |
-| E: selective expansion    | M7, M8              | Observed user demand and operator-approved scope; integration/support before corpus or platform expansion.                                  |
+| Stage                     | Work                | Exit evidence                                                                                                               |
+| ------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| A: trustworthy baseline   | P1-01 through P1-04 | Four fixing PRs, reviewed SHAs, gate tails; no silent loss of graphics or stale-route repaint.                              |
+| B: reproducible retrieval | M1, M2, M3          | Offline fidelity fixtures, dated provenance, frozen retrieval evaluation and measured baseline.                             |
+| C: usable distribution    | M4, M5              | Verified onboarding and one end-to-end research/export workflow; reuse already queued E-items.                              |
+| D: validate demand        | M6                  | The practitioner study was dropped by operator decision (2026-11-13); demand signal is user feedback through GitHub issues. |
+| E: selective expansion    | M7, M8              | Observed user demand and operator-approved scope; integration/support before corpus or platform expansion.                  |
 
 M6's practitioner study was dropped by operator decision (2026-11-13): no
 recruitment, no sessions. Demand validation passes to user feedback — GitHub
-issues and discussions on the public repository — recorded as it arrives.
+issues on the public repository — recorded as it arrives.
 Stages specify acceptance dependencies, not deadlines or a mandate to run all
 tasks in one session.
 Stages A–C are delivered — their records are in the delivery log — so the open
@@ -161,7 +161,7 @@ Stage D (M6) and stage E (M7, M8) are open operator decisions
 (issues #136, #137 and #138). The
 practitioner study was dropped by operator decision (2026-11-13) — no
 recruitment, no sessions — and its demand-validation role passes to user
-feedback through GitHub issues and discussions on the public repository.
+feedback through GitHub issues on the public repository.
 The criteria review, the automated instrument check and the three closed tool
 behaviours are delivery records; they are in the
 [delivery log](docs/research/delivery-log.md).

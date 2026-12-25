@@ -227,7 +227,7 @@ jobs:
           set -e
           echo "$out"
           test "$code" -eq 3
-          echo "$out" | grep -F 'cfr-free sync'
+          echo "$out" | grep -F 'cfr-free update'
       # The BUILT IMAGE, scanned for the base image's OS packages — the half
       # of CR-35 the filesystem scan cannot reach. The docker job is the only
       # job that has the image, so the image is scanned here.

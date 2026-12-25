@@ -14,6 +14,7 @@ import { ServiceError } from './errors.js';
 import { resolveDuplicateCitations, SyncError } from './sync.js';
 import { DEFAULT_TITLE } from './titles.js';
 import { parseTitleXml, type RawSection } from './xml.js';
+import { fetchSectionRendererFallback } from './renderer.js';
 
 /** Above this many lines on EITHER side, the LCS is replaced by coarse blocks. */
 export const MAX_REDLINE_LINES = 2_000;
@@ -99,6 +100,28 @@ function parseDated(xml: string, issueDate: string, title: number): RawSection[]
     );
   }
   return sections;
+}
+
+async function fetchDatedSections(
+  ecfr: EcfrApi,
+  date: string,
+  title: number,
+  target: ParsedCitation,
+  logger: Logger,
+): Promise<RawSection[]> {
+  let xml: string;
+  try {
+    xml = await fetchFullTitleXml(ecfr, date, title);
+  } catch (error) {
+    if (target.kind !== 'section') throw error;
+    logger.info('falling back to section renderer', {
+      issueDate: date,
+      citation: target.citation,
+    });
+    const section = await fetchSectionRendererFallback(ecfr, date, title, target.citation, error);
+    return section === null ? [] : [section];
+  }
+  return parseDated(xml, date, title);
 }
 
 /**
@@ -357,9 +380,9 @@ export async function redlineSection(
   // in-flight fetch with another reader of the same date.
   logger.info('fetching full title XML', { issueDate: fromDate });
   logger.info('fetching full title XML', { issueDate: toDate });
-  const [fromXml, toXml] = await Promise.all([
-    fetchFullTitleXml(ecfr, fromDate, effectiveTitle),
-    fetchFullTitleXml(ecfr, toDate, effectiveTitle),
+  const [fromSections, toSections] = await Promise.all([
+    fetchDatedSections(ecfr, fromDate, effectiveTitle, target, logger),
+    fetchDatedSections(ecfr, toDate, effectiveTitle, target, logger),
   ]);
 
   logger.info('parsing and diffing provision text', {
@@ -367,9 +390,6 @@ export async function redlineSection(
     toDate,
     citation: target.citation,
   });
-  const fromSections = parseDated(fromXml, fromDate, effectiveTitle);
-  const toSections = parseDated(toXml, toDate, effectiveTitle);
-
   const redline = deriveRedline(fromSections, toSections, target, fromDate, toDate, effectiveTitle);
   logger.info('section redline computed', {
     citation: redline.citation,

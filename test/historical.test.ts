@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { ARCHIVE_FLOOR } from '../src/core/archive.js';
 import { historicalSection } from '../src/core/historical.js';
 import { ServiceError } from '../src/core/errors.js';
-import { HttpError } from '../src/core/http-client.js';
+import { HttpClient, HttpError, type FetchLike } from '../src/core/http-client.js';
 import { createTestLogger } from './helpers.js';
-import type { EcfrApi } from '../src/core/ecfr.js';
+import { EcfrApi } from '../src/core/ecfr.js';
 
 const AT_DATE = '2024-03-10';
 
@@ -170,5 +170,69 @@ describe('historicalSection with an explicit title (issue #303 slice)', () => {
     await expect(historicalSection(deps, AT_DATE, '1026.99', 12)).rejects.toThrow(
       /not in Title 12 as of/,
     );
+  });
+});
+
+describe('historicalSection renderer fallback', () => {
+  const renderer = `<div class="section">
+    <h4 data-hierarchy-metadata="{&quot;path&quot;:[&quot;title-48&quot;,&quot;chapter-I&quot;,&quot;part-52&quot;,&quot;subpart-F&quot;,&quot;section-52.204-21&quot;],&quot;citation&quot;:&quot;48 CFR 52.204-21&quot;}">§ 52.204-21 Basic Safeguarding.</h4>
+    <div class="content"><p>Protect covered contractor information.</p>
+    <p>See <a href="/current/title-48/section-52.204-21">the clause</a>.</p></div>
+    <table><thead><tr><th>Class</th><th>Rule</th></tr></thead>
+    <tbody><tr><td>Covered</td><td>Safeguard.</td></tr></tbody></table>
+  </div>`;
+
+  function rendererDeps(fetchFn: FetchLike) {
+    const ecfr = new EcfrApi(new HttpClient({ fetchFn, retries: 0, sleep: async () => undefined }));
+    return { ecfr, logger: createTestLogger() };
+  }
+
+  it('uses the section renderer for a Title 48 hyphenated citation', async () => {
+    const requested: string[] = [];
+    const deps = rendererDeps(async (input) => {
+      const url = new URL(String(input));
+      requested.push(`${url.pathname}${url.search}`);
+      if (url.pathname.includes('/full/'))
+        return new Response('large title unavailable', { status: 503 });
+      return new Response(renderer, { status: 200, headers: { 'content-type': 'text/html' } });
+    });
+
+    const section = await historicalSection(deps, AT_DATE, '48 CFR 52.204-21');
+    expect(section.title).toBe(48);
+    expect(section.citation).toBe('52.204-21');
+    expect(section.heading).toBe('Basic Safeguarding.');
+    expect(section.part).toBe('52');
+    expect(section.subpart).toBe('F');
+    expect(section.path).toContain('/section:52.204-21');
+    expect(section.text).toContain('Protect covered contractor information.');
+    expect(section.text).toContain('Class | Rule\nCovered | Safeguard.');
+    expect(section.markdown).toContain('| Class | Rule |');
+    expect(section.markdown).toContain('https://www.ecfr.gov/current/title-48/section-52.204-21');
+    expect(requested).toEqual([
+      `/api/versioner/v1/full/${AT_DATE}/title-48.xml`,
+      `/api/renderer/v1/content/enhanced/${AT_DATE}/title-48?section=52.204-21`,
+    ]);
+  });
+
+  it('keeps the full-title failure when both fetch paths fail', async () => {
+    const deps = rendererDeps(
+      async (input) =>
+        new Response('upstream unavailable', {
+          status: String(input).includes('/full/') ? 503 : 502,
+        }),
+    );
+    await expect(historicalSection(deps, AT_DATE, '52.204-21', 48)).rejects.toMatchObject({
+      status: 503,
+    });
+  });
+
+  it('maps a renderer 404 to a missing historical section', async () => {
+    const deps = rendererDeps(
+      async (input) =>
+        new Response('missing', { status: String(input).includes('/full/') ? 503 : 404 }),
+    );
+    await expect(historicalSection(deps, AT_DATE, '52.204-21', 48)).rejects.toMatchObject({
+      code: 'not_found',
+    });
   });
 });

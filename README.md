@@ -1,19 +1,68 @@
 # sureforge-cfr
 
-> **Names.** This repository is `sureforge-cfr`. The npm package and the
-> command it installs are still called `cfr-free` (`npm install -g cfr-free`,
-> `npx -y cfr-free …`), so the commands below keep that name.
-
 [![CI](https://github.com/SureForgeTech/sureforge-cfr/actions/workflows/ci.yml/badge.svg)](https://github.com/SureForgeTech/sureforge-cfr/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://github.com/SureForgeTech/sureforge-cfr/blob/main/LICENSE)
 
-Self-hosted **Code of Federal Regulations (CFR) data service**: it builds a
-local, full-text searchable index of U.S. CFR titles (Titles 1–50 via
-`CFR_TITLES`, defaulting to all active titles) straight from the
-public [eCFR API](https://www.ecfr.gov/developers/documentation/api/v1), and
-serves it through an **MCP server** (for AI assistants like Claude), a **CLI**,
-and a small **HTTP API** ("Titan-style" query surface). No cloud dependencies,
-no API keys, no telemetry — one Node process and one SQLite file.
+**Search and read U.S. federal regulations on your own computer.** cfr-free
+downloads the Code of Federal Regulations (CFR) from the government's public
+[eCFR service](https://www.ecfr.gov/developers/documentation/api/v1) into one
+local file. You can then search it from the command line, from an AI assistant
+that supports MCP (such as Claude), or over a small HTTP API with a web page.
+It needs no account, no API key and no cloud service, and it sends no
+telemetry.
+
+The repository is `sureforge-cfr`; the npm package and its command are called
+`cfr-free`.
+
+## Try it: a first search in one title
+
+You need [Node.js](https://nodejs.org) 22.16 or newer. These commands use only
+Title 4 (government accounts), which is small and downloads in seconds:
+
+```bash
+export CFR_TITLES=4                              # keep this set: see below
+npx -y cfr-free update                           # download and index Title 4
+npx -y cfr-free search "protest timeliness"
+npx -y cfr-free get "4 CFR 21.2"                 # read one section
+```
+
+The first result is `4 CFR § 21.2 — Time for filing.`, with a dated link to the
+official text. Name other titles with commas, for example `CFR_TITLES=4,38`.
+
+**Keep `CFR_TITLES` set in every later command and in your AI app's settings.**
+Version 0.2.6 uses all titles without it, and the next search starts downloading
+the missing ones. From 0.2.7 on, cfr-free keeps to the titles it holds once one
+you chose has downloaded with that version, unless all titles were ever asked
+for. An index from 0.2.6 has no saved choice, so after an upgrade run
+`npx -y cfr-free update --title 4` once before a plain `update`.
+
+### Using all titles
+
+`npx -y cfr-free update --title all` downloads all 49 active titles. So does a
+plain `update` without `CFR_TITLES`, unless the index keeps to titles you chose.
+One measured run (version 0.2.6, December 2026) took about 4 minutes and used
+1.8 GB of disk; yours depends on your connection. **Do this before you connect
+an AI app:** 0.2.6 does not answer the app until the first download has
+finished, and the app may give up first.
+
+Next: [connect an AI app](#use-with-claude-mcp), or follow
+[First 10 minutes](docs/first-ten-minutes.md).
+
+## Limits
+
+- **It is not legal advice**, and eCFR is not the official legal edition of the
+  CFR. Check a citation against the official source before you rely on it.
+- **Your copy ages.** Each answer shows the date of its text. Titles older than
+  7 days (`CFR_MAX_AGE_DAYS`) are refreshed when a command or server starts,
+  unless `CFR_AUTO_SYNC=0`, which the Docker Compose setup uses: there you run
+  the update yourself. If a refresh fails, the old copy stays in use: search
+  results and sections then carry a warning, but citation checks do not.
+- **Some tables are pictures.** Where eCFR publishes an image, the text says so
+  and the content is missing.
+- **It covers the CFR only**: no statutes, court decisions or Federal Register
+  notices.
+- **The HTTP API has no login.** It listens only on your own computer unless you
+  change that.
 
 ## What you get
 
@@ -80,7 +129,7 @@ no API keys, no telemetry — one Node process and one SQLite file.
 
 - Node.js **≥ 22.16** (uses the built-in `node:sqlite` with FTS5; Node 22.16 is
   the first release whose `node:sqlite` enables it)
-- Network access only for `cfr-free sync`, `cfr-free diff`,
+- Network access only for `cfr-free update`, `cfr-free diff`,
   `cfr-free redline` and `cfr-free historical` (sync fetches every active title by default — scope it with
   `CFR_TITLES`; the two-date views fetch twice); the startup
   refresh — of an empty index, or of a configured title that is missing
@@ -105,23 +154,22 @@ provision and cite it.
 
 ### 1. Docker (nothing to install)
 
-> **No published image yet.** No container image is published under
-> `ghcr.io/sureforgetech` so far. Build one from a checkout first with
-> `docker build -t cfr-free:local .`; the commands below use that local tag.
-> The old `ghcr.io/deffenda/cfr-free` image predates the move to SureForgeTech
-> and is not maintained here.
+No public container image is available yet, so build one from a checkout:
 
 ```bash
+git clone https://github.com/SureForgeTech/sureforge-cfr.git
+cd sureforge-cfr
+docker build -t cfr-free:local .
 docker run -d --name cfr-free -p 127.0.0.1:8787:8787 -v cfr-data:/data \
   cfr-free:local
 ```
 
-The image is built locally (see above). It syncs the index on first
-start (syncing every active title by default — scope it with
-`CFR_TITLES`) and serves the API on
+The first start downloads the regulations before the API answers: every active
+title by default, or only those you name with `-e CFR_TITLES=4`. Follow it with
+`docker logs -f cfr-free`. The API is then on
 <http://127.0.0.1:8787>; the index persists in the `cfr-data` volume. Any
 CLI command works the same way, e.g. `docker run --rm -v cfr-data:/data
-cfr-free:local sync` to refresh, or `… export
+cfr-free:local update` to refresh, or `… export
 /data/backup.sqlite` to snapshot into the volume. Details under
 [Docker](#docker) below.
 
@@ -136,9 +184,16 @@ npm install -g cfr-free
 
 # or, with no install at all:
 npx -y cfr-free version         # prints the installed version
-npx -y cfr-free sync            # build the local index (every active title by default)
+npx -y cfr-free update          # build the local index (every active title by default)
 npx -y cfr-free serve           # HTTP API on http://127.0.0.1:8787
 ```
+
+At a terminal, `cfr-free` on its own downloads the regulations the first time
+(a few minutes and about 2 GB of disk space for every title), then shows what to do next. When its input or
+output is not a terminal, as when an AI app starts it, it is the MCP server.
+
+`update` is the new name of `sync` from 0.2.6 on; 0.2.5 and earlier only know
+`sync`. The old name still works, with a notice, and is removed in 0.2.8.
 
 The published tarball ships the compiled `dist/`, so this route needs
 neither a compiler nor a checkout — it is the fastest way in.
@@ -146,21 +201,21 @@ neither a compiler nor a checkout — it is the fastest way in.
 ### 3. From a release tarball (no compiler)
 
 ```bash
-npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.5/cfr-free-0.2.5.tgz version  # -> 0.2.5
-npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.5/cfr-free-0.2.5.tgz serve    # HTTP API on http://127.0.0.1:8787
+npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.6/cfr-free-0.2.6.tgz version  # -> 0.2.6
+npx -y https://github.com/SureForgeTech/sureforge-cfr/releases/download/v0.2.6/cfr-free-0.2.6.tgz serve    # HTTP API on http://127.0.0.1:8787
 ```
 
 Every GitHub release carries the package tarball at
-`releases/download/<tag>/cfr-free-<version>.tgz`; for `v0.2.5` that
+`releases/download/<tag>/cfr-free-<version>.tgz`; for `v0.2.6` that
 tarball holds the same contents the npm registry serves (verified
-2026-12-19 by unpacking both and diffing the trees: identical).
+2026-12-23 by unpacking both and diffing the trees: identical).
 `npx` installs the tarball directly from the URL — the `cfr-free`
 package itself never comes from the registry, no compiler runs on
 first use, and the version in the URL pins the release exactly.
 `npx` does still fetch the package's runtime dependencies from npm
-(they are not bundled). Verified on the `v0.2.5` release,
-2026-12-19: the `version` command above prints `0.2.5` and `serve`
-answered `/health` with HTTP 200 against a local fixture index.
+(they are not bundled). Verified on the `v0.2.6` release,
+2026-12-23: the `version` command above prints `0.2.6` and `serve --demo`
+answered `/health` with HTTP 200.
 Swap the tag and filename together to pick another release.
 
 ### 4. From GitHub (no publish step)
@@ -181,22 +236,9 @@ To use it as a dependency of your own project:
 npm install github:SureForgeTech/sureforge-cfr
 ```
 
-> **A global install from a git URL (`npm install -g github:…`) does not
-> work**, and the failure is npm's rather than the project's. Measured on
-> npm 11.20.0, five runs in a row left the SAME broken end state: the
-> package is not installed, and the `cfr-free` command npm puts in your
-> PATH points at a file that does not exist, so running it fails with "no
-> such file or directory".
->
-> Whether npm _reports_ the failure varies, and the quiet case is the more
-> misleading one: most runs print "added 104 packages" and exit 0, so
-> nothing looks wrong until you run the command; some abort part-way with
-> `ENOENT … chmod … node_modules/which/bin/node-which` (exit 254). On npm
-> 10.9.9 the same class of failure presents as a dropped dependency tree
-> (`ENOENT … readlink … node_modules/.bin/fxparser`). All of this was
-> measured, and it reproduces on the unmodified repository too. Use `npx`, a
-> project-local install, the npm route above, or the Docker image instead —
-> all four were re-verified on npm 11.20.0.
+> **`npm install -g github:…` does not work.** npm leaves a `cfr-free` command
+> that does not run, sometimes without reporting an error. Use `npx`, a
+> project-local install, the npm route above or Docker instead.
 
 ### 5. From a source checkout
 
@@ -208,7 +250,7 @@ npm ci                  # install the pinned dependencies
 npm run build           # compile to dist/ (the CLI entry point is dist/cli.js)
 
 node dist/cli.js version        # prints the tree's version (verifies the build)
-node dist/cli.js sync           # build the local index (every active title by default)
+node dist/cli.js update         # build the local index (every active title by default)
 node dist/cli.js serve          # HTTP API on http://127.0.0.1:8787
 # or
 node dist/cli.js mcp            # MCP server on stdio (default command)
@@ -251,12 +293,12 @@ config stays uniform.
 title, and every hit says which title it belongs to (`--title all` searches
 every stored title, the default).
 
-`cfr-free sync` writes the index at `~/.cfr-free/index.sqlite`. To try it
+`cfr-free update` writes the index at `~/.cfr-free/index.sqlite`. To try it
 against a throwaway index instead of your own, point `CFR_INDEX_PATH`
 somewhere else:
 
 ```bash
-CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js sync   # then delete the file
+CFR_INDEX_PATH=/tmp/cfr-smoke.sqlite node dist/cli.js update   # then delete the file
 ```
 
 ### Reading, checking and diagnosing from the command line
@@ -275,6 +317,16 @@ cfr-free get 4.125 --format json --refs --cited-by
 cfr-free get 70.1 --title 32 --format text
 ```
 
+Contractors write acquisitions clauses by the name of their regulation, and
+`get` reads them in that form: the FAR is Title 48 parts 1-99, the DFARS
+parts 200-299. A name that disagrees with the part it carries
+(`FAR 252.204-7012`) is reported with the reason, never silently corrected.
+
+```bash
+cfr-free get "FAR 52.204-21"
+cfr-free get "DFARS clause 252.204-7012"
+```
+
 `cfr-free refs` reshapes the same provision into its citation graph —
 outgoing same-title and cross-title references, incoming `citedBy`,
 Structural Citation Support counts and statutory authority links — with
@@ -285,12 +337,19 @@ cfr-free refs "38 CFR 4.130"
 cfr-free refs "32 CFR 70.1" --json
 ```
 
-`cfr-free cite-check` verifies explicit (`N CFR X.Y`) and bare (`§ X.Y`)
-citations in a file or `--text` (provide exactly one) against the local index. Each citation is
-reported as verified, missing, in an unindexed title, or ambiguous; text
-over 200 000 characters is refused, and extraction stops at 100 unique
-citations with `truncated: true` in the report. The CLI exits 1 when any
-citation is missing or ambiguous:
+`cfr-free cite-check` verifies explicit (`N CFR X.Y`), bare (`§ X.Y`) and FAR/DFARS-named (`FAR 52.204-21`)
+citations in a file or `--text` (provide exactly one) against the local index (the name is read in capitals; a
+plain word after a number is prose unless that number follows a list separator, has a hyphen, or has at least
+three digits after the dot). A clause list after a FAR or DFARS name reaches past each item's title to the next
+hyphenated number that starts a line or follows a list separator, within 200 characters, and ends at the
+closing parenthesis that encloses its name, the next FAR or DFARS name (short or spelled out), a CFR
+citation, or a number outside that regulation's parts. A line that holds only the name, optionally
+followed by up to three of the words required, clause(s) and provision(s) and by a colon, heads a list:
+the number that opens the next line, after an optional bullet or an enumerator such as 1., is its first
+item when it has a hyphen and is in that regulation's parts. Each citation is reported as verified,
+missing, in an unindexed title, ambiguous, or mismatched; text over 200 000 characters is refused, and
+extraction stops at 100 unique citations with `truncated: true` in the report. The CLI exits 1 when any
+citation is missing, ambiguous or mismatched:
 
 ```bash
 cfr-free cite-check notes.md
@@ -351,6 +410,15 @@ establish whether its rows are the ones a sync wrote.
 No new exit code is introduced: `verify` reuses the tool's existing contract
 (`2` for a usage error, `1` for a failure).
 
+### Vibe UI snippets
+
+`cfr-free vibe ui` provides copy-paste React and HTML/Tailwind components.
+The search bar is CFR-wide; its clinical shortcuts and semantic mapping are
+Title 38 / VA-specific. The rating card and combined-ratings evaluator are
+also Title 38 / VA-specific. The citation badge is title-aware: supply the
+title, citation, and `sourceUrl` from a search result; it does not invent a
+Title 38 fallback link.
+
 ### Docker
 
 ```bash
@@ -367,93 +435,18 @@ The container syncs on first start (every active title by default — scope it
 with `CFR_TITLES`), then serves
 the HTTP API; the index persists in the `cfr-data` volume mounted at `/data`.
 Any CLI command works the same way, e.g.
-`docker run --rm -v cfr-data:/data cfr-free:local sync` to
+`docker run --rm -v cfr-data:/data cfr-free:local update` to
 refresh, or `… export /data/backup.sqlite` to snapshot into the volume.
 
 The image runs as a non-root user and binds `0.0.0.0` inside the container with the remote opt-in already set. That part is a container-networking requirement, not an exposure decision: a process bound to the container's own `127.0.0.1` cannot be reached through a published port, so the **published port is the exposure gate** — and the documented default publishes on loopback. Outside Docker the CLI still defaults to `127.0.0.1` with `CFR_ALLOW_REMOTE=1` required. When you do expose it, a per-peer token-bucket rate limit (60-burst, 10 tokens/s) turns on automatically. The budget is spent by cost, not by request: a read of the local index costs one token, and a route that pulls the whole upstream document from eCFR costs ten.
 
-Behind a TLS-terminating proxy, add `Strict-Transport-Security` there rather than in the app: the header is a promise about the public hostname, and the app does not know it. The app answers with `Referrer-Policy: no-referrer` on every route, so a link out of a response cannot carry the URL you were reading to the next site. The release workflow is set up to publish images to GHCR on `v*` tags with build-provenance attestations; none has been published under `ghcr.io/sureforgetech` yet.
+Behind a TLS-terminating proxy, add `Strict-Transport-Security` there rather than in the app: the header is a promise about the public hostname, and the app does not know it. The app answers with `Referrer-Policy: no-referrer` on every route, so a link out of a response cannot carry the URL you were reading to the next site. The release workflow is set up to publish images to GHCR on `v*` tags with build-provenance attestations; no public image is available under `ghcr.io/sureforgetech` yet.
 
 Compose is the one-command deployment, and it binds loopback too:
 `docker compose up -d --build` serves the API on `127.0.0.1:8787` with a
 named volume, healthcheck, and sync left explicit
-(`docker compose run --rm cfr-free sync`) so starts never trigger a surprise
+(`docker compose run --rm cfr-free update`) so starts never trigger a surprise
 download.
-
-The package is on npm (`npm view cfr-free version` prints the latest; see
-[Quickstart](#quickstart)). Releases publish from the `v*`-tag workflow
-with OIDC provenance (no publish token), gated behind the
-`NPM_TRUSTED_PUBLISHING` repository variable plus one-time
-trusted-publisher registration on npmjs.com. The publish job verifies
-before it publishes that the packed tarball carries the executable and
-every file it imports, and that the tag matches the `package.json`
-version — so a release cannot ship a broken package.
-
-### Verify the install (smoke checklist)
-
-Every command below was run against an isolated throwaway index
-(`CFR_INDEX_PATH=/tmp/smoke.sqlite`) on the 2026-10-16 corpus; the
-outputs are what you should see. Nothing outside `/tmp` is touched.
-**The install routes were measured, not assumed.** A clean global install of
-the packed tarball into a throwaway prefix was run and the installed binary
-was exercised (`--version`, and a search against a copy of the index); the
-GitHub Release asset route — the same tarball, fetched from a release URL —
-was created, downloaded and installed end to end **in a scratch
-repository**; it now also runs straight from this repository's own
-releases (`v0.2.1`, verified 2026-10-29, see [Quickstart](#quickstart)). A
-project-local `npm install github:deffenda/cfr-free` was run and its
-binary exercised, and `npx -y github:deffenda/cfr-free` was run, MCP over
-stdio included.
-The route that does **not** work — `npm install -g github:…` — was measured
-too, and the failure is npm's (see [Quickstart](#quickstart)). The sequence
-below was run against a provisioned checkout; what it does not cover is an
-install on a machine with no npm cache and no network beyond the first
-fetch.
-
-```bash
-export CFR_INDEX_PATH=/tmp/smoke.sqlite   # never your real index
-
-# 1. the build is what you think it is
-node dist/cli.js version                  # -> 0.2.3
-
-# 2. network: build the index (~2-3 MB, ~5 s)
-node dist/cli.js sync
-# -> synced 2953 sections + 17 appendices (issue date 2026-10-16; ...
-#    9 provisions contain image content not included; 2134 ms; corpus hash ...)
-
-# 3. HTTP read (no network from here on)
-CFR_PORT=8791 node dist/cli.js serve & SERVER_PID=$!
-curl -s http://127.0.0.1:8791/health | head -c 80
-# -> {"status":"ok","issueDate":"2026-10-16","syncedAt":...
-curl -s 'http://127.0.0.1:8791/api/v1/search?q=4.130&per_page=1' | head -c 80
-# -> {"query":"4.130","page":1,"perPage":1,"total":42,...
-curl -s http://127.0.0.1:8791/api/v1/sections/4.130 | head -c 80
-# -> {"citation":"4.130","kind":"section","heading":"Schedule of ratings...
-
-# 4. offline restart: reads come from the local index, no network
-kill "$SERVER_PID"; CFR_PORT=8791 node dist/cli.js serve & SERVER_PID=$!
-# /health answers identically — that is the point
-
-# 5. MCP over stdio: initialize, then call a tool
-printf '%s\n%s\n%s\n' \
-  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0"}}}' \
-  '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-  '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_section","arguments":{"citation":"38 C.F.R. § 4.130"}}}' \
-  | node dist/cli.js mcp | tail -1 | head -c 120
-# -> {"result":{"content":[{"type":"text","text":"citation: 4.130\nkind: section\nheadi...
-# (note: the DOTTED display citation resolves — P1-03; the text channel is a
-#  human-readable rendering, the machine contract is `structuredContent`)
-
-# 6. export: the whole corpus, offline
-node dist/cli.js export /tmp/smoke.jsonl jsonl
-# -> exported 2970 provisions as jsonl (17062107 bytes) to /tmp/smoke.jsonl
-
-kill "$SERVER_PID"; rm -f /tmp/smoke.sqlite /tmp/smoke.jsonl   # clean up
-```
-
-Only steps 1–2 need the network; 3–6 are fully offline once the index
-exists. If step 3 answers and step 4 answers identically after the
-restart, your install reads from the local index exactly as intended.
 
 ### Use with Claude (MCP)
 
@@ -501,10 +494,14 @@ path to the built CLI, because MCP clients do not inherit your shell's
 }
 ```
 
-Then ask things like _"What does 38 CFR 4.125 say about diagnosing mental
-disorders?"_, _"Search Title 38 for traumatic brain injury compensation."_, or
-(when additional titles are synced via `CFR_TITLES`) _"Search Title 32 for
-records access."_
+Run `npx -y cfr-free update` once before you connect the app, so the first
+download is already done. If you chose titles, give the app the same choice: add
+`"env": { "CFR_TITLES": "4" }` next to `args`, or for Claude Code run
+`claude mcp add cfr-free -e CFR_TITLES=4 -- npx -y cfr-free mcp`.
+
+Then ask about a title you downloaded. With Title 4: _"What does 4 CFR 21.2 say
+about the time for filing a protest?"_ With Title 38: _"What does 38 CFR 4.125
+say about diagnosing mental disorders?"_
 
 ### Install into an editor (`mcp install`)
 
@@ -553,7 +550,7 @@ the written JSON only, not validated live in an editor.
 | `search_regulations` | `query`, `page?`, `per_page?`, `part?`, `kind?`, `chapter?`, `title?`                   | Ranked hits: citation (+ `38 C.F.R. §` display form, ecfr.gov link), heading, snippet, score, matches — with exact-citation pinning, `"quoted phrase"` search, and Title 38 claims-acronym expansion (PTSD, SMC). Each response also carries `matchedTerms`/`unmatchedTerms`: the query's content words the returned hits did and did not answer. `title` selects the CFR title (the default is `all`, which searches every stored title), and every hit carries the title it belongs to                                                 |
 | `get_section`        | `citation` (e.g. `38 CFR 4.125`), `title?`                                              | Full section text as markdown + ecfr.gov link + same-title `references[]` and explicit cross-title `crossReferences[]` with availability flags, `citedBy[]`, `citationSupport` diagnostics, `statutoryAuthority[]` (U.S. Code authority notes with scope and OLRC links where supported), and `truncated` when the 100 000-character body cap cut the text. `title` names the CFR title to read within. With no title in the request or citation text, a unique match is returned across the index. Ambiguous citations require a title. |
 | `get_sections`       | `citations` (1–20), `title?`                                                            | Offline batch lookup of up to 20 citations in one round-trip: deduplicated in request order, with `requested`/`found`/`missing` counts and per-item `results[]` where each `{query, ...}` entry is either `{query, ok: true, section}` with the full provision or `{query, ok: false, error}` with that item's error, so one miss does not fail the batch                                                                                                                                                                                |
-| `verify_citations`   | `text` (up to 200 000 characters), `default_title?`                                     | Offline scan of explicit `N CFR X.Y` and bare `§ X.Y` citations: `summary` counts plus `citations[]` with each raw citation, title, citation, status (`verified`/`missing`/`unindexed_title`/`ambiguous`), and for verified entries the heading, issue date and eCFR URLs; `summary.truncated` is true past 100 unique citations                                                                                                                                                                                                         |
+| `verify_citations`   | `text` (up to 200 000 characters), `default_title?`                                     | Offline scan of explicit `N CFR X.Y`, bare `§ X.Y` and FAR/DFARS-named citations (names in capitals; a plain word after a number is prose unless it follows a list separator, has a hyphen, or 3+ digits after the dot): `summary` counts plus `citations[]` with each raw citation, title, citation, status (`verified`/`missing`/`unindexed_title`/`ambiguous`/`mismatch`), for verified entries the heading, issue date and eCFR URLs; `mismatch` carries the `reason`; `summary.truncated` is true past 100 unique citations         |
 | `browse_title38`     | `chapter?`, `part?`, `subpart?`, `subject_group?`, `title?`, `subtitle?`, `subchapter?` | Children of the requested hierarchy level in Title 38 unless `title` overrides (a `subject_group` holds the sections of one regulatory subject)                                                                                                                                                                                                                                                                                                                                                                                          |
 | `browse_cfr`         | `title?`, `subtitle?`, `subchapter?`, `chapter?`, `part?`, `subpart?`, `subject_group?` | Children of the requested hierarchy level in the named title (required unless exactly one title is indexed)                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `index_status`       | —                                                                                       | Issue date, last sync, row counts, staleness, drift flag, corpus receipt hash, and what the last sync amended/added/removed                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -579,11 +576,14 @@ can read directly — `cfr://index/status` (freshness JSON: issue date, last
 sync, row counts, staleness, drift, corpus receipt hash), `cfr://title38/parts`
 (Title 38 parts with titles and counts), `cfr://title38/definitions` (§ 3.1
 master definitions section detail), and the `cfr://title/{title}/parts`
-resource template — plus two **prompts**: `cfr_research` (`topic`, `part?`), which walks
-a model through the search → read → cite workflow, and
-`cfr_claim_evaluation` (`issue`, `part?`, `citation?`), which encodes the
-adjudicator workflow: readiness gate → locate criteria → quote verbatim →
-follow cross-references → paste-ready citations with source URLs.
+resource template — plus two **prompts**: `cfr_research` (`topic`, `part?`,
+`title?`), which walks a model through the search → read → cite workflow.
+Omit `title` to search all indexed titles; set it to a CFR title number from
+1–50 to scope the prompt and instruct the model to pass that title to search
+and section reads. `cfr_claim_evaluation` (`issue`, `part?`, `citation?`),
+which encodes the Title 38 adjudicator workflow: readiness gate → locate
+criteria → quote verbatim → follow cross-references → paste-ready citations
+with source URLs.
 
 ### HTTP API
 
@@ -667,7 +667,7 @@ MCP client configs stay uniform):
 | Variable              | Default                    | Meaning                                                                                           |
 | --------------------- | -------------------------- | ------------------------------------------------------------------------------------------------- |
 | `CFR_INDEX_PATH`      | `~/.cfr-free/index.sqlite` | SQLite index location                                                                             |
-| `CFR_TITLES`          | `all`                      | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
+| `CFR_TITLES`          | titles chosen, else `all`  | CFR titles to sync (comma-separated, 1–50); each is stored under its own authority                |
 | `CFR_MAX_AGE_DAYS`    | `7`                        | Index older than this is reported stale                                                           |
 | `CFR_AUTO_SYNC`       | `1`                        | Sync at startup when the index is empty, stale or missing a configured title                      |
 | `CFR_REFRESH_HOURS`   | `0`                        | Hours between background refreshes while serving (0 = off)                                        |
@@ -678,8 +678,11 @@ MCP client configs stay uniform):
 | `CFR_TRUSTED_PROXIES` | unset                      | Comma-separated proxy IPs trusted to forward client addresses for rate limiting                   |
 | `CFR_LOG_LEVEL`       | `info`                     | `debug` \| `info` \| `warn` \| `error`                                                            |
 
-Logs are structured JSON lines on **stderr** only — stdout is reserved for
-MCP's JSON-RPC protocol.
+Logs go to **stderr** only — stdout is reserved for MCP's JSON-RPC protocol.
+They are structured JSON lines, except when stderr is a terminal and
+`CFR_LOG_LEVEL` is not set: then a person is reading, and they become a
+progress line plus plain-text warnings and errors. Set `CFR_LOG_LEVEL=info` to
+see the JSON lines at a terminal.
 
 ### Exit codes
 
@@ -698,36 +701,15 @@ corpus receipt it records does not match its own rows.
 
 ## Development
 
+See [CONTRIBUTING.md](https://github.com/SureForgeTech/sureforge-cfr/blob/main/CONTRIBUTING.md)
+for setup, releases and reviews.
+
 ```bash
 npm ci
 npm run ci           # format:check + lint + workflow lint + typecheck + tests + build + audit
 npm run test:coverage
 npm run scan         # gitleaks + osv-scanner + trivy + semgrep (skips missing tools)
 ```
-
-### Local LLM review (optional, LM Studio)
-
-```bash
-npm run review            # reviews docs/SPEC.md + src/ with a local model
-npm run review:spec       # spec only
-```
-
-Talks to LM Studio's OpenAI-compatible endpoint (`http://localhost:1234` by
-default). Configure with `LMSTUDIO_BASE_URL`, `LMSTUDIO_MODEL`,
-`LLM_REVIEW_TIMEOUT_MS`, or `--model` / `--base-url` / `--max-tokens` /
-`--instruction` flags — pass `--model` (or set `LMSTUDIO_MODEL`) to choose
-the model you run. Reasoning models are handled automatically (retries with
-a larger token budget when the visible answer has not been emitted yet).
-
-**This is not the review path this repository requires.** The script's
-built-in default, `google/gemma-4-12b`, was retired as a reviewer by
-operator directive on 2026-10-21 after it produced 0/3 usable verdicts
-twice (`docs/research/delivery-log.md`, row 67), so a bare `npm run review`
-is not a usable verdict — supply your own model before relying on any
-output. The review this repository actually merges on is the independent
-fresh-context review of the exact head with no unresolved P0 or P1
-findings, described in [CONTRIBUTING.md](CONTRIBUTING.md#reviews); use that
-process, and treat a local-model pass as an optional extra input to it.
 
 ## Architecture
 
@@ -742,11 +724,10 @@ eCFR API ──sync──▶ SQLite (sections + FTS5 + structure meta)
 - `src/mcp/` — MCP server and tool registrations
 - `src/titan/` — HTTP JSON API
 - `src/commands/` — one entrypoint per subcommand: `mcp`, `mcp install`,
-  `sync`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
+  `update`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
   `refs`, `cite-check`, `doctor`, `serve`, `export`, `verify`, and the
   `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
-- `docs/SPEC.md` — the design authority; `docs/research/delivery-log.md` —
-  the review dispositions and the closed delivery record
+- `docs/SPEC.md` — the design authority
 
 Sync is atomic: the title's slice of the index is replaced inside one
 `BEGIN IMMEDIATE` transaction under WAL, so concurrent readers never see a
@@ -763,19 +744,15 @@ not legal advice; verify citations against the official eCFR.
 ## Security
 
 See [SECURITY.md](https://github.com/SureForgeTech/sureforge-cfr/blob/main/SECURITY.md) for reporting vulnerabilities and the security
-posture summary. Reported by default: lint/strict-TS/typecheck/coverage/Audit
-gates (plus local trivy/semgrep/osv-scanner/gitleaks scans), zero runtime
-dependencies beyond the MCP SDK, XML parser hardening (no
+posture summary. In short: three direct runtime dependencies (the MCP SDK, an
+XML parser and a schema validator), XML parser hardening (no
 DOCTYPE, bounded depth/size), FTS query sanitization (no SQL injection
 surface), and loopback-only networking by default.
 
 ## Feedback
 
-Wrong citation, ranking surprise, installation obstacle, feature request:
-[open an issue](https://github.com/SureForgeTech/sureforge-cfr/issues) (usage questions
-fit [Discussions](https://github.com/SureForgeTech/sureforge-cfr/discussions)). User
-feedback is the project's demand signal — the roadmap's stage E reads it
-before any expansion decision.
+Wrong citation, surprising search result, trouble installing, a question or an
+idea: [open an issue](https://github.com/SureForgeTech/sureforge-cfr/issues).
 
 ## License
 

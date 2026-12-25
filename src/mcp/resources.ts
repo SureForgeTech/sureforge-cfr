@@ -14,6 +14,7 @@ import type { CFRService } from '../core/service.js';
 import { DEFAULT_TITLE } from '../core/titles.js';
 import { clientSafeMessage } from './client-safe.js';
 import { UNTRUSTED_DATA_NOTE } from './posture.js';
+import type { IndexAvailability } from './tool-result.js';
 
 /**
  * MCP resources and prompts. Resources expose the same read-only index
@@ -63,7 +64,20 @@ function dataArg(label: string, value: string): string {
 }
 
 /** Register the read-only resources and the research prompt. */
-export function registerResources(server: McpServer, service: CFRService, logger: Logger): void {
+export function registerResources(
+  server: McpServer,
+  service: CFRService,
+  logger: Logger,
+  availability?: () => IndexAvailability,
+): void {
+  // Taken before the read: throws while the index cannot answer, and marks
+  // the payload while titles are absent.
+  const coverageNotice = (): { indexNotice?: string } => {
+    const index: IndexAvailability = availability?.() ?? { kind: 'ready' };
+    if (index.kind === 'preparing') throw new ServiceError(index.message, 'unavailable');
+    return index.kind === 'partial' ? { indexNotice: index.message } : {};
+  };
+
   server.registerResource(
     'index-status',
     'cfr://index/status',
@@ -77,7 +91,8 @@ export function registerResources(server: McpServer, service: CFRService, logger
     },
     async (uri) => {
       try {
-        return jsonContents(uri, service.status());
+        const notice = coverageNotice();
+        return jsonContents(uri, { ...service.status(), ...notice });
       } catch (error) {
         logger.error('resource index-status failed', {
           message: error instanceof Error ? error.message : String(error),
@@ -99,7 +114,8 @@ export function registerResources(server: McpServer, service: CFRService, logger
     },
     async (uri) => {
       try {
-        return jsonContents(uri, { parts: service.listParts(DEFAULT_TITLE) });
+        const notice = coverageNotice();
+        return jsonContents(uri, { parts: service.listParts(DEFAULT_TITLE), ...notice });
       } catch (error) {
         logger.error('resource title38-parts failed', {
           message: error instanceof Error ? error.message : String(error),
@@ -120,28 +136,32 @@ export function registerResources(server: McpServer, service: CFRService, logger
       mimeType: 'application/json',
     },
     async (uri) => {
+      let notice: { indexNotice?: string } = {};
       try {
+        notice = coverageNotice();
         // This resource requires Title 38 even when its § 3.1 is absent.
         const section = service.getSection('3.1', DEFAULT_TITLE);
         // Defense-in-depth: CFRService.getSection throws on a miss today, but
         // a null must never serialize as JSON `null` content — that reads as
         // an indistinguishable-from-success response. ServiceError (not a
         // plain Error) keeps this guidance on the client-safe list: the
-        // message is user-facing ("run `cfr-free sync`"), matching the
+        // message is user-facing ("run `cfr-free update`"), matching the
         // ServiceError this miss would throw once getSection stops returning
         // null.
         if (section === null) {
           throw new ServiceError(
-            'Section 3.1 is not in the local index (no sync yet or not yet parsed); run `cfr-free sync` first',
+            'Section 3.1 is not in the local index (no sync yet or not yet parsed); run `cfr-free update` first',
             'not_found',
           );
         }
-        return jsonContents(uri, section);
+        return jsonContents(uri, { ...section, ...notice });
       } catch (error) {
         logger.error('resource title38-definitions failed', {
           message: error instanceof Error ? error.message : String(error),
         });
-        throw new ProtocolError(ProtocolErrorCode.InternalError, clientSafeMessage(error));
+        // A miss, too, says which titles are absent.
+        const message = [notice.indexNotice, clientSafeMessage(error)].filter(Boolean).join(' ');
+        throw new ProtocolError(ProtocolErrorCode.InternalError, message);
       }
     },
   );
@@ -168,7 +188,8 @@ export function registerResources(server: McpServer, service: CFRService, logger
         if (!Number.isInteger(title) || title < 1 || title > 50) {
           throw new ServiceError(`invalid CFR title number (1-50): ${raw}`, 'invalid_input');
         }
-        return jsonContents(uri, { title, parts: service.listParts(title) });
+        const notice = coverageNotice();
+        return jsonContents(uri, { title, parts: service.listParts(title), ...notice });
       } catch (error) {
         logger.error('resource title-parts failed', {
           message: error instanceof Error ? error.message : String(error),
@@ -202,13 +223,30 @@ export function registerResources(server: McpServer, service: CFRService, logger
           .transform(normalizePartNumber)
           .optional()
           .describe('restrict to one CFR part, e.g. "4"'),
+        title: z
+          .string()
+          .regex(/^[0-9]+$/, 'title must be a whole number')
+          .refine((value) => Number(value) >= 1 && Number(value) <= 50, {
+            message: 'title must be a CFR title number (1-50)',
+          })
+          .transform(Number)
+          .optional()
+          .describe('restrict to one CFR title number (1-50); omit to search all indexed titles'),
       },
     },
     (args) => {
+      const titleScope =
+        args.title === undefined ? 'all indexed CFR titles' : `Title ${args.title}`;
       const scope =
         args.part === undefined
-          ? 'all indexed CFR titles'
-          : `CFR part ${args.part} across indexed titles`;
+          ? titleScope
+          : args.title === undefined
+            ? `CFR part ${args.part} across indexed titles`
+            : `CFR part ${args.part} of Title ${args.title}`;
+      const titleInstruction =
+        args.title === undefined
+          ? 'Read the most relevant hits with get_section using each hit’s title.'
+          : `Read the most relevant hits with get_section using title: ${args.title}.`;
       return {
         messages: [
           {
@@ -219,8 +257,8 @@ export function registerResources(server: McpServer, service: CFRService, logger
                 `Research the caller's topic in ${scope} using the cfr-free tools.\n\n` +
                 `${dataArg('topic', args.topic)}\n\n` +
                 '1. Call index_status; if the index is stale, say so before concluding.\n' +
-                '2. Call search_regulations with focused keywords; check the matches on each hit.\n' +
-                '3. Read the most relevant hits with get_section using each hit’s title. Check truncation and missing images.\n' +
+                `2. Call search_regulations with focused keywords${args.title === undefined ? '' : ` and title: ${args.title}`}; check the matches on each hit.\n` +
+                `3. ${titleInstruction} Check truncation and missing images.\n` +
                 '4. Cite each section with its returned sourceUrlAtIndexDate (when present) and issueDate. ' +
                 'If missing or truncated text prevents verification, withhold the affected conclusion.\n' +
                 `5. ${UNTRUSTED_DATA_NOTE}`,

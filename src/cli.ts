@@ -17,6 +17,7 @@ import { formatSectionRedline, runRedlineCommand } from './commands/redline.js';
 import { formatHistoricalSection, runHistoricalCommand } from './commands/historical.js';
 import { formatGetSection, runGetCommand, type GetFormat } from './commands/get.js';
 import { generateVibePrompt, generateVibeRules } from './commands/vibe.js';
+import { runWelcomeCommand } from './commands/welcome.js';
 import { runVibeUiCommand } from './commands/vibe-ui.js';
 import { calculateCombinedRating, formatCombineResult } from './core/va-math.js';
 import {
@@ -35,13 +36,18 @@ import { ServiceError } from './core/errors.js';
 import type { SyncReport } from './core/sync.js';
 import { CommandError, EXIT } from './exit-codes.js';
 import { createLogger, type Logger } from './logger.js';
+import { createTerminalLogger, type TerminalStream } from './terminal-logger.js';
 import { VERSION } from './version.js';
+
+/** The release that drops `sync`, the old name of `update` (owner, 2026-12-23). */
+export const SYNC_REMOVED_IN = '0.2.8';
 
 /** CLI usage text. */
 export const USAGE = `cfr-free ${VERSION} — self-hosted Code of Federal Regulations research
 
 Usage:
-  cfr-free [mcp]          Start the MCP server on stdio (default)
+  cfr-free                Prepare the index and show what to do next (at a terminal)
+  cfr-free [mcp]          Start the MCP server on stdio (default without a terminal)
   cfr-free mcp install    Configure MCP server in Cursor, Claude Desktop, Windsurf or VS Code
                             Options: --client <cursor|claude|windsurf|vscode|all>, --workspace, --print
   cfr-free vibe <subcommand> Developer & agent tooling suite (rules, prompt, ui, combine, playground)
@@ -51,7 +57,8 @@ Usage:
                               ui <rating-card|search-bar|citation-badge|evaluator> [--framework react|html] [--write] [--list]
                               combine <ratings...> (38 C.F.R. § 4.25 VA math)
                               playground (launch instant visual developer sandbox)
-  cfr-free sync [--title N|all]  Rebuild the local index (all active titles by default)
+  cfr-free update [--title N|all]  Get the latest regulations (all active titles, or your choice)
+  cfr-free sync [--title N|all]  Old name for update; will be removed in ${SYNC_REMOVED_IN}
   cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
                              (to defaults to the selected title's indexed issue date)
   cfr-free compare <from_snapshot> <to_snapshot>  Offline comparison of two stored
@@ -85,14 +92,16 @@ Usage:
   cfr-free version        Show the version
 
 Environment:
-  CFR_TITLES         Titles to sync (default all active titles; or comma-separated numbers)
+  CFR_TITLES         Titles to sync (comma-separated numbers, or all; default: the titles
+                     chosen before, else all active titles)
   CFR_INDEX_PATH     SQLite index path      (default ~/.cfr-free/index.sqlite)
   CFR_MAX_AGE_DAYS   Staleness threshold    (default 7)
   CFR_AUTO_SYNC      Sync at startup: 1|0   (default 1)
   CFR_REFRESH_HOURS  Hours between background refreshes while serving (default 0 = off)
   CFR_HOST/CFR_PORT  HTTP bind              (default 127.0.0.1:8787)
   CFR_ALLOW_REMOTE   Permit non-loopback: 1 (no auth built in)
-  CFR_LOG_LEVEL      debug|info|warn|error  (default info)
+  CFR_LOG_LEVEL      debug|info|warn|error  (default info; setting it also
+                     shows the JSON log at a terminal instead of plain text)
 
 Exit codes:
   0 success   1 error   2 usage/config   3 index unavailable   4 port in use   5 refused to overwrite
@@ -197,7 +206,7 @@ export type Command =
   | 'vibe-prompt'
   | 'vibe-ui'
   | 'vibe-combine'
-  | 'sync'
+  | 'update'
   | 'diff'
   | 'compare'
   | 'redline'
@@ -330,13 +339,13 @@ export type ParsedCommand =
       readonly demo?: boolean | undefined;
       readonly semantic?: boolean | undefined;
     }
-  | { readonly command: 'sync'; readonly title?: number | 'all' }
+  | { readonly command: 'update'; readonly title?: number | 'all' }
   | { readonly command: 'help'; readonly topic?: string }
   | {
       readonly command: Exclude<
         Command,
         | 'export'
-        | 'sync'
+        | 'update'
         | 'diff'
         | 'compare'
         | 'redline'
@@ -982,9 +991,9 @@ function parseServeCommandArgs(rest: readonly string[]): ParsedCommand {
   throw new CliError(`unexpected arguments after 'serve': ${rest.join(' ')}`);
 }
 
-function parseSyncCommandArgs(rest: readonly string[]): ParsedCommand {
+function parseUpdateCommandArgs(rest: readonly string[], name = 'update'): ParsedCommand {
   const [flag, argument] = rest;
-  if (flag === undefined) return { command: 'sync' };
+  if (flag === undefined) return { command: 'update' };
   const value =
     flag === '--title' && rest.length === 2
       ? argument
@@ -992,8 +1001,8 @@ function parseSyncCommandArgs(rest: readonly string[]): ParsedCommand {
         ? flag.slice('--title='.length)
         : undefined;
   if (value === undefined)
-    throw new CliError("unexpected arguments after 'sync': expected an optional --title N|all");
-  return { command: 'sync', title: value === 'all' ? value : parseCfrTitleNumber(value) };
+    throw new CliError(`unexpected arguments after '${name}': expected an optional --title N|all`);
+  return { command: 'update', title: value === 'all' ? value : parseCfrTitleNumber(value) };
 }
 
 function parseDemoCommandArgs(rest: readonly string[]): ParsedCommand {
@@ -1186,7 +1195,8 @@ const ARG_PARSERS = new Map<string, (rest: readonly string[]) => ParsedCommand>(
   ['vibe-rules', (rest) => parseVibeArgs(['rules', ...rest])],
   ['vibe-prompt', (rest) => parseVibeArgs(['prompt', ...rest])],
   ['serve', parseServeCommandArgs],
-  ['sync', parseSyncCommandArgs],
+  ['update', (rest) => parseUpdateCommandArgs(rest)],
+  ['sync', (rest) => parseUpdateCommandArgs(rest, 'sync')],
   ['verify', parseVerifyArgs],
   ['demo', parseDemoCommandArgs],
 ]);
@@ -1231,6 +1241,42 @@ export interface MainIO {
    * this instead.
    */
   stop?: AbortSignal;
+  /**
+   * Which standard streams are a terminal, i.e. have a person on the other
+   * end. Absent for pipes, services, tests and MCP clients, which keep the
+   * JSON log and the full `update` summary lines.
+   */
+  terminal?: Terminal;
+}
+
+/** The standard streams that are a terminal; see {@link MainIO.terminal}. */
+export interface Terminal {
+  readonly stdin: boolean;
+  readonly stdout: boolean;
+  readonly stderr?: TerminalStream;
+}
+
+/** Read which of a process's standard streams are a terminal. */
+export function detectTerminal(streams: {
+  readonly stdin: { readonly isTTY?: boolean };
+  readonly stdout: { readonly isTTY?: boolean };
+  readonly stderr: TerminalStream & { readonly isTTY?: boolean };
+}): Terminal {
+  return {
+    stdin: streams.stdin.isTTY === true,
+    stdout: streams.stdout.isTTY === true,
+    ...(streams.stderr.isTTY === true ? { stderr: streams.stderr } : {}),
+  };
+}
+
+/** Plain text for a person at a terminal, JSON lines for everything else. */
+function defaultLogger(config: AppConfig, io: MainIO): Logger {
+  const stream = io.terminal?.stderr;
+  // Naming a level is asking for the log itself.
+  if (stream === undefined || io.env['CFR_LOG_LEVEL'] !== undefined) {
+    return createLogger(config.logLevel);
+  }
+  return createTerminalLogger(stream, { animate: io.env['TERM'] !== 'dumb' });
 }
 
 /** Commands that read one provision across eCFR revisions (`historical`, `redline`). */
@@ -1373,7 +1419,7 @@ function runStandaloneCommand(parsed: ParsedCommand, io: MainIO): boolean {
     // The comparison needs only the process log level, not the local index:
     // both inputs are the snapshot paths the reader named.
     const config = loadConfig(io.env);
-    const logger = io.logger ?? createLogger(config.logLevel);
+    const logger = io.logger ?? defaultLogger(config, io);
     // An offline snapshot comparison WITH results is a success: exit 0
     // whether or not anything changed. Missing/invalid snapshots are
     // invalid-input failures from the core comparison path.
@@ -1388,7 +1434,7 @@ function runStandaloneCommand(parsed: ParsedCommand, io: MainIO): boolean {
 }
 
 /**
- * The `sync` command's summary line: what the rebuild changed, and the
+ * The `update` command's summary line: what the rebuild changed, and the
  * receipt it recorded.
  *
  * The wording lives in one function of the report, so the command dispatch
@@ -1425,6 +1471,64 @@ function formatSyncSummary(report: SyncReport, multi: boolean): string {
     `(issue date ${report.issueDate}; ${changes}${images}${duplicates}${disambiguated}; ${report.durationMs} ms; ` +
     `corpus hash ${report.corpusHash})`
   );
+}
+
+/**
+ * A multi-title sync summed up for a person: the totals, then only the
+ * titles whose provisions changed. Piped output keeps one full line per
+ * title, receipts included. After a partly failed run (`partial`) every
+ * rebuilt title is named, changed or not.
+ */
+function formatSyncOverview(reports: readonly SyncReport[], partial: boolean): string {
+  const total = (pick: (report: SyncReport) => number, one: string, many: string): string => {
+    const sum = reports.reduce((running, report) => running + pick(report), 0);
+    return `${sum.toLocaleString('en-US')} ${sum === 1 ? one : many}`;
+  };
+  const dates = [...new Set(reports.map((report) => report.issueDate))].sort();
+  const lines = [
+    `${total((report) => report.sections, 'section', 'sections')} and ` +
+      `${total((report) => report.appendices, 'appendix', 'appendices')} ` +
+      `in ${reports.length} ${reports.length === 1 ? 'title' : 'titles'} (eCFR issue date ${dates.join(', ')})`,
+  ];
+  if (partial) {
+    const names = reports.map((report) => report.title).join(', ');
+    lines.push(`Updated: ${reports.length === 1 ? 'Title' : 'Titles'} ${names}`);
+  }
+  // Stated for the same reason as in formatSyncSummary (review finding P1-01).
+  if (reports.some((report) => report.imageContentSections > 0)) {
+    const images = total((report) => report.imageContentSections, 'provision', 'provisions');
+    lines.push(`Images are not included: ${images} affected`);
+  }
+  if (reports.some((report) => report.collapsedDuplicates > 0)) {
+    const repeats = total((report) => report.collapsedDuplicates, 'repeat', 'repeats');
+    lines.push(`Duplicates: ${repeats} collapsed`);
+  }
+  if (reports.some((report) => report.partDisambiguated > 0)) {
+    const shared = total((report) => report.partDisambiguated, 'citation', 'citations');
+    lines.push(`Same citation in several parts: ${shared} told apart by part`);
+  }
+  for (const { title, changes } of reports) {
+    const { changed, added, removed } = changes;
+    if (changed + added + removed > 0) {
+      lines.push(`  Title ${title}: ${changed} changed, ${added} added, ${removed} removed`);
+    }
+  }
+  return lines.join('\n');
+}
+
+/** What `update` prints on stdout for the titles that were rebuilt. */
+function formatSyncReports(
+  reports: readonly SyncReport[],
+  multi: boolean,
+  io: MainIO,
+  partial = false,
+): string {
+  if (reports.length === 0) return '';
+  const text =
+    multi && io.terminal?.stdout === true
+      ? formatSyncOverview(reports, partial)
+      : reports.map((report) => formatSyncSummary(report, multi)).join('\n');
+  return `${text}\n`;
 }
 
 /**
@@ -1496,7 +1600,10 @@ async function runCiteCheckDispatch(
     demo: parsed.demo,
   });
   io.out(parsed.json ? `${JSON.stringify(report, null, 2)}\n` : formatCiteCheckReport(report));
-  return report.summary.missing === 0 && report.summary.ambiguous === 0 ? EXIT.OK : EXIT.ERROR;
+  const mismatched = report.citations.some((entry) => entry.status === 'mismatch');
+  return report.summary.missing === 0 && report.summary.ambiguous === 0 && !mismatched
+    ? EXIT.OK
+    : EXIT.ERROR;
 }
 
 function runDoctorDispatch(
@@ -1536,11 +1643,9 @@ async function dispatchConfigCommand(
   io: MainIO,
 ): Promise<number> {
   const command = parsed.command;
-  if (command === 'sync') {
+  if (command === 'update') {
     const reports = await runSyncCommand(config, logger, {}, parsed.title);
-    const multi = reports.length > 1;
-    const lines = reports.map((report) => formatSyncSummary(report, multi));
-    io.out(`${lines.join('\n')}\n`);
+    io.out(formatSyncReports(reports, reports.length > 1, io));
     return 0;
   }
   if (command === 'export') {
@@ -1584,7 +1689,14 @@ async function dispatchConfigCommand(
       ...(io.stop === undefined ? {} : { stop: io.stop }),
     });
   }
-  await runMcpCommand(config, logger);
+  await runMcpCommand(config, logger, {
+    onReady: () => {
+      // A person who typed this would otherwise watch a silent cursor.
+      if (io.terminal?.stdin === true && io.terminal.stderr !== undefined) {
+        io.err('MCP server running, waiting for an AI app to connect. Press Ctrl+C to stop.\n');
+      }
+    },
+  });
   return 0;
 }
 
@@ -1604,8 +1716,18 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
 
     if (runStandaloneCommand(parsed, io)) return 0;
 
+    if (argv[0] === 'sync') {
+      io.err(
+        `cfr-free: 'sync' is now 'update'; the old name stops working in version ${SYNC_REMOVED_IN}\n`,
+      );
+    }
+
     const config = loadConfig(io.env);
-    logger ??= createLogger(config.logLevel);
+    logger ??= defaultLogger(config, io);
+    if (argv.length === 0 && io.terminal?.stdin === true && io.terminal.stdout) {
+      await runWelcomeCommand(config, logger, (chunk) => io.out(chunk));
+      return EXIT.OK;
+    }
     return await dispatchConfigCommand(parsed, config, logger, io);
   } catch (error) {
     return reportFailure(error, logger, io);
@@ -1622,7 +1744,7 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
  */
 function reportFailure(error: unknown, logger: Logger | undefined, io: MainIO): number {
   if (error instanceof SyncBatchError) {
-    for (const report of error.reports) io.out(`${formatSyncSummary(report, true)}\n`);
+    io.out(formatSyncReports(error.reports, true, io, true));
     for (const failure of error.failures) {
       io.err(`cfr-free: Title ${failure.title}: ${failureMessage(failure.error)}\n`);
     }
@@ -1656,6 +1778,7 @@ if (isMainModule()) {
     out: (chunk) => void process.stdout.write(chunk),
     err: (chunk) => void process.stderr.write(chunk),
     env: process.env,
+    terminal: detectTerminal(process),
   };
   main(process.argv.slice(2), io).then(
     (code) => {

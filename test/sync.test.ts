@@ -615,7 +615,7 @@ describe('syncIndex change reporting', () => {
       });
 
       // 3) Second sync (issue date B) — runs the same code path as a real
-      //    concurrent `cfr-free sync` would after the interleave above.
+      //    concurrent `cfr-free update` would after the interleave above.
       const report = await syncIndex({
         ecfr: makeEcfr(makeFetch({ issueDate: '2026-10-16' })),
         store: temp.store,
@@ -1029,6 +1029,25 @@ describe('sync command title selection', () => {
     }
   });
 
+  it('says in plain words that the title list could not be reached', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const logger = createTestLogger();
+      const run = runSyncCommand(loadConfig({ CFR_INDEX_PATH: temp.indexPath }), logger, {
+        createEcfr: () =>
+          makeEcfr(async () => {
+            throw new TypeError('fetch failed');
+          }),
+      });
+      // The refresh worker passes on only this message.
+      await expect(run).rejects.toThrow(/eCFR could not be reached/);
+      await expect(run).rejects.not.toThrow(/\/api\/versioner/);
+      expect(JSON.stringify(logger.records)).toContain('/api/versioner');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('skips reserved titles and reports failures with completed titles', async () => {
     const temp = openTempStore({ seed: false });
     try {
@@ -1037,6 +1056,8 @@ describe('sync command title selection', () => {
         createEcfr: () => makeEcfr(makeTitleFetch({ failTitle32Full: true })),
       });
       await expect(run).rejects.toBeInstanceOf(SyncBatchError);
+      // The refresh worker passes on only this message, so it carries the reason.
+      await expect(run).rejects.toThrow(/Title 32: could not build the index from eCFR/);
       await expect(run).rejects.toMatchObject({
         reports: [{ title: 38 }],
         failures: [{ title: 32 }],

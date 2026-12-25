@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { loadConfig, type AppConfig } from '../src/config.js';
-import { createTestLogger } from './helpers.js';
+import { createTerminalLogger } from '../src/terminal-logger.js';
+import { createTestLogger, openTempStore } from './helpers.js';
 import { syncInWorker } from '../src/commands/ensure-index.js';
 import {
+  runStartupSync,
   runSyncWorker,
   startSyncWorker,
   type SyncWorkerIo,
@@ -48,6 +50,30 @@ describe('syncInWorker', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('marks a startup build, and ends it when told to stop', async () => {
+    const endless = dataUrl(
+      `import { workerData } from 'node:worker_threads';
+       const { maxAgeDays, at } = workerData.startup;
+       if (maxAgeDays !== 7 || at !== 1234) process.exit(14);
+       setInterval(() => undefined, 1000);`,
+    );
+    const stop = new AbortController();
+    const build = syncInWorker(config, createTestLogger(), {
+      workerUrl: endless,
+      startupAt: 1234,
+      stop: stop.signal,
+    });
+    setTimeout(() => stop.abort(), 100);
+    await expect(build).rejects.toThrow(/exited with code 1$/);
+  });
+
+  it('starts no worker when it was already told to stop', async () => {
+    const started = dataUrl(`process.exit(0);`);
+    await expect(
+      syncInWorker(config, createTestLogger(), { workerUrl: started, stop: AbortSignal.abort() }),
+    ).rejects.toThrow('refresh stopped before it started');
+  });
+
   it('forwards worker stderr into the structured log', async () => {
     const logger = createTestLogger();
     const noisy = dataUrl(
@@ -65,6 +91,40 @@ describe('syncInWorker', () => {
     });
     // A blank line carries no detail, so it must never become a record.
     expect(logger.records.filter((record) => record.fields?.['detail'] === '')).toHaveLength(0);
+  });
+
+  it('keeps a worker error at error level, so CFR_LOG_LEVEL=error still shows it', async () => {
+    const logger = createTestLogger();
+    const record = JSON.stringify({ level: 'error', message: 'failed', url: '/api/versioner' });
+    const failing = dataUrl(`process.stderr.write(${JSON.stringify(`${record}\n`)});`);
+    await syncInWorker(loadConfig({}), logger, { workerUrl: failing });
+    await vi.waitFor(() => {
+      expect(logger.records).toContainEqual(
+        expect.objectContaining({ level: 'error', fields: { detail: record } }),
+      );
+    });
+  });
+
+  it('shows a person the warnings of a refresh that succeeds, and nothing routine', async () => {
+    const chunks: string[] = [];
+    const terminal = createTerminalLogger({ write: (chunk: string) => void chunks.push(chunk) });
+    // Written the way a pipe delivers it: several records in one chunk, and
+    // one record split across two.
+    const drifting = dataUrl(
+      `import { parentPort } from 'node:worker_threads';
+       const line = (record) => JSON.stringify(record) + '\\n';
+       const drift = line({ level: 'warn', message: 'counts differ', title: 7 });
+       process.stderr.write(line({ level: 'info', message: 'index rebuilt' }) + drift.slice(0, 9));
+       process.stderr.write(drift.slice(9) + '\\n' + 'not json\\n');
+       process.stderr.write(line({ level: 'error', message: 'request failed for /api/x', url: '/api/x', kind: 'network' }));
+       parentPort.postMessage({ ok: true });`,
+    );
+    await expect(syncInWorker(config, terminal, { workerUrl: drifting })).resolves.toBeUndefined();
+    await vi.waitFor(() => {
+      expect(chunks.join('')).toBe(
+        'Warning: counts differ — Title 7\nWarning: refresh worker — not json\n',
+      );
+    });
   });
 
   it('logs a failure the worker reports on the port without failing the exit code', async () => {
@@ -195,6 +255,18 @@ describe('startSyncWorker (the real-worker wiring)', () => {
       expect(process.exitCode).toBe(1);
     } finally {
       process.exitCode = before;
+    }
+  });
+});
+
+describe('runStartupSync', () => {
+  it('leaves an index that needs nothing alone', async () => {
+    const temp = openTempStore();
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: temp.indexPath, CFR_TITLES: '38' });
+      await expect(runStartupSync(config, createTestLogger())).resolves.toEqual([]);
+    } finally {
+      temp.cleanup();
     }
   });
 });

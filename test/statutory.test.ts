@@ -129,6 +129,94 @@ describe('statutoryAuthority on section reads', () => {
 });
 
 describe('sync captures part/subpart authority into per-title meta', () => {
+  it('serves Title 28 part authority from an offline sync without leaking a sibling part', async () => {
+    const temp = openTempStore({ seed: false });
+    try {
+      const structure = {
+        type: 'title',
+        identifier: '28',
+        label: 'Title 28',
+        children: [
+          {
+            type: 'chapter',
+            identifier: 'I',
+            label: 'Chapter I',
+            children: [
+              {
+                type: 'part',
+                identifier: '16',
+                label: 'Part 16',
+                children: [{ type: 'section', identifier: '16.3', label: '§ 16.3', children: [] }],
+              },
+              {
+                type: 'part',
+                identifier: '17',
+                label: 'Part 17',
+                children: [{ type: 'section', identifier: '17.1', label: '§ 17.1', children: [] }],
+              },
+            ],
+          },
+        ],
+      };
+      const ecfr = {
+        getTitleSchedule: async () => ({ upToDateAsOf: '2026-10-09' }),
+        getStructureJson: async () => structure,
+        getFullTitleXml: async () => `<?xml version="1.0" encoding="UTF-8"?>
+<ECFR>
+<DIV1 N="28" TYPE="TITLE"><HEAD>Title 28</HEAD>
+<DIV3 N="I" TYPE="CHAPTER"><HEAD>Chapter I</HEAD>
+<DIV5 N="16" TYPE="PART"><HEAD>Part 16</HEAD>
+<SECAUTH TYPE="N">(Authority: 5 U.S.C. 301, 552, 552a, 553, 552)</SECAUTH>
+<DIV8 N="16.3" TYPE="SECTION"><HEAD>§ 16.3 Rules of conduct.</HEAD><P>Part 16 section text.</P></DIV8>
+</DIV5>
+<DIV5 N="17" TYPE="PART"><HEAD>Part 17</HEAD>
+<SECAUTH TYPE="N">(Authority: 9 U.S.C. 999)</SECAUTH>
+<DIV8 N="17.1" TYPE="SECTION"><HEAD>§ 17.1 Separate section.</HEAD><P>Part 17 section text.</P></DIV8>
+</DIV5>
+</DIV3>
+</DIV1>
+</ECFR>`,
+      } as unknown as EcfrApi;
+
+      await syncIndex({ ecfr, store: temp.store, logger: createTestLogger(), title: 28 });
+
+      const service = new CFRService(temp.store, 7);
+      expect(service.getSection('28 CFR 16.3').statutoryAuthority).toEqual([
+        {
+          uscTitle: 5,
+          uscSection: '301',
+          scope: 'part',
+          url: 'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section301&num=0&edition=prelim',
+        },
+        {
+          uscTitle: 5,
+          uscSection: '552',
+          scope: 'part',
+          url: 'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section552&num=0&edition=prelim',
+        },
+        {
+          uscTitle: 5,
+          uscSection: '552a',
+          scope: 'part',
+          url: 'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section552a&num=0&edition=prelim',
+        },
+        {
+          uscTitle: 5,
+          uscSection: '553',
+          scope: 'part',
+          url: 'https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section553&num=0&edition=prelim',
+        },
+      ]);
+      expect(
+        service
+          .getSection('28 CFR 17.1')
+          .statutoryAuthority.some((entry) => entry.uscTitle === 5 && entry.uscSection === '552'),
+      ).toBe(false);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('records authority texts keyed by part and part+subpart', async () => {
     const temp = openTempStore({ seed: false });
     try {

@@ -26,6 +26,9 @@ export interface RequestOptions {
   timeoutMs?: number;
   retries?: number;
   headers?: Record<string, string>;
+  /** Follow only same-origin enhanced-renderer redirects. */
+  redirect?: 'same-origin-renderer';
+  maxBytes?: number;
 }
 
 /**
@@ -69,6 +72,8 @@ const DEFAULT_RETRIES = 2;
 const DEFAULT_RETRY_DELAY_MS = 250;
 /** Max characters of an upstream error body embedded in a message. */
 const MAX_ERROR_BODY_CHARS = 200;
+const RENDERER_PATH_PREFIX = '/api/renderer/v1/content/enhanced/';
+const MAX_RENDERER_REDIRECTS = 2;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -154,6 +159,73 @@ function isRetryable(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 }
 
+function rendererRedirectTarget(
+  response: Response,
+  requestUrl: URL,
+  origin: string,
+  hop: number,
+  redirect: RequestOptions['redirect'],
+): URL | null {
+  if (
+    redirect !== 'same-origin-renderer' ||
+    ![301, 302, 303, 307, 308].includes(response.status) ||
+    hop >= MAX_RENDERER_REDIRECTS ||
+    !requestUrl.pathname.startsWith(RENDERER_PATH_PREFIX)
+  ) {
+    return null;
+  }
+  const location = response.headers.get('location');
+  if (location === null) return null;
+  try {
+    const next = new URL(location, requestUrl);
+    return next.origin === origin && next.pathname.startsWith(RENDERER_PATH_PREFIX) ? next : null;
+  } catch {
+    return null;
+  }
+}
+
+async function requestResponse(
+  fetchFn: FetchLike,
+  requestUrl: URL,
+  pathname: string,
+  remainingMs: number,
+  userAgent: string | undefined,
+  extraHeaders?: Record<string, string>,
+): Promise<Response> {
+  try {
+    return await fetchFn(requestUrl, {
+      signal: AbortSignal.timeout(remainingMs),
+      // Redirects are manual by default. The one opt-in validates every hop.
+      redirect: 'manual',
+      headers: {
+        accept: 'application/xml, application/json;q=0.9, text/plain;q=0.8, */*;q=0.1',
+        'user-agent': userAgent ?? 'cfr-free',
+        ...extraHeaders,
+      },
+    });
+  } catch (error) {
+    throw new HttpError(`request failed for ${pathname}: ${errorMessage(error)}`, pathname);
+  }
+}
+
+async function successfulBody(
+  response: Response,
+  pathname: string,
+  maxBytes: number,
+): Promise<string> {
+  const declaredLength = response.headers.get('content-length');
+  if (declaredLength !== null && Number.parseInt(declaredLength, 10) > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new HttpError(
+      `response from ${pathname} exceeds ${maxBytes} bytes`,
+      pathname,
+      response.status,
+      'size',
+    );
+  }
+  return readBodyCapped(response, maxBytes, pathname);
+}
+
 export class HttpClient {
   private readonly options: HttpClientOptions;
 
@@ -179,7 +251,7 @@ export class HttpClient {
     let lastError: unknown;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
-        return await this.fetchOnce(url, timeoutMs, opts.headers);
+        return await this.fetchOnce(url, timeoutMs, opts.headers, opts.redirect, opts.maxBytes);
       } catch (error) {
         lastError = error;
         if (attempt === attempts || !isRetryable(error)) break;
@@ -216,66 +288,55 @@ export class HttpClient {
     url: URL,
     timeoutMs: number,
     extraHeaders?: Record<string, string>,
+    redirect?: RequestOptions['redirect'],
+    requestMaxBytes?: number,
   ): Promise<{ text: string; status: number }> {
     const fetchFn: FetchLike = this.options.fetchFn ?? fetch;
-    let response: Response;
-    try {
-      response = await fetchFn(url, {
-        signal: AbortSignal.timeout(timeoutMs),
-        // The base URL is pinned by construction (ecfr.ts) — a redirect
-        // answer means the origin we are talking to is not the origin we
-        // intend, so it is refused rather than followed (no SSRF hop onto
-        // whatever Location the other side names). A 3xx maps to a `status`
-        // failure, which isRetryable does not retry.
-        redirect: 'manual',
-        headers: {
-          accept: 'application/xml, application/json;q=0.9, text/plain;q=0.8, */*;q=0.1',
-          'user-agent': this.options.userAgent ?? 'cfr-free',
-          ...extraHeaders,
-        },
-      });
-    } catch (error) {
-      throw new HttpError(
-        `request failed for ${url.pathname}: ${errorMessage(error)}`,
+    const deadline = Date.now() + timeoutMs;
+    let requestUrl = url;
+    for (let hop = 0; ; hop += 1) {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) {
+        throw new HttpError(`request timed out for ${url.pathname}`, url.pathname);
+      }
+      const response = await requestResponse(
+        fetchFn,
+        requestUrl,
         url.pathname,
+        remainingMs,
+        this.options.userAgent,
+        extraHeaders,
       );
-    }
 
-    if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel().catch(() => undefined);
-      // Never echo Location: it is the refusing side's data, and the
-      // message policy here is pathname-only (no upstream strings).
-      throw new HttpError(
-        `upstream redirect refused for ${url.pathname}`,
-        url.pathname,
-        response.status,
-      );
-    }
+      if (response.status >= 300 && response.status < 400) {
+        const nextUrl = rendererRedirectTarget(response, requestUrl, url.origin, hop, redirect);
+        await response.body?.cancel().catch(() => undefined);
+        if (nextUrl !== null) {
+          requestUrl = nextUrl;
+          continue;
+        }
+        throw new HttpError(
+          `upstream redirect refused for ${url.pathname}`,
+          url.pathname,
+          response.status,
+        );
+      }
 
-    if (!response.ok) {
-      const detail = (await readErrorSnippet(response)).replace(/\s+/g, ' ');
-      const suffix = detail ? `: ${detail}` : '';
-      throw new HttpError(
-        `HTTP ${response.status} for ${url.pathname}${suffix}`,
-        url.pathname,
-        response.status,
-      );
-    }
+      if (!response.ok) {
+        const detail = (await readErrorSnippet(response)).replace(/\s+/g, ' ');
+        const suffix = detail ? `: ${detail}` : '';
+        throw new HttpError(
+          `HTTP ${response.status} for ${url.pathname}${suffix}`,
+          url.pathname,
+          response.status,
+        );
+      }
 
-    const maxBytes = this.options.maxBytes ?? DEFAULT_MAX_BYTES;
-    const declaredLength = response.headers.get('content-length');
-    if (declaredLength !== null && Number.parseInt(declaredLength, 10) > maxBytes) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new HttpError(
-        `response from ${url.pathname} exceeds ${maxBytes} bytes`,
-        url.pathname,
-        response.status,
-        'size',
-      );
+      const maxBytes = requestMaxBytes ?? this.options.maxBytes ?? DEFAULT_MAX_BYTES;
+      return {
+        text: await successfulBody(response, url.pathname, maxBytes),
+        status: response.status,
+      };
     }
-    return {
-      text: await readBodyCapped(response, maxBytes, url.pathname),
-      status: response.status,
-    };
   }
 }
