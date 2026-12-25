@@ -40,7 +40,7 @@ info:
     upstream_busy` when the upstream fetch queue is full — the request is
     refused at once instead of being parked behind the fetches already in
     flight — and `504 upstream_unreachable` when eCFR cannot be reached or
-    does not answer in time. Rate limiting (armed only when `CFR_ALLOW_REMOTE=1`; loopback
+    gives no complete answer in time. Rate limiting (armed only when `CFR_ALLOW_REMOTE=1`; loopback
     never throttles) charges a request what it COSTS, not what it is: the
     per-peer token bucket is spent in `precheck`, BEFORE the router, so the
     price follows the path the request would take.
@@ -831,7 +831,7 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     UpstreamUnreachable:
       # source: src/titan/http-server.ts#createHttpServer
-      description: '{ error: "upstream_unreachable", message } — eCFR could not be reached, or did not answer in time (the eCFR-fetching routes only). All attempts together wait at most 15 seconds for the full-title document; for a section redline, a timeout is followed by one 8-second request to the section renderer. The detail is logged server-side only.'
+      description: '{ error: "upstream_unreachable", message } — eCFR could not be reached, did not answer in time, or began to answer and the connection broke (the eCFR-fetching routes only). Unanswered attempts together wait at most 15 seconds for the full-title document, not counting time in the fetch queue; for a section redline, that is followed by one 8-second request to the section renderer. The detail is logged server-side only.'
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

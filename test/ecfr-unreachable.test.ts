@@ -22,6 +22,14 @@ import { createTestLogger, openTempStore } from './helpers.js';
 
 const FROM = '2026-01-01';
 const TO = '2026-06-01';
+const FULL_PATH = `/api/versioner/v1/full/${FROM}/title-38.xml`;
+const RENDERER_PATH = `/api/renderer/v1/content/enhanced/${FROM}/title-38`;
+
+/** What the section renderer sends for 38 CFR 4.125. */
+const RENDERED =
+  `<div class="section"><h4 data-hierarchy-metadata='{"citation":"38 CFR 4.125",` +
+  `"path":"title:38/chapter:I/part:4/section:4.125"}'>§ 4.125 Heading.</h4>` +
+  '<p>Rendered text.</p></div>';
 
 let clockMs = 0;
 
@@ -41,6 +49,18 @@ function refusedAfter(ms: number, calls: string[] = []): FetchLike {
     clockMs += ms;
     throw new TypeError('fetch failed');
   };
+}
+
+/** An answer that starts, sends something, and then fails. */
+function brokenBody(cause: unknown): ReadableStream {
+  let sent = false;
+  return new ReadableStream({
+    pull(controller) {
+      if (sent) controller.error(cause);
+      else controller.enqueue(new TextEncoder().encode('<ECFR>'));
+      sent = true;
+    },
+  });
 }
 
 /** The real client and its default retry policy; only fetch and sleep are stubs. */
@@ -74,15 +94,37 @@ describe('the wait for an eCFR that does not answer', () => {
     expect(calls).toHaveLength(2);
   });
 
-  it('ends after one slow failure, and does not ask the same host again', async () => {
+  it('is at most 23 seconds for a section: 15 for the document, 8 for the renderer', async () => {
     const calls: string[] = [];
+    let limitMs = 0;
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      limitMs = ms;
+      return new AbortController().signal;
+    });
     const started = clockMs;
+    const error = await rejection(
+      historicalSection(
+        depsFor(async (input) => {
+          calls.push(new URL(String(input)).pathname);
+          clockMs += limitMs;
+          throw new DOMException('timed out', 'TimeoutError');
+        }),
+        FROM,
+        '38 CFR 4.125',
+      ),
+    );
+    expect(error).toMatchObject({ name: 'HttpError', kind: 'timeout' });
+    expect(calls).toEqual([FULL_PATH, RENDERER_PATH]);
+    expect(clockMs - started).toBe(23_000);
+  });
+
+  it('is one attempt at each address when the connection fails slowly', async () => {
+    const calls: string[] = [];
     const error = await rejection(
       historicalSection(depsFor(refusedAfter(10_000, calls)), FROM, '38 CFR 4.125'),
     );
     expect(error).toMatchObject({ name: 'HttpError', kind: 'transport' });
-    expect(calls).toEqual([`/api/versioner/v1/full/${FROM}/title-38.xml`]);
-    expect(clockMs - started).toBe(10_000);
+    expect(calls).toEqual([FULL_PATH, RENDERER_PATH]);
   });
 
   it('still retries a quick failure, so a blip does not fail the read', async () => {
@@ -91,9 +133,9 @@ describe('the wait for an eCFR that does not answer', () => {
       redlineSection(depsFor(refusedAfter(5, calls)), FROM, TO, '38 CFR 4.125'),
     );
     expect(error).toMatchObject({ kind: 'transport' });
-    // Two dates, three attempts each, and no renderer request.
-    expect(calls).toHaveLength(6);
-    expect(calls.every((path) => path.includes('/full/'))).toBe(true);
+    // Two dates: three attempts at each document, then one renderer request.
+    expect(calls.filter((path) => path.includes('/full/'))).toHaveLength(6);
+    expect(calls).toHaveLength(8);
   });
 
   it('gives a retry only what is left of the budget', async () => {
@@ -150,15 +192,29 @@ describe('the wait for an eCFR that does not answer', () => {
   });
 
   it.each([
+    ['before it answers', () => Promise.reject(new TypeError('fetch failed'))],
+    ['part way through', async () => new Response(brokenBody(new TypeError('terminated')))],
+  ])('still reads a section when the large document is reset %s', async (_when, reset) => {
+    const calls: string[] = [];
+    const section = await historicalSection(
+      depsFor(async (input) => {
+        const { pathname } = new URL(String(input));
+        calls.push(pathname);
+        return pathname === FULL_PATH ? reset() : new Response(RENDERED);
+      }),
+      FROM,
+      '38 CFR 4.125',
+    );
+    expect(section).toMatchObject({ citation: '4.125', text: 'Rendered text.' });
+    expect(calls).toEqual([FULL_PATH, FULL_PATH, FULL_PATH, RENDERER_PATH]);
+  });
+
+  it.each([
     [new DOMException('timed out', 'TimeoutError'), 'timeout'],
-    [new TypeError('terminated'), 'transport'],
+    [new TypeError('terminated'), 'interrupted'],
   ])('names a body that stopped part way: %s', async (cause, kind) => {
-    const body = new ReadableStream({
-      pull(controller) {
-        controller.error(cause);
-      },
-    });
-    const client = new HttpClient({ fetchFn: async () => new Response(body), retries: 0 });
+    const fetchFn = async () => new Response(brokenBody(cause));
+    const client = new HttpClient({ fetchFn, retries: 0 });
     const error = await rejection(client.getText(new URL('https://example.test/x')));
     expect(error).toMatchObject({ name: 'HttpError', kind });
   });
@@ -172,10 +228,18 @@ describe('what the reader is told when eCFR gives no answer', () => {
     undefined,
     'timeout',
   );
+  const cutOff = new HttpError(
+    'request failed for /api/x: terminated',
+    '/api/x',
+    undefined,
+    'interrupted',
+  );
 
-  it('separates "not reached" from "not in time", and says nothing for an answer', () => {
+  it('separates "not reached", "not in time" and "cut off", and leaves an answer alone', () => {
     expect(noAnswerMessage(unreachable)).toContain('eCFR could not be reached');
     expect(noAnswerMessage(late)).toContain('eCFR did not answer in time');
+    expect(noAnswerMessage(cutOff)).toContain('eCFR began to answer, but the connection broke');
+    expect(noAnswerMessage(cutOff)).not.toContain('could not be reached');
     expect(noAnswerMessage(new HttpError('HTTP 503 for /api/x', '/api/x', 503))).toBeNull();
     expect(noAnswerMessage(new HttpError('bad', '/api/x', 200, 'parse'))).toBeNull();
     expect(noAnswerMessage(new Error('fetch failed'))).toBeNull();
@@ -187,6 +251,10 @@ describe('what the reader is told when eCFR gives no answer', () => {
     );
     expect(failureMessage(late)).toBe(
       'eCFR did not answer in time — Check your network connection and try again.',
+    );
+    expect(failureMessage(cutOff)).toBe(
+      'eCFR began to answer, but the connection broke — ' +
+        'Check your network connection and try again.',
     );
   });
 

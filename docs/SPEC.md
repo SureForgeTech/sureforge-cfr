@@ -268,19 +268,24 @@ remain refused by default everywhere else. A renderer 404 means that section
 is absent on that date (and therefore contributes to redline `added` or
 `removed`); a full-title 404 keeps the existing archive/date error contract.
 Appendix reads do not use the section renderer. When both fetch paths fail,
-the original full-title failure is retained. When the connection to eCFR itself
-failed, the renderer is not asked: it is the same host.
+the original full-title failure is retained. The renderer is asked after a
+failed connection too: a reset on a document of several megabytes does not mean
+that one section cannot be read.
 
 **When eCFR gives no answer.** The dated reads (`historical`, `diff`,
 `redline`) say so instead of failing generically: the CLI prints "eCFR could not
-be reached" or "eCFR did not answer in time" (exit 1), the HTTP API answers
-`504 upstream_unreachable`, and the MCP tools return the same message as the
-API. All attempts at one document together wait at most 15 seconds for an
-answer. A failure in the first 5 seconds is tried again within that time and a
-later one is final; after a timeout, a section read may add the renderer's one
-8-second request. Both dates of a comparison are fetched at the same time, so
-the limits do not add up. An eCFR error status or an unusable body is mapped as
-before, and the index sync keeps its full retries.
+be reached", "eCFR did not answer in time" or "eCFR began to answer, but the
+connection broke" (exit 1), the HTTP API answers `504 upstream_unreachable`,
+and the MCP tools return the same message as the API. All attempts at one
+document together wait at most 15 seconds for an answer. A failure in the first
+5 seconds is tried again within that time and a later one is final; a section
+read may then add the renderer's one 8-second request, 23 seconds in all. Both
+dates of a comparison are fetched at the same time, so the limits do not add
+up. Two things can make the wait longer: the time in the queue when four
+documents are already being fetched (§5), and an eCFR error status before the
+silence, because an answered attempt keeps its normal retries and timeout. An
+eCFR error status or an unusable body is mapped as before, and the index sync
+keeps its full retries.
 
 **Dated source URL (M2(a)):** every section response carries TWO links to
 the same provision on ecfr.gov: `sourceUrl` points at the CURRENT text

@@ -42,8 +42,9 @@ export interface RequestOptions {
 /**
  * How an upstream request failed.
  *
- * - `transport` — no answer: the connection failed or broke.
+ * - `transport` — no answer: the connection failed.
  * - `timeout` — no complete answer inside the time allowed.
+ * - `interrupted` — the answer began, and the connection broke part way.
  * - `status` — eCFR answered and refused.
  * - `parse` — eCFR answered, but the body was not what was expected.
  * - `size` — eCFR answered, but the body was over the cap.
@@ -54,7 +55,7 @@ export interface RequestOptions {
  * telling them to check it sends them after the wrong thing. A body over
  * the cap is not a success either, even though it carries a status.
  */
-export type HttpFailureKind = 'transport' | 'timeout' | 'status' | 'parse' | 'size';
+export type HttpFailureKind = 'transport' | 'timeout' | 'interrupted' | 'status' | 'parse' | 'size';
 
 /** HTTP failure with a sanitized, log-safe message. */
 export class HttpError extends Error {
@@ -75,22 +76,33 @@ export class HttpError extends Error {
   }
 }
 
-/** True when eCFR gave no usable answer: not reached, or not in time. */
+/**
+ * What happened, in one clause, when eCFR gave no complete answer; null for
+ * any other kind of failure. The CLI, the HTTP API and the MCP tools share it.
+ */
+export function noAnswerReason(kind: HttpFailureKind): string | null {
+  if (kind === 'transport') return 'eCFR could not be reached';
+  if (kind === 'timeout') return 'eCFR did not answer in time';
+  if (kind === 'interrupted') return 'eCFR began to answer, but the connection broke';
+  return null;
+}
+
+/** True when eCFR gave no complete answer: see {@link noAnswerReason}. */
 function isNoAnswer(error: unknown): error is HttpError {
-  return error instanceof HttpError && (error.kind === 'transport' || error.kind === 'timeout');
+  return error instanceof HttpError && noAnswerReason(error.kind) !== null;
 }
 
 /**
- * What to tell a client whose request needed eCFR and got no answer from it,
+ * What to tell a client whose request needed eCFR and got no complete answer,
  * or null for any other failure. One wording for the HTTP API and the MCP
  * tools; it names no address and carries nothing of the raw error.
  */
 export function noAnswerMessage(error: unknown): string | null {
   if (!isNoAnswer(error)) return null;
-  const what = error.kind === 'timeout' ? 'did not answer in time' : 'could not be reached';
   return (
-    `eCFR ${what}. This request reads dated text from eCFR, so it needs an internet connection: ` +
-    'check it and try again. Searches and section reads from the local index work without one.'
+    `${noAnswerReason(error.kind)}. This request reads dated text from eCFR, so it needs an ` +
+    'internet connection: check it and try again. Searches and section reads from the local ' +
+    'index work without one.'
   );
 }
 
@@ -113,13 +125,17 @@ function isTimeout(error: unknown): boolean {
   return error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
 }
 
-/** A failure below HTTP — before the answer, or while its body arrived. */
-function noAnswerError(error: unknown, pathname: string): HttpError {
+/** A failure below HTTP: before the answer, or while its body arrived. */
+function noAnswerError(
+  error: unknown,
+  pathname: string,
+  broken: 'transport' | 'interrupted',
+): HttpError {
   return new HttpError(
     `request failed for ${pathname}: ${errorMessage(error)}`,
     pathname,
     undefined,
-    isTimeout(error) ? 'timeout' : 'transport',
+    isTimeout(error) ? 'timeout' : broken,
   );
 }
 
@@ -259,7 +275,7 @@ async function requestResponse(
       },
     });
   } catch (error) {
-    throw noAnswerError(error, pathname);
+    throw noAnswerError(error, pathname, 'transport');
   }
 }
 
@@ -283,7 +299,7 @@ async function successfulBody(
   } catch (error) {
     // The answer began and then stopped: the deadline passed, or the
     // connection broke. Left raw, neither would read as an eCFR failure.
-    throw error instanceof HttpError ? error : noAnswerError(error, pathname);
+    throw error instanceof HttpError ? error : noAnswerError(error, pathname, 'interrupted');
   }
 }
 

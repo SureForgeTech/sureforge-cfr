@@ -1254,7 +1254,7 @@ export function createHttpServer(
           );
           return;
         }
-        // eCFR was not reached, or did not answer in time. The reader can
+        // eCFR was not reached, or gave no complete answer. The reader can
         // act on that, so it is said; the raw detail stays in the log.
         const noAnswer = noAnswerMessage(error);
         if (noAnswer !== null) {
