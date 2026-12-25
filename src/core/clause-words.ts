@@ -13,7 +13,7 @@ export interface ClauseDate {
 }
 
 export interface ListedAlternate {
-  /** `I`, `II`, …; an alternate written with a digit is given its numeral. */
+  /** `I`, `II`, … */
   readonly name: string;
   readonly date: ClauseDate | null;
 }
@@ -44,32 +44,26 @@ const MAX_WORDS_CHARS = 4_000;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const MONTH_NAME =
   '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
-/**
- * `NOV 2021`, `Nov. 8, 2021`, `8 NOV 2021`, `NOV/2021`, Excel's `Nov-21` and
- * `8-Nov-21`, `11/2021`, `11/8/2021`, `11/8/21`, `11-8-2021`, `2021-11-08`.
- */
+/** `NOV 2021`, `Nov. 8, 2021`, `8 NOV 2021`, Excel's `Nov-21`, `11/2021`, `11/8/2021`, `2021-11-08`. */
 const DATE_RE = new RegExp(
   '[([]?\\b(?:' +
     [
       `(?:\\d{1,2}[ -])?${MONTH_NAME}(?:\\.?,?[\\s/-]{0,2}(?:\\d{1,2}(?:, ?| ))?((?:19|20)\\d\\d)|(?:-| ?')(\\d\\d))`,
       '(?<![\\d/.-])(\\d{1,2})/(?:\\d{1,2}/)?((?:19|20)\\d\\d)',
-      '(?<![\\d/.-])(\\d{1,2})[/-]\\d{1,2}[/-]((?:19|20)?\\d\\d)',
       '(?<![\\d/.-])((?:19|20)\\d\\d)-(\\d\\d)(?:-\\d\\d)?',
     ].join('|') +
-    ')\\b(?![/-]\\d)(?:[ T]\\d{1,2}:\\d\\d(?::\\d\\d)?)?[)\\]]?',
+    ')\\b(?![/-]\\d)[)\\]]?',
   'gi',
 );
 
 /** The month and year in a DATE_RE match, or null for a month that does not exist. */
 function dateFrom(match: RegExpExecArray): ClauseDate | null {
-  const [, name, ...numbers] = match;
-  const [longYear, shortYear, slashMonth, slashYear, dayMonth, dayYear, isoYear, isoMonth] =
-    numbers;
+  const [, name, longYear, shortYear, slashMonth, slashYear, isoYear, isoMonth] = match;
   const month =
     name === undefined
-      ? Number(slashMonth ?? dayMonth ?? isoMonth)
+      ? Number(slashMonth ?? isoMonth)
       : MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
-  const written = Number(longYear ?? shortYear ?? slashYear ?? dayYear ?? isoYear);
+  const written = Number(longYear ?? shortYear ?? slashYear ?? isoYear);
   // Excel rewrites `NOV 2021` as `Nov-21`. The FAR began in 1984.
   const year = written >= 100 ? written : written + (written >= 84 ? 1900 : 2000);
   return month >= 1 && month <= 12 ? { month, year } : null;
@@ -111,80 +105,36 @@ export function hasWords(text: string): boolean {
 /** Stands where a date, an alternate, a deviation or a statute was read and taken out. */
 const TAKEN = '\ue000';
 
-/** `Alternate I`, `Alt. III`, `ALT-VII`, `Alternates I`, `Alternate 7`. */
-const ALTERNATE_RE = /\balt(?:ernate)?s?[\s.:#(-]{1,4}([ivx]{1,5}|\d{1,2})(?!\w|[-./]\d)/gi;
-/** The next name in `Alternates I, II and VII`. */
-const NEXT_ALTERNATE_RE = /[\s,]{0,3}(?:[,/&]|\band\b)\s{0,3}([ivx]{1,5}|\d{1,2})(?!\w|[-./]\d)/iy;
-const NUMERALS = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
-
-function alternateName(written: string): string {
-  return NUMERALS[Number(written)] ?? written.toUpperCase();
-}
-
-/** The names that follow the word `Alternate`, and where they end. */
-function readNames(text: string, match: RegExpExecArray): { names: Set<string>; end: number } {
-  const names = new Set([alternateName(match[1] ?? '')]);
-  let end = match.index + match[0].length;
-  for (;;) {
-    NEXT_ALTERNATE_RE.lastIndex = end;
-    const next = NEXT_ALTERNATE_RE.exec(text);
-    if (next === null) return { names, end };
-    names.add(alternateName(next[1] ?? ''));
-    end += next[0].length;
-  }
-}
-
-interface Taken {
-  /** The text with {@link TAKEN} in place of what was read. */
-  readonly text: string;
-  readonly unread: readonly string[];
-}
+/** `Alternate I`, `Alt. III`, `ALT-VII`. What it does not cover, `Alternates I and II`, leaves words. */
+const ALTERNATE_RE = /\balt(?:ernate)?s?[\s.:#(-]{1,4}([ivx]{1,5})(?!\w|[-./]\w)/gi;
 
 /** Take out every alternate, each with the date right behind it. */
-function takeAlternates(text: string): Taken & { readonly alternates: ListedAlternate[] } {
-  const alternates = new Map<string, ClauseDate | null>();
-  const unread: string[] = [];
+function takeAlternates(text: string): { text: string; alternates: ListedAlternate[] } {
+  const alternates: ListedAlternate[] = [];
   let kept = '';
   let from = 0;
   for (const match of text.matchAll(ALTERNATE_RE)) {
-    if (match.index < from) continue;
-    const { names, end } = readNames(text, match);
+    const end = match.index + match[0].length;
     const near = text.slice(end, end + 40);
     const found = findClauseDate(near);
     const dated = found !== null && /^[\s,:;|()-]*$/.test(near.slice(0, found.start));
-    const [name = ''] = names;
-    const earlier = alternates.get(name) ?? null;
-    // One date behind two alternates, or two dates for one, cannot be told apart.
-    const clear =
-      !dated || (names.size === 1 && (earlier === null || sameDate(earlier, found.date)));
-    if (!clear) unread.push(text.slice(match.index, end + found.end));
-    for (const each of names) alternates.set(each, alternates.get(each) ?? null);
-    if (dated && clear) alternates.set(name, found.date);
+    alternates.push({ name: (match[1] ?? '').toUpperCase(), date: dated ? found.date : null });
     kept += text.slice(from, match.index) + TAKEN;
     from = dated ? end + found.end : end;
   }
-  return {
-    text: kept + text.slice(from),
-    unread,
-    alternates: [...alternates].map(([name, date]) => ({ name, date })),
-  };
+  return { text: kept + text.slice(from), alternates };
 }
 
 /** Take out the clause's own date. A second date that differs is unread. */
-function takeDates(text: string): Taken & { readonly date: ClauseDate | null } {
+function takeDates(text: string): { text: string; date: ClauseDate | null; unread: string[] } {
   const dates = findDates(text);
   const own = dates[0]?.date ?? null;
-  const unread = dates.filter(({ date }) => own !== null && !sameDate(date, own));
-  let kept = '';
-  let from = 0;
-  for (const { start, end } of dates) {
-    kept += text.slice(from, start) + TAKEN;
-    from = end;
-  }
+  const others = dates.filter(({ date }) => own !== null && !sameDate(date, own));
+  const kept = dates.map(({ start }, at) => text.slice(dates[at - 1]?.end ?? 0, start) + TAKEN);
   return {
-    text: kept + text.slice(from),
+    text: kept.join('') + text.slice(dates.at(-1)?.end ?? 0),
     date: own,
-    unread: unread.map(({ date }) => formatClauseDate(date)),
+    unread: others.map(({ date }) => formatClauseDate(date)),
   };
 }
 
@@ -217,7 +167,7 @@ function takeStatutes(text: string): string {
     if (close === -1 || open < from) continue;
     const inside = text.slice(open + 1, close);
     // A slash or `2026-O0001` may be a date or a deviation, not a part of the law.
-    if (!STATUTE_RE.test(inside) || /\/|\b20\d\d-/.test(inside)) continue;
+    if (!STATUTE_RE.test(inside) || /[/*†‡]|\b20\d\d-/.test(inside)) continue;
     if (hasWords(inside.replace(STATUTE_WORDS_RE, ' '))) continue;
     kept += text.slice(from, open) + TAKEN;
     from = close + 1;
@@ -236,76 +186,43 @@ function trimRun(text: string): string {
 
 const JOINER_RE = new RegExp(`,? (?:with|and) ?(?=${TAKEN})`, 'gi');
 const RUN_END_RE = new RegExp(`[|\\n${TAKEN}]`);
+/** Runs that only join or close an entry. */
+const CLOSING_RE =
+  /^\(?(?:with|and|of|end of (?:clause|provision)|(?:incorporated )?by reference)\)?$/i;
 
-/** `Title:` and the like, where an entry is written as a form. */
-const LABEL_RE = /^\W*(?:title|name|description|date|effective date) ?:/i;
-
-/** The runs of words in what is left, but for those that only join or close an entry. */
+/** The runs of words in what is left. */
 function runsOf(text: string): string[] {
-  return text
-    .replace(JOINER_RE, '')
-    .split(RUN_END_RE)
-    .map((run) => trimRun(run.replace(LABEL_RE, '')))
-    .filter(hasWords)
-    .filter(
-      (run) =>
-        !/^\(?(?:with|and|or|of|end of (?:clause|provision)|(?:incorporated )?by reference)\)?$/i.test(
-          run,
-        ),
-    );
+  const runs = text.replace(JOINER_RE, '').split(RUN_END_RE).map(trimRun);
+  return runs.filter((run) => hasWords(run) && !CLOSING_RE.test(run));
 }
 
-/** As much of the text as is read, and one character more to tell that there was more. */
-export function clipWords(text: string): string {
-  return text.replace(/ {2,}/g, ' ').slice(0, MAX_WORDS_CHARS + 1);
-}
+/** Any sign but plain punctuation: a footnote mark, a check mark, an arrow. Only a person can read it. */
+const MARK_RE = new RegExp(
+  `[^\\p{L}\\p{M}\\p{N}\\s,;:.…|()\\[\\]{}"'“”‘’/&_\\u2014\\u2015${TAKEN}-]`,
+  'u',
+);
 
 /** Read the words listed for a clause. */
 export function readDetails(raw: string): ListedDetails {
-  const whole = clipWords(raw);
+  const whole = raw.replace(/ {2,}/g, ' ');
   const text = whole.slice(0, MAX_WORDS_CHARS).replaceAll(TAKEN, ' ');
   const named = takeStatutes(text);
   const plain = named.replace(DEVIATION_RE, TAKEN);
-  const alternates = takeAlternates(plain);
-  const dates = takeDates(alternates.text);
+  const { alternates, text: undated } = takeAlternates(plain);
+  const dates = takeDates(undated);
   const title = dates.text.split(TAKEN, 1)[0] ?? '';
-  // A footnote mark sends the reader to words that are not here.
-  const footnote = /[*†‡]/.exec(text);
+  const mark = MARK_RE.exec(named);
   return {
     words: runsOf(dates.text),
     titleRuns: runsOf(title + TAKEN).length,
     date: dates.date,
-    alternates: alternates.alternates,
+    alternates,
     deviation: plain !== named,
     statute: named !== text,
     unread: [
-      ...alternates.unread,
       ...dates.unread,
-      ...(footnote === null ? [] : [footnote[0]]),
+      ...(mark === null ? [] : [mark[0]]),
       ...(whole.length > MAX_WORDS_CHARS ? ['what follows the first 4,000 characters'] : []),
     ],
   };
-}
-
-/** True when the text names a date, an alternate or a deviation. */
-export function namesVersion(text: string): boolean {
-  const { date, alternates, deviation } = readDetails(text);
-  return date !== null || alternates.length > 0 || deviation;
-}
-
-/** True when a line opens with a date, or names an alternate or a deviation. */
-export function startsWithVersion(line: string): boolean {
-  if (!/\d\d|\balt|deviation/i.test(line)) return false;
-  const { alternates, deviation } = readDetails(line.slice(0, 300));
-  if (alternates.length > 0 || deviation) return true;
-  const start = findClauseDate(line.slice(0, 40))?.start;
-  return start !== undefined && !hasWords(line.slice(0, start));
-}
-
-const CHANGED_RE =
-  /amend|chang|delet|except|modif|remov|replac|revis|supersed|tailor|\b(?:dev|rev|not|n\/a)\b/i;
-
-/** True for a short text that says a clause is not used as it stands. */
-export function saysChanged(text: string): boolean {
-  return text.length <= 120 && CHANGED_RE.test(text);
 }

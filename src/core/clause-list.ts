@@ -1,187 +1,228 @@
-import { listClause, shareWords, trimLead, type ListedClause } from './clause-entry.js';
+import { listClauses, readNumberLine, type ListedClause, type NumberLine } from './clause-entry.js';
 import { cleanLine, findNumbers, joinSplitNumbers, type FoundNumber } from './clause-number.js';
-import { readTable, type TableRow } from './clause-table.js';
-import { hasWords, readDetails, saysChanged, startsWithVersion } from './clause-words.js';
+import { readCells, readHeader, type Columns } from './clause-table.js';
+import { hasWords, readDetails } from './clause-words.js';
 
 /**
  * Read the clause list out of a solicitation: plain text or Markdown.
  *
- * Every number comes back, and with it every word that may belong to it, so
- * that the comparison can tell "all of this was read" from "something here
- * was not". Each step walks its input once and the words read for one clause
- * are bounded, so a hostile file costs time in proportion to its size.
- * Nothing here is capped in COUNT: a list comes back whole.
+ * Every line that is not blank ends in one of three places: with a clause, in
+ * the short list of neutral shapes below, or in `notRead`. Nothing is dropped
+ * because it looked unimportant. Each step walks its input once, so a hostile
+ * file costs time in proportion to its size, and a list comes back whole.
  */
 
-/** How many lines after a number may belong to it. */
-const MAX_TAIL_LINES = 12;
-/** How much of a line is looked at for what its number belongs to. */
-const MAX_LINE_CHARS = 600;
+/** A line that belongs to no clause and is no neutral shape. */
+export interface UnreadLine {
+  /** 1-based line (in CSV, the row). */
+  readonly line: number;
+  readonly text: string;
+}
 
-/** A page number on a line of its own. */
-const PAGE_RE = /^(?:\W*|\W*page\W*)\d{1,3}(?:\W*|\W*of\W*\d{1,3}\W*)$/i;
+export interface ClauseList {
+  readonly clauses: readonly ListedClause[];
+  readonly notRead: readonly UnreadLine[];
+}
+
+/** A line of text is a row with one cell. */
+interface Row {
+  readonly line: number;
+  readonly cells: readonly string[];
+  readonly table: boolean;
+}
+
+const PAGE_RE = /^[\s-]*(?:pages?[\s:]*\d{1,4}|pages?[\s:]*\d{1,4} *(?:of|\/) *\d{1,4})[\s-]*$/i;
+const BARE_PAGE_RE = /^[\s-]*(?:\d{1,3}|\d{1,3} *of *\d{1,3})[\s-]*$/i;
+const RULE_RE = /^(?:[\s=_+|:.>#\u2014-]+|[\s*]{2,})$/;
+const END_RE = /^[\s()[\].*_-]*end of (?:clause|provision)s?[\s()[\].*_-]*$/i;
+/** Every word a neutral heading may have. With any other word, a line is not one. */
+const HEADING_WORDS_RE =
+  /\b(?:section [a-m]|part (?:[ivx]+|\d{1,2})|table|list|of|contents|the|following|are|and|in|to|by|reference|full|text|contract|solicitation|incorporated|hereby|herein|clauses|provisions|far|dfars|federal|acquisition|regulations?|regulation supplement|defense|agency|continued|cont|conditions|notices|offerors|respondents|quoters|instructions|special|requirements|representations|certifications|statements|other|attachments|schedule|[a-m]|[ivx]{1,4}|\d{1,2})\b/gi;
+const HEADING_START_RE =
+  /^\W*(?:section [a-m] *(?:[-:.\u2014]|$)|(?:d?fars? |)part (?:[ivx]+|\d{1,2})\b|d?fars?\W*$)/i;
+
+function isNeutralHeading(text: string): boolean {
+  if (!HEADING_START_RE.test(text) && !/\b(?:clauses|provisions)\b/i.test(text)) return false;
+  return !/[^\s\w\p{P}#]/u.test(text) && !hasWords(text.replace(HEADING_WORDS_RE, ''));
+}
+
+/** A heading, or the introduction of a list: it is about what stands under it. */
+const HEADS_RE =
+  /^\s*#|^\W*(?:section|part)\b|:\W*$|\b(?:clauses|provisions|deviations|alternates)\W*$/i;
+/** Words that say a clause is not used as it stands. */
+const CHANGES_RE =
+  /deviat|\b20\d\d-o\d{4}|\bdev\b|alternate|tailor|waive|delet|modified|amended|changed|remov|replac|revised|supersed|except|exempt|cancel|\bvoid|omit|in lieu|reserved|\bn[o']t (?:be )?(?:appl|us|incl|incorp)/i;
+
+export function saysChanged(text: string): boolean {
+  return CHANGES_RE.test(text);
+}
+
+/** The last line with a number, and the lines that belong to it so far. */
+interface OpenEntry {
+  readonly head: NumberLine;
+  readonly tail: string[];
+  /** The line right above it, and what it certainly stands under. */
+  readonly above: string;
+  readonly over: readonly string[];
+  /** What was read since the last empty line. */
+  paragraph: string[];
+  /** True once an earlier paragraph gave it words. */
+  worded: boolean;
+  /** True while the next line may still be about it. */
+  open: boolean;
+}
+
+/** Give every row its place, one after the other. */
+class ListReader {
+  private readonly clauses: ListedClause[] = [];
+  private readonly notRead: UnreadLine[] = [];
+  private readonly headings = new Set<string>();
+  private entry: OpenEntry | null = null;
+  private columns: Columns | null = null;
+  private inTable = false;
+  /** The line right above, whether it is no other clause's, and the last heading of a change. */
+  private above = '';
+  private loose = false;
+  private heading = '';
+
+  read(row: Row): void {
+    if (!row.table) this.inTable = false;
+    if (!this.inTable) this.columns = null;
+    const whole = row.cells.filter((cell) => cell !== '').join(' | ');
+    if (whole === '') return this.endParagraph();
+    const read = this.columns === null ? whole : readCells(row.cells, this.columns);
+    const text = read === '' ? whole : read;
+    const found = findNumbers(text);
+    if (found.length > 0) return this.readNumbers(row, text, found);
+    if (this.readColumns(row, text) || this.isNeutral(row, whole)) return;
+    this.place(row, text);
+    this.readHeading(text);
+  }
+
+  finish(): ClauseList {
+    this.closeEntry();
+    return { clauses: this.clauses, notRead: this.notRead };
+  }
+
+  private readNumbers(row: Row, text: string, found: readonly FoundNumber[]): void {
+    this.closeEntry();
+    const head = readNumberLine(row.line, text, found);
+    this.entry = {
+      ...{ head, tail: [], above: this.above },
+      over: [...(this.loose ? [this.above] : []), this.heading],
+      ...{ paragraph: [head.words], worded: head.numbers.length > 1, open: true },
+    };
+    this.inTable = row.table;
+    this.above = '';
+    this.loose = false;
+    // `The clauses of 52.212-5 below are deleted:`
+    if (text.endsWith(':') && saysChanged(text)) this.heading = text;
+  }
+
+  /** True for a header row. The first row of a table may name a column that is not known. */
+  private readColumns(row: Row, text: string): boolean {
+    const header = row.table ? readHeader(row.cells) : null;
+    if (header === null || (this.inTable && !header.whole)) return false;
+    this.columns = header.columns;
+    this.inTable = true;
+    if (!header.whole) this.place(row, text);
+    return true;
+  }
+
+  private isNeutral({ table }: Row, whole: string): boolean {
+    if (RULE_RE.test(whole) || END_RE.test(whole) || PAGE_RE.test(whole)) return true;
+    // A bare number in a table may be an alternate.
+    if (!table && (BARE_PAGE_RE.test(whole) || readHeader(whole.split(/ {2,}/))?.whole))
+      return true;
+    if (!isNeutralHeading(whole)) return false;
+    // The heading of the page, printed again, does not end the heading above.
+    if (!this.headings.has(whole) && !/\bcont/i.test(whole)) this.heading = '';
+    this.headings.add(whole);
+    return true;
+  }
+
+  /** Words belong to the clause above them, or else they are reported. */
+  private place({ line }: Row, text: string): void {
+    if (this.entry?.open === true) {
+      this.entry.tail.push(text);
+      this.entry.paragraph.push(text);
+    } else {
+      this.notRead.push({ line, text });
+    }
+  }
+
+  /** Remember words that say something about the clauses under them. */
+  private readHeading(text: string): void {
+    // An ordinary sentence above a list holds until the next paragraph.
+    if (this.above === '' && !HEADS_RE.test(this.heading)) this.heading = '';
+    const ours = this.entry?.open !== true;
+    if ((ours || HEADS_RE.test(text)) && saysChanged(text)) this.heading = text;
+    this.above = text;
+    // The introduction of a list is about no single clause.
+    this.loose = ours && !text.endsWith(':');
+  }
+
+  /** An empty line ends an entry once a paragraph came that is not its first words or its date. */
+  private endParagraph(): void {
+    this.above = '';
+    this.loose = false;
+    const { entry } = this;
+    if (entry === null || entry.paragraph.length === 0) return;
+    const worded = readDetails(entry.paragraph.join('\n')).words.length > 0;
+    if (entry.worded && worded) entry.open = false;
+    entry.worded ||= worded;
+    entry.paragraph = [];
+  }
+
+  private closeEntry(): void {
+    if (this.entry === null) return;
+    const { head, tail, above, over } = this.entry;
+    for (const clause of listClauses(head, tail.join('\n'), { above, over })) {
+      this.clauses.push(clause);
+    }
+    this.entry = null;
+  }
+}
+
+/** Read rows in order. */
+export function readRows(rows: Iterable<Row>): ClauseList {
+  const reader = new ListReader();
+  for (const row of rows) reader.read(row);
+  return reader.finish();
+}
 
 /** An HTML tag, the address of a Markdown link, or an address by itself. */
 const LINK_RE =
-  /<\/?(?:a|b|br|code|div|em|font|h\d|i|li|ol|p|small|span|strong|su[bp]|table|tbody|t[dhr]|thead|u|ul)\b[^<>]{0,300}>|\]\([^()\s]*\)|(?<![^\s(<])https?:[^\s|)\]>"',;]+/gi;
+  /<\/?(?:a|b|br|em|i|p|strong|table|td|th|tr|u)\b[^<>]{0,300}>|\]\([^()\s]*\)|(?<![^\s(<])https?:[^\s|)\]>"',;]+/gi;
 
-/** The lines of a document, and what each is. */
-interface Document {
-  readonly lines: readonly string[];
-  readonly numbers: readonly (readonly FoundNumber[])[];
-  /** For each line, the next one with words on it that is not a page number. */
-  readonly nextWords: readonly number[];
+/** What a link leaves behind: the clause number in its address, or that it leads to a deviation. */
+function readLink(link: string): string {
+  const numbers = findNumbers(link).map(({ number }) => number);
+  return ` ${[...numbers, /deviat/i.test(link) ? 'deviation' : ''].join(' ')} `;
 }
 
 /** Take the Markdown marks off a line, and keep what they say. */
 function plainLine(line: string): string {
-  if (line === '') return line;
-  const text = cleanLine(line).replace(/\\(?=[-.*_[\]()|])/g, '');
+  const text = cleanLine(line);
   const read = text
-    .replace(/~~|<\/?(?:del|s|strike)>/gi, ' (struck out) ')
-    .replace(LINK_RE, (link) => (/deviation/i.test(link) ? ' deviation ' : ' '))
-    .replace(/(?<!\w)(\*{1,3}|_{1,3}|`{1,3})(?=\S)([^*_`]+)\1(?!\w)/g, '$2');
-  if (read === text) return read;
-  // A number that stands only in a link's address is still a listed number.
-  const shown = new Set(findNumbers(read).map(({ number }) => number));
-  const linked = new Set(findNumbers(text).map(({ number }) => number));
-  return [read, ...[...linked].filter((number) => !shown.has(number))].join(' ');
-}
-
-function readDocument(text: string): Document {
-  const lines = joinSplitNumbers(text.split(/\r\n|\r|\n/).map(plainLine)).map((line) =>
-    line.trim(),
-  );
-  const nextWords = Array.from(lines, () => lines.length);
-  for (let index = lines.length - 2; index >= 0; index -= 1) {
-    const next = lines[index + 1] ?? '';
-    const words = hasWords(next) && !PAGE_RE.test(next);
-    nextWords[index] = words ? index + 1 : (nextWords[index + 1] ?? lines.length);
-  }
-  return { lines, nextWords, numbers: lines.map(findNumbers) };
-}
-
-function isTableRow(line: string): boolean {
-  return line.indexOf('|') !== line.lastIndexOf('|');
-}
-
-/** A section heading. */
-function isHeading(line: string): boolean {
-  return /^(?:\W*(?:section [a-m]\b(?!\()|part [ivx]+\b)|#{1,6} )/i.test(line);
-}
-
-/** A line that begins something else: a section heading, or the introduction of a list. */
-function isBoundary(line: string): boolean {
-  return isHeading(line) || line.endsWith(':');
-}
-
-/** True when a line holds no number and is no table row, so its words may be another line's. */
-function isLoose(doc: Document, index: number): boolean {
-  const line = doc.lines[index] ?? '';
-  return line !== '' && (doc.numbers[index]?.length ?? 0) === 0 && !isTableRow(line);
-}
-
-/** Where a line stands to the number before it. */
-interface TailPlace {
-  /** True when an empty line comes between. */
-  readonly gap: boolean;
-  /** True when the number stands in a Markdown heading. */
-  readonly heading: boolean;
-  /** True when the number has no words so far. */
-  readonly alone: () => boolean;
-}
-
-/**
- * True when a line may belong to the number before it: any line right under it
- * does, and past an empty line one that names a date, an alternate, a
- * deviation or a change, one that goes on in lower case or with the clause's
- * own text, or, when the number has no words so far, one that may be its title.
- */
-function belongs(line: string, { gap, heading, alone }: TailPlace): boolean {
-  if (startsWithVersion(line)) return true;
-  if (isHeading(line)) return false;
-  if (!gap || saysChanged(line) || alone()) return true;
-  // Past an empty line, a colon ends the introduction of the next list.
-  return !line.endsWith(':') && (heading || /^(?:\(a\)|\p{Ll}{2})/u.test(line));
-}
-
-/** The lines after a number that may belong to it, and which of them is the last. */
-function tailOf(doc: Document, index: number, own: string): { words: string[]; last: number } {
-  const words: string[] = [];
-  const heading = /^#{1,6} /.test(doc.lines[index] ?? '');
-  const alone = (): boolean => readDetails([own, ...words].join('\n')).words.length === 0;
-  let last = index;
-  while (words.length < MAX_TAIL_LINES) {
-    const next = doc.nextWords[last] ?? doc.lines.length;
-    const line = doc.lines[next] ?? '';
-    // `Alternate I (MAR 2020) of` goes on with the number under it.
-    const leadsOn = /\bof$/i.test(line) && (doc.numbers[next + 1]?.length ?? 0) > 0;
-    if (leadsOn || !isLoose(doc, next)) break;
-    if (!belongs(line, { gap: next > last + 1, heading, alone })) break;
-    words.push(line);
-    last = next;
-  }
-  if (words.length === MAX_TAIL_LINES) words.push('what follows these lines');
-  return { words, last };
-}
-
-/** Read one line that is not a table row; it may run on to the next lines. */
-function readLine(
-  doc: Document,
-  index: number,
-  taken: number,
-): { readonly clauses: ListedClause[]; readonly last: number } {
-  const line = doc.lines[index] ?? '';
-  const found = doc.numbers[index] ?? [];
-  const lastFound = found.at(-1);
-  if (lastFound === undefined) return { clauses: [], last: taken };
-  const tail = tailOf(doc, index, line.slice(lastFound.end).slice(0, MAX_LINE_CHARS));
-  const above = isLoose(doc, index - 1) ? (doc.lines[index - 1] ?? '').slice(-MAX_LINE_CHARS) : '';
-  const shared = index - 1 <= taken;
-  // `Alternate I of`, or a deviation, on a line of its own above the number.
-  const versionAbove =
-    !shared && (startsWithVersion(above) || (saysChanged(above) && !isBoundary(above)));
-  const title = { text: versionAbove || isBoundary(above) ? '' : above, shared };
-  // The line above tells whether the number stands in a sentence that wraps.
-  const clauses = shareWords(line, found, above).flatMap((share, at): ListedClause[] => {
-    const item = found[at];
-    if (item === undefined) return [];
-    const more = [
-      ...(item === lastFound ? tail.words : []),
-      ...(at === 0 && versionAbove ? [trimLead(above)] : []),
-    ];
-    const words = [share.words, ...more].join('\n');
-    const mention = share.mention && !more.some(startsWithVersion);
-    const own = { words, entry: share.entry, mention };
-    return [listClause(item, index + 1, own, at === 0 ? title : undefined)];
-  });
-  return { clauses, last: tail.last };
-}
-
-/** The line under a table when it says something about the table's last row. */
-function noteUnder(doc: Document, index: number): string {
-  const next = doc.nextWords[index] ?? doc.lines.length;
-  const line = isLoose(doc, next) ? (doc.lines[next] ?? '') : '';
-  return startsWithVersion(line) ? line : '';
+    .replace(/^[\s>]+/, '')
+    .replace(/\\(?=[-.*_[\]()|])/g, '')
+    .replace(/~~/g, ' struck out ')
+    .replace(LINK_RE, readLink)
+    .replace(/(?<!\w)(\*{1,3}|_{1,3}|`{1,3})(?=\S)([^*_`]+)\1(?!\w)/g, '$2')
+    .trim();
+  // A line that is only an address is still a line.
+  return read === '' ? text.trim() : read;
 }
 
 /** Read plain text or Markdown: one entry a line, or one a table row. */
-export function parseClauseText(text: string): ListedClause[] {
-  const doc = readDocument(text);
-  const clauses: ListedClause[] = [];
-  let rows: TableRow[] = [];
-  let taken = -1;
-  for (const [index, line] of doc.lines.entries()) {
-    if (isTableRow(line)) {
-      rows.push({ line: index + 1, cells: line.split('|').map((cell) => cell.trim()) });
-      if (isTableRow(doc.lines[index + 1] ?? '')) continue;
-      for (const clause of readTable(rows, noteUnder(doc, index))) clauses.push(clause);
-      rows = [];
-    } else {
-      const read = readLine(doc, index, taken);
-      for (const clause of read.clauses) clauses.push(clause);
-      taken = read.last;
-    }
-  }
-  return clauses;
+export function parseClauseText(text: string): ClauseList {
+  const lines = joinSplitNumbers(text.split(/\r\n|\r|\n/).map(plainLine));
+  return readRows(
+    lines.map((line, index): Row => {
+      const table = line.indexOf('|') !== line.lastIndexOf('|');
+      const cells = table ? line.split('|').map((cell) => cell.trim()) : [line.trim()];
+      return { line: index + 1, cells, table };
+    }),
+  );
 }

@@ -151,6 +151,16 @@ describe('match is said only when every word was read', () => {
     [`${FULL} with Alternate`, 'words not read: "with Alternate"'],
     [`${FULL} ALT-VII`, 'prints no Alternate VII'],
     ['Comply with 52.204-21 at all times.', 'words not read: "Comply with", "at all times"'],
+    ['Clause 52.204-21 is deleted.', 'words not read: "is deleted"'],
+    ['52.204-21 DELETED', 'words not read: "DELETED"'],
+    [`${FULL}\n\nThis clause is waived for this order.`, 'waived for this order"'],
+    [`${FULL}\nSection H tailors paragraph (b) of this clause.`, 'Section H tailors'],
+    [`| 52.204-21 | ${TITLE} | NOV 2021 |\n| Note 1 | does not apply | |`, 'does not apply'],
+    [`# Tailored clauses\n${FULL}`, 'words not read: "# Tailored clauses"'],
+    [`| Clause | Title | Type |\n| 52.204-21 | ${TITLE} | Waived |`, 'words not read: "Waived"'],
+    [`| Clause | Title | Alternate |\n| 52.204-21 | ${TITLE} | ✓ |`, 'Alternate ✓'],
+    [`| Clause | Title | Deviation |\n| 52.204-21 | ${TITLE} | ✓ |`, 'listed as a deviation'],
+    [`53.204-21 ${TITLE} (NOV 2021)`, 'cannot be read as one'],
     ['52.204-21(b)(1)', 'words not read: "(b)(1)"'],
     [`52.2O4-21 ${TITLE} (NOV 2021)`, 'cannot be read as one'],
     ['Wrong Title\n52.204-21 (NOV 2021)', 'words not read: "Wrong Title"'],
@@ -164,20 +174,24 @@ describe('match is said only when every word was read', () => {
     [`${TITLE} (OCT 2016), 52.204-21`, 'date differs'],
     ['52.204-21\n\nTotally Different Title', 'title differs'],
     ['52.219-9 Alternate II (NOV 2016) Totally Different Title (SEP 1999)', 'title differs'],
-    [`52.204-21 ${TITLE} 10/1/16`, 'date differs'],
-    ['| 52.204-21 | 10/1/16 |', 'date differs'],
-    [`${TITLE}\n52.204-21 (NOV 2021)`, 'match'],
+    [`52.204-21 ${TITLE} 10/1/2016`, 'date differs'],
+    ['| 52.204-21 | 10/1/16 |', 'needs a person to look'],
+    [`${TITLE}\n52.204-21 (NOV 2021)`, 'needs a person to look'],
   ])('compares the words wherever they stand: %j', (list, status) => {
     expect(only(list).status).toBe(status);
   });
 
-  it('compares each clause of a line', () => {
-    expect(
-      check(`${FULL}; 52.204-7 Wrong Title Here`).clauses.map((row) => [row.clause, row.status]),
-    ).toEqual([
-      ['52.204-21', 'match'],
-      ['52.204-7', 'title differs'],
-    ]);
+  it('is never said for a clause that shares its line with another', () => {
+    const list = `${FULL}; 52.204-7 System for Award Management (NOV 2024)`;
+    expect(check(list).counts).toMatchObject({ match: 0, 'needs a person to look': 2 });
+    expect(check('52.204-21, 52.204-7').counts.match).toBe(2);
+  });
+
+  it('says so when a mark stands before the number', () => {
+    expect(only(`[ ] ${FULL}`)).toMatchObject({
+      status: 'match',
+      note: 'what the mark "[ ]" before it means was not read',
+    });
   });
 
   it('is never said for a list with a word put into it that changes a clause', () => {
@@ -185,7 +199,7 @@ describe('match is said only when every word was read', () => {
     const layouts = [
       `${FULL}\n(4) 52.204-7, ${title} (NOV 2024), with Alternate I (OCT 2018) (41 U.S.C. 4704).`,
       `52.204-21\n${TITLE}\nNOV 2021\n52.204-7\n${title}\nNOV 2024`,
-      `${TITLE}, 52.204-21 (NOV 2021); ${title}, 52.204-7 (NOV 2024)`,
+      `${TITLE}, 52.204-21 (NOV 2021)\n${title}, 52.204-7 (NOV 2024)`,
       `| 52.204-21 | ${TITLE} | NOV 2021 |\n| 52.204-7 | ${title} | NOV 2024 |`,
     ];
     const words = ['(DEVIATION 2099-O0001)', 'Alternate IV', '(JAN 1999)', 'tailored', 'Rev. 2'];
@@ -231,7 +245,7 @@ describe('alternates', () => {
         note: 'Alternate II date listed NOV 2011, indexed NOV 2016; an older date can be intentional',
       });
     }
-    expect(only(`${title} with Alternates I and VII`)).toMatchObject({
+    expect(only(`${title} with Alternate I and Alternate VII`)).toMatchObject({
       status: 'match',
       alternateIndexedDate: 'NOV 2016, -',
       note: 'no date was listed for Alternate I; no date was listed for Alternate VII',
@@ -267,16 +281,16 @@ describe('the report', () => {
         '52.204-7 System for Award Management (OCT 2016)',
         '52.204-9001 Local Gate Access',
         '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)',
-        'The clause at 52.204-7 applies. So does 52.225-1.',
+        '52.204-7',
+        '52.225-1 applies.',
       ].join('\n'),
     );
     expect(report.clauses.map((row) => [row.line, row.clause, row.otherLines])).toEqual([
       [1, '52.204-21', [4]],
       [2, '52.204-7', [5]],
       [3, '52.204-9001', []],
-      [5, '52.225-1', []],
+      [6, '52.225-1', []],
     ]);
-    expect(report.clauses[1]?.note).toContain('also named elsewhere');
     expect(report).toMatchObject({ title: 48, indexDate: '2026-12-01', total: 4 });
     expect(report.counts).toEqual({
       match: 1,
@@ -297,6 +311,14 @@ describe('the report', () => {
       `52.204-21 ${TITLE} (NOV 2021)\n52.204-21\nas in 52.204-21\nWrong Title, 52.204-21\n52.204-21`,
     );
     expect(clauses.flatMap((row) => [row.line, ...row.otherLines]).sort()).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('lists the lines that go with no clause, and counts those it does not show', () => {
+    const { linesNotRead, notice } = check(`Offer due Friday.\n\n52.204-21\n(End of clause)`);
+    expect(linesNotRead).toEqual({ total: 1, lines: [{ line: 1, text: 'Offer due Friday.' }] });
+    expect(notice).toContain('does not weigh the lines that were not read');
+    const long = check(`${`${'word '.repeat(100)}\n`.repeat(300)}\n52.204-21`).linesNotRead;
+    expect([long.total, long.lines.length, long.lines[0]?.text.length]).toEqual([300, 100, 201]);
   });
 
   it('handles a list of thousands in full', () => {
