@@ -123,7 +123,7 @@ describe('the notice file', () => {
   function fromFile(content: unknown): readonly CodifiedTextRule[] {
     const dir = mkdtempSync(path.join(tmpdir(), 'cfr-notices-'));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-    const file = path.join(dir, 'notices.json');
+    const file = path.join(dir, 'codified-text-notices.json');
     writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
     return loadCodifiedTextNotices(file);
   }
@@ -150,17 +150,30 @@ describe('the notice file', () => {
     expect(urls.every((url) => url === undefined)).toBe(true);
   });
 
+  const withUrl = (url: string) => ({ notices: [{ ...updated, links: [{ label: 'x', url }] }] });
+  const withDate = (checkedOn?: string) => ({ notices: [{ ...updated, checkedOn }] });
   it.each([
-    ['broken JSON', '{'],
-    ['no date', { notices: [{ ...updated, checkedOn: undefined }] }],
-    ['a date that is not YYYY-MM-DD', { notices: [{ ...updated, checkedOn: 'Jan 2' }] }],
-    ['no link', { notices: [{ ...updated, links: [] }] }],
-    [
-      'a link that is not https',
-      { notices: [{ ...updated, links: [{ label: 'x', url: 'javascript:1' }] }] },
-    ],
-  ])('is refused, not ignored, with %s', (_what, content) => {
-    expect(() => fromFile(content)).toThrow();
+    ['broken JSON', '{', 'JSON'],
+    ['no list', {}, 'notices: '],
+    ['no date', withDate(), 'notices.0.checkedOn: '],
+    ['a date that is not YYYY-MM-DD', withDate('Jan 2'), 'notices.0.checkedOn: '],
+    ['a month that does not exist', withDate('2026-13-45'), 'is not a calendar date'],
+    ['a day that does not exist', withDate('2027-02-29'), 'is not a calendar date'],
+    ['no link', { notices: [{ ...updated, links: [] }] }, 'notices.0.links: '],
+    ['a link that is not https', withUrl('javascript:1'), 'notices.0.links.0.url: '],
+    ['a link with no host', withUrl('https://'), 'is not a complete https address'],
+    ['a link to a bare word', withUrl('https://tbd'), 'is not a complete https address'],
+    ['a link with a space', withUrl('https://www.acquisition.gov/a b'), 'complete https address'],
+    ['a chapter listed twice', { notices: [updated, updated] }, 'notices.1: repeats Title 48'],
+  ])('is refused by name, not ignored, with %s', (_what, content, fault) => {
+    const read = (): unknown => fromFile(content);
+    expect(read).toThrow('codified-text-notices.json: ');
+    expect(read).toThrow(fault);
+  });
+
+  it('is refused by name when it is missing', () => {
+    const missing = path.join(tmpdir(), 'no-such-dir', 'codified-text-notices.json');
+    expect(() => loadCodifiedTextNotices(missing)).toThrow(`cannot use the notice file ${missing}`);
   });
 });
 

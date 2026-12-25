@@ -643,7 +643,9 @@ every read names the authority it answers with:
   `title` and by the `chapter` in the provision's path, read when the service
   starts and never fetched. To update one, read the linked page and edit the
   file, `checkedOn` included; to retire one, delete its entry. A file that does
-  not parse stops the program instead of dropping the notices. Date-keyed reads
+  not parse, a `checkedOn` that is not a real day, a link that is not a complete
+  https address, or a chapter listed twice stops the program with a message that
+  names the file and the fault, instead of dropping the notices. Date-keyed reads
   (`historical`, `redline`, `diff`), `refs` text, exports and the web page's
   research packet do not show it. Deviation text itself is not stored, searched
   or shown.
