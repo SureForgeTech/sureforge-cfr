@@ -1,7 +1,8 @@
 import { normalizeTitledCitation, parseAgencyCitation } from './citations.js';
+import { splitCsv } from './csv.js';
 
 /**
- * Read the clause list out of a solicitation: plain text or Markdown.
+ * Read the clause list out of a solicitation: plain text, Markdown or CSV.
  *
  * Every step walks its input once, and the patterns that look at free text
  * only ever see a slice of {@link MAX_ENTRY_CHARS}, so a hostile file costs
@@ -30,7 +31,7 @@ export interface ListedDetails {
 export interface ListedClause {
   /** The clause number as Title 48 spells it, for example `52.204-21`. */
   readonly number: string;
-  /** 1-based line the number stands on. */
+  /** 1-based line (in CSV, the row) the number stands on. */
   readonly line: number;
   /** Set when the entry says FAR or DFARS and the number belongs to the other. */
   readonly conflict: string | null;
@@ -293,4 +294,14 @@ function readLine(
     const entry = position === 0 && startsEntry(line.slice(0, item.start));
     return { number: item.number, line: index + 1, conflict: item.conflict, readings, entry };
   });
+}
+
+/** Read CSV, with or without a header row. `line` is the row number, the header included. */
+export function parseClauseCsv(text: string): ListedClause[] {
+  const rows = splitCsv(text).map((row) => row.map((cell) => cleanLine(cell).trim()));
+  const header = rows[0] ?? [];
+  const columns = header.some((cell) => findNumbers(cell).length > 0)
+    ? NO_COLUMNS
+    : columnsOf(header);
+  return rows.flatMap((row, index) => readRow(row, columns, index + 1));
 }

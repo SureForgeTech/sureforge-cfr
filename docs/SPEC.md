@@ -16,7 +16,7 @@ A self-hosted **Code of Federal Regulations (CFR) data service ("Titan")** plus 
 Single npm package, one CLI (`cfr-free`) with subcommands (default: `mcp`):
 
 ```
-mcp  mcp install  vibe  update  diff  compare  redline  historical  search  get  refs  cite-check  doctor  serve  demo  export  verify  help  version
+mcp  mcp install  vibe  update  diff  compare  redline  historical  search  get  refs  cite-check  clauses  doctor  serve  demo  export  verify  help  version
 ```
 
 Signatures and one-line purposes live in `USAGE` (`src/cli.ts`); `help`
@@ -82,7 +82,17 @@ unique citations are checked (`summary.truncated` is true past that), and the CL
 any citation is missing, ambiguous or mismatched. `get`, `refs` and `cite-check` run the same
 startup readiness refresh as `search` when configured titles are missing or stale unless
 `CFR_AUTO_SYNC=0` (a failed refresh falls back to the existing rows);
-`--demo` reads the offline demo data. `cfr-free doctor [--json]` runs offline
+`--demo` reads the offline demo data. `cfr-free clauses <file>` (`--format table|csv|json`)
+checks the clause list of a solicitation (text, Markdown or CSV by its `.csv` name; PDF and
+Word are refused) against Title 48 in the local index. It never syncs or refreshes, so it
+makes no network request; the report carries the index date. A clause number is any
+`52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …). Each distinct entry
+gets one status: `match`, `date differs`, `title differs`, `not found` or `needs a person to
+look` (a deviation, a reserved section, an alternate or a date the indexed text does not
+print, or a FAR/DFARS name on the other's number). Titles are compared by their words, and
+dates by month and year, the alternate's date apart from the clause's. A difference is
+something to check, so the exit code is 0 for every completed report. Lists are not capped;
+a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and
 MCP client configuration, exiting 1 on an error check.
 `cfr-free export` filters `--title N`, `--part P` and `--citation C[,C...]`
@@ -99,7 +109,7 @@ src/
   terminal-logger.ts  the same log as plain text and one progress line, for a person at a terminal
   process-utils.ts    idempotent shutdown handling shared by serve/mcp
   version.ts          package-version resolution seam
-  commands/           per-subcommand entrypoints (cite-check, compare, diff,
+  commands/           per-subcommand entrypoints (cite-check, clauses, compare, diff,
                       doctor, export, get, historical, mcp, mcp-install,
                       redline, refs, search, serve, sync, verify, vibe,
                       vibe-ui, welcome)
@@ -111,8 +121,9 @@ src/
     changes.ts        sync change report: hash diff between syncs
     citations.ts      parse/normalize "38 CFR 4.125", "38 C.F.R. § 4.125", "§ 4.125", "4.125"
     cite-check.ts     offline CFR citation scanner (explicit, bare § and FAR/DFARS-named citations)
-    clause-list.ts    reads the clause list out of a solicitation (text, Markdown)
+    clause-list.ts    reads the clause list out of a solicitation (text, Markdown, CSV)
     clause-report.ts  compares a listed clause with the indexed one: one plain status each
+    csv.ts            CSV in and out; a cell that would run as a formula is written as text
     demo-data.ts      offline fixture store populated with core Title 38 provisions
     diff.ts           point-in-time diff (no local index): fetch two issue dates, hash per citation
     ecfr.ts           eCFR endpoints: dates, structure, full-title XML, section renderer, search

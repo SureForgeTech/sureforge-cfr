@@ -1,0 +1,216 @@
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { commandUsage, main, parseArgs } from '../src/cli.js';
+import { parseClauseCsv } from '../src/core/clause-list.js';
+import { csvRow, splitCsv } from '../src/core/csv.js';
+import { EXIT } from '../src/exit-codes.js';
+import { createTestLogger, makeSection, openTempStore } from './helpers.js';
+
+/** Made-up lists only. The index holds shortened copies of two clauses. */
+const clause = (citation: string, heading: string, date: string) =>
+  makeSection({
+    title: 48,
+    citation,
+    part: '52',
+    heading,
+    text: `As prescribed, insert the following clause:\n\n${heading.replace('.', '')} (${date})\n\n(a) Text.`,
+  });
+const temp = openTempStore({
+  sections: [
+    clause(
+      '52.204-21',
+      'Basic Safeguarding of Covered Contractor Information Systems.',
+      'NOV 2021',
+    ),
+    clause('52.204-7', 'System for Award Management.', 'NOV 2024'),
+  ],
+});
+temp.store.setMeta('title.48.issue_date', '2026-12-01');
+// Long past any staleness limit: a refresh would be due for every other command.
+temp.store.setMeta('title.48.synced_at', '2020-01-01T00:00:00.000Z');
+const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-clauses-'));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+afterAll(() => {
+  temp.cleanup();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function listFile(name: string, content: string | Buffer): string {
+  const file = path.join(dir, name);
+  writeFileSync(file, content);
+  return file;
+}
+
+async function run(args: readonly string[], indexPath = temp.indexPath) {
+  let out = '';
+  let err = '';
+  const code = await main(['clauses', ...args], {
+    out: (chunk) => (out += chunk),
+    err: (chunk) => (err += chunk),
+    env: { CFR_INDEX_PATH: indexPath, CFR_AUTO_SYNC: '1' },
+    logger: createTestLogger(),
+  });
+  return { code, out, err };
+}
+
+const LIST = [
+  '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)',
+  '52.204-7 System for Award Management (OCT 2018)',
+  '52.204-9001 =HYPERLINK("https://example.test","Gate Access") (JAN 2020)',
+].join('\n');
+
+describe('cfr-free clauses', () => {
+  it('makes no network call with a synced index, however old it is', async () => {
+    const fetchSpy = vi.fn(() => Promise.reject(new Error('network is blocked')));
+    vi.stubGlobal('fetch', fetchSpy);
+    const connect = vi.spyOn(net.Socket.prototype, 'connect').mockImplementation(() => {
+      throw new Error('network is blocked');
+    });
+    for (const format of ['table', 'csv', 'json']) {
+      const { code, err } = await run([listFile('list.txt', LIST), '--format', format]);
+      expect({ code, err }).toEqual({ code: EXIT.OK, err: '' });
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('prints a table with the index date, the notes, the links and what a difference means', async () => {
+    const { out } = await run([listFile('list.txt', LIST)]);
+    expect(out).toContain(
+      'Checked 3 clause(s) against Title 48, index date 2026-12-01: 1 match, 1 date differs, ' +
+        '0 title differs, 1 not found, 0 needs a person to look',
+    );
+    expect(out).toMatch(/^match +52\.204-21 +NOV 2021 +NOV 2021 +Basic Safeguarding/m);
+    expect(out).toMatch(/^date differs +52\.204-7 +OCT 2018 +NOV 2024 +System/m);
+    expect(out).toContain('https://www.ecfr.gov/current/title-48/section-52.204-7');
+    expect(out).toContain('something to check, not an error in the solicitation');
+  });
+
+  it('writes CSV with the index date on every row, and no cell that runs as a formula', async () => {
+    const { out } = await run([listFile('list.md', LIST), '--format=csv']);
+    const [header, ...rows] = splitCsv(out).filter((row) => row.length > 1);
+    expect(header?.slice(0, 3)).toEqual(['status', 'clause', 'listed_title']);
+    expect(header?.at(-1)).toBe('index_date');
+    expect(rows.map((row) => row.at(-1))).toEqual(['2026-12-01', '2026-12-01', '2026-12-01']);
+    expect(rows[2]?.[2]).toBe('\'=HYPERLINK("https://example.test","Gate Access")');
+  });
+
+  it('writes JSON with the same facts', async () => {
+    const { out } = await run([listFile('list.txt', LIST), '--format', 'json']);
+    expect(JSON.parse(out)).toMatchObject({
+      title: 48,
+      indexDate: '2026-12-01',
+      total: 3,
+      clauses: [{ status: 'match' }, { status: 'date differs' }, { status: 'not found' }],
+    });
+  });
+
+  it('reads CSV, and the UTF-16 text that Excel saves', async () => {
+    const csv = 'Clause,Title,Date\r\n52.204-7,System for Award Management,Nov-24\r\n';
+    const plain = await run([listFile('list.CSV', `\ufeff${csv}`), '--format', 'json']);
+    expect(JSON.parse(plain.out)).toMatchObject({ total: 1, counts: { match: 1 } });
+    const utf16 = Buffer.from(`\ufeff${csv.replaceAll(',', '\t')}`, 'utf16le');
+    const wide = await run([listFile('excel.csv', utf16), '--format', 'json']);
+    expect(JSON.parse(wide.out)).toMatchObject({ total: 1, counts: { match: 1 } });
+  });
+
+  it('refuses a file it cannot read in full, and says why', async () => {
+    const cases = [
+      [listFile('a.pdf', '%PDF-1.7\n52.204-21'), 'PDF and Word files are not supported'],
+      [listFile('a.docx', Buffer.from('PK\u0003\u0004\0\0 52.204-21')), 'PDF and Word files'],
+      [listFile('big.txt', Buffer.alloc(5 * 1024 * 1024 + 1, 'a')), 'over 5 MB'],
+      [listFile('none.txt', 'Section I. Nothing listed.'), 'no clause number'],
+      [path.join(dir, 'absent.txt'), 'is not a file'],
+      [dir, 'is not a file'],
+    ] as const;
+    for (const [file, message] of cases) {
+      const { code, out, err } = await run([file]);
+      expect({ code, out }).toEqual({ code: EXIT.USAGE, out: '' });
+      expect(err).toContain(message);
+    }
+  });
+
+  it('asks for the index instead of fetching one', async () => {
+    const file = listFile('list.txt', LIST);
+    const absent = path.join(dir, 'no-index.sqlite');
+    const none = await run([file], absent);
+    expect(none.code).toBe(EXIT.INDEX_UNAVAILABLE);
+    expect(none.err).toContain('cfr-free update --title 48');
+    expect(existsSync(absent)).toBe(false);
+
+    const other = openTempStore();
+    try {
+      const without48 = await run([file], other.indexPath);
+      expect(without48.code).toBe(EXIT.INDEX_UNAVAILABLE);
+      expect(without48.err).toContain('Title 48 (FAR and DFARS) is not in the local index');
+    } finally {
+      other.cleanup();
+    }
+  });
+
+  it('parses its arguments, and its help names what it does not read', () => {
+    expect(parseArgs(['clauses', 'a.csv'])).toEqual({
+      command: 'clauses',
+      filePath: 'a.csv',
+      format: 'table',
+    });
+    expect(() => parseArgs(['clauses'])).toThrow(/requires one file/);
+    expect(() => parseArgs(['clauses', 'a', 'b'])).toThrow(/requires one file/);
+    expect(() => parseArgs(['clauses', 'a', '--format', 'xml'])).toThrow(/table, csv or json/);
+    expect(() => parseArgs(['clauses', 'a', '--format'])).toThrow(/table, csv or json/);
+    expect(() => parseArgs(['clauses', 'a', '--json'])).toThrow(/unknown option/);
+    expect(commandUsage('clauses')).toContain('not PDF or Word');
+  });
+});
+
+describe('CSV in and out', () => {
+  it('splits quoted cells, doubled quotes, line breaks and empty cells', () => {
+    expect(splitCsv('a,"b, ""c""\nd",\r\n,e')).toEqual([
+      ['a', 'b, "c"\nd', ''],
+      ['', 'e'],
+    ]);
+    expect(splitCsv('a;b\n"c;1";d')).toEqual([
+      ['a', 'b'],
+      ['c;1', 'd'],
+    ]);
+    expect(splitCsv('a,"never closed\nb')).toEqual([['a', 'never closed\nb']]);
+  });
+
+  it.each(['=1+1', '+1', '-1', '@SUM(A1)', ' =1', '\t=1'])('defuses %j', (cell) => {
+    expect(splitCsv(csvRow([cell, 'x']))[0]).toEqual([`'${cell}`, 'x']);
+  });
+
+  it('reads a list with or without a header, and loses no number', () => {
+    const read = (text: string) =>
+      parseClauseCsv(text).map(({ number, readings }) => [number, readings[0]?.title]);
+    expect(read('No.,Clause title,Alt\n1,x,\nFAR 52.204-7,"System\nfor Award",I')).toEqual([
+      ['52.204-7', 'System for Award'],
+    ]);
+    expect(read('52.204-7;NOV 2024;System for Award\n')).toEqual([
+      ['52.204-7', 'System for Award'],
+    ]);
+    expect(read('52.204-7,"Unclosed 52.204-21 (NOV 2021)\n52.204-25')).toEqual([
+      ['52.204-7', expect.stringContaining('Unclosed')],
+      ['52.204-21', ''],
+      ['52.204-25', ''],
+    ]);
+  });
+
+  it.each(['"', '""', ',', '","', '\n', '"a', '52.204-21,', '52.204-21\n', ';\t'])(
+    'reads 200,000 characters of %j in linear time',
+    (unit) => {
+      const text = unit.repeat(Math.ceil(200_000 / unit.length)).slice(0, 200_000);
+      const started = performance.now();
+      parseClauseCsv(text);
+      parseClauseCsv(`52.204-21,${text}`);
+      expect(performance.now() - started).toBeLessThan(10_000);
+    },
+  );
+});

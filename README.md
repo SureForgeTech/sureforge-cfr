@@ -93,7 +93,8 @@ Next: [connect an AI app](#use-with-claude-mcp), or follow
 - **Reading and citation checks:** `cfr-free get` reads one provision
   directly, `cfr-free refs` shows outgoing, cross-title, incoming and
   statutory citation links, `cfr-free cite-check` verifies citations in text
-  or a file against the local index, and `cfr-free doctor` runs offline
+  or a file against the local index, `cfr-free clauses` checks the clause list
+  of a solicitation, and `cfr-free doctor` runs offline
   readiness checks for Node, the index and MCP client configuration.
   `get`, `refs` and `cite-check` run the same startup readiness refresh as
   `search` when a configured title is missing or stale; with an already-populated
@@ -353,6 +354,24 @@ cfr-free cite-check notes.md
 cfr-free cite-check --text "See 38 CFR 4.130 and 28 CFR 16.3."
 cfr-free cite-check notes.md --json --title 38
 ```
+
+`cfr-free clauses` reads the FAR, DFARS and other agency clauses listed in a solicitation and checks each one
+against Title 48 in the local index:
+
+```bash
+cfr-free clauses section-i.txt
+cfr-free clauses clause-list.csv --format csv > checked.csv
+cfr-free clauses clause-list.md --format json
+```
+
+The file is read on your computer and goes nowhere: the command makes no network request, not even to refresh
+an old index. It reads plain text, Markdown and CSV. PDF and Word files are not supported, so save the list as
+text first. For each clause you get the listed title and date, the indexed heading and the date printed in the
+indexed clause, any alternate, a link, and one status: `match`, `date differs`, `title differs`, `not found` or
+`needs a person to look`. A difference is something to check, not an error in the solicitation: an older date
+or a deviation can be intentional, and a local clause is not in the CFR. Every report carries the index date,
+and a list is never cut short (a file over 5 MB is refused). The exit code is 0 whatever the statuses are, 2
+when the file cannot be read or lists no clause, and 3 when Title 48 is not indexed.
 
 `cfr-free doctor` runs offline readiness checks — Node.js version (at least
 22.16), index open/integrity, index file permissions, and MCP client
@@ -722,8 +741,8 @@ eCFR API ──sync──▶ SQLite (sections + FTS5 + structure meta)
 - `src/titan/` — HTTP JSON API
 - `src/commands/` — one entrypoint per subcommand: `mcp`, `mcp install`,
   `update`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
-  `refs`, `cite-check`, `doctor`, `serve`, `export`, `verify`, and the
-  `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
+  `refs`, `cite-check`, `clauses`, `doctor`, `serve`, `export`, `verify`,
+  and the `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
 - `docs/SPEC.md` — the design authority
 
 Sync is atomic: the title's slice of the index is replaced inside one
