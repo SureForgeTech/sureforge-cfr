@@ -20,7 +20,7 @@ const SECTION_SIGN_RE = new RegExp(
 );
 
 /** The agency name a contractor writes, in CAPS: `so far 4.5 percent` is prose. */
-const AGENCY_NAME_RE = /(?:\((FAR|DFARS)\)|\b(FAR|DFARS))\s+/g;
+const AGENCY_NAME_RE = /(?:\((FAR|DFARS)\)|\b(FAR|DFARS))(?:\s+|(?=:))/g;
 const AGENCY_CLAUSE_RE = /(?:clauses?|provisions?)\s+/iy;
 const AGENCY_SIGN_RE = /§§?\s*/y;
 const AGENCY_PAREN_RE = /\s*\((?!(?:FAR|DFARS)\))[^()]*\)/y;
@@ -38,8 +38,19 @@ const CONTINUATION_WINDOW = 200;
 const AGENCY_ENUMERATOR = String.raw`(?:\([a-z0-9]{1,2}\)\s*|(?:\d{1,2}|[a-z])\.\s+)`;
 /** Where a list may pick up its next number: a line start, or a list separator. */
 const AGENCY_ANCHOR_RE = new RegExp(
-  String.raw`\n\s*(?:[-*•]\s*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\band\b|\bor\b)\s*(?:${AGENCY_ENUMERATOR})?`,
+  String.raw`\n\s*(?:[-*•|]\s*|${AGENCY_ENUMERATOR})*|(?:,|;|&|\/|\and\b|\bor\b)\s*(?:${AGENCY_ENUMERATOR})?`,
   'gi',
+);
+/** One heading word, with the indentation that may stand before it. */
+const AGENCY_HEADING_WORD = String.raw`[ \t]{0,8}(?:required|clauses|clause|provisions|provision)\b`;
+/**
+ * The layout between a name that heads a list and its first number: `FAR Clauses:` then `1. `.
+ * The words repeat, so the branches stand for one, two and three of them; no group repeats
+ * another group, which is what `security/detect-unsafe-regex` asks a pattern to do.
+ */
+const AGENCY_HEADING_RE = new RegExp(
+  String.raw`^(?:${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}|${AGENCY_HEADING_WORD}${AGENCY_HEADING_WORD}|${AGENCY_HEADING_WORD}|)[ \t]{0,8}:?[ \t]{0,8}\r?\n\s{0,20}(?:[-*•|][ \t]{0,8}|(?:\d{1,2}|[a-z])\.[ \t]{1,8}|)(?=\d{1,4}\.\d)`,
+  'i',
 );
 /** The names that end a list before its next number; a name is read in capitals. */
 const AGENCY_STOPPER_RE = /\b(?:FAR|DFARS)\b|§§?\s*\d/;
@@ -276,8 +287,23 @@ function readContinuedItem(text: string, name: string, lastEnd: number): AgencyN
   return null;
 }
 
+/** The first number of a list whose heading hides it: it is hyphenated and in the name's parts. */
+function readHeadedItem(text: string, name: string, nameEnd: number): AgencyNum | null {
+  const layout = AGENCY_HEADING_RE.exec(text.slice(nameEnd, nameEnd + CONTINUATION_WINDOW));
+  if (layout === null) return null;
+  const item = readAgencyItem(text, nameEnd + layout[0].length, true, false);
+  if (item === null || !item.number.includes('-')) return null;
+  const parsed = parseAgencyCitation(`${name} ${item.number}`);
+  return parsed === null || parsed.kind === 'mismatch' ? null : item;
+}
+
 /** The items of the list one name owns, and where its first number ends. */
-function collectAgencyList(text: string, name: string, pos: number): [PositionedItem[], number] {
+function collectAgencyList(
+  text: string,
+  name: string,
+  pos: number,
+  headed: AgencyNum | null,
+): [PositionedItem[], number] {
   const matches: PositionedItem[] = [];
   let end = -1;
   let lastEnd = -1;
@@ -290,7 +316,7 @@ function collectAgencyList(text: string, name: string, pos: number): [Positioned
     soft = item.soft;
   };
   for (;;) {
-    const direct = readAgencyItem(text, pos, end < 0, soft);
+    const direct = end < 0 && headed !== null ? headed : readAgencyItem(text, pos, end < 0, soft);
     // A title ends the list where the direct read stops; the list may reach the next number.
     const item = direct ?? readContinuedItem(text, name, lastEnd);
     if (item === null) break;
@@ -322,7 +348,14 @@ function collectAgencyCitations(text: string): {
     AGENCY_SIGN_RE.lastIndex = pos;
     const sign = AGENCY_SIGN_RE.exec(text);
     if (sign !== null) pos = sign.index + sign[0].length;
-    const [list, end] = collectAgencyList(text, name, pos);
+    const nameEnd = nameMatch.index + nameMatch[0].trimEnd().length;
+    // Only a name that starts its line heads a list.
+    const startsLine = /(?:^|\n)[ \t]{0,8}$/.test(
+      text.slice(Math.max(0, nameMatch.index - 9), nameMatch.index),
+    );
+    const headed = startsLine ? readHeadedItem(text, name, nameEnd) : null;
+    if (headed === null && text.charAt(nameEnd) === ':') continue;
+    const [list, end] = collectAgencyList(text, name, pos, headed);
     if (end < 0) continue;
     for (const item of list) matches.push(item);
     // A name with a sign covers the sign alone: what follows it is its own.
