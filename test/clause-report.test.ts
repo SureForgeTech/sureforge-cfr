@@ -34,6 +34,11 @@ ${section(
   '<P>As prescribed, insert the following clause:</P><HD1>Small Business Subcontracting Plan (SEP 2023)</HD1><P>(a) Text.</P><P><I>Alternate I</I> (NOV 2016). As prescribed, substitute.</P><P><I>Alternate II</I> (NOV 2016). As prescribed, substitute.</P><P><I>Alternate VII.</I> As prescribed, substitute.</P>',
 )}
 ${section('52.204-5', '[Reserved]', '<P>[Reserved]</P>')}
+${section(
+  '52.232-20',
+  'Limitation of Cost.',
+  '<P>As prescribed, insert this clause:</P><P>Funds available on this order as of June 12, 2024.</P>',
+)}
 ${section('52.252-2', 'Clauses Incorporated by Reference.', '<P>As prescribed, insert this clause.</P><P>(a) Text only (FEB 1998)</P>')}
 </DIV5></DIV3></DIV1></ECFR>`;
 
@@ -130,6 +135,8 @@ describe('one status for each listed clause', () => {
     ['52.204-7 Alternate III', 'prints no Alternate III'],
     ['52.204-5 Women-Owned Business (OCT 2014)', 'the indexed section is reserved'],
     ['52.252-2 Clauses Incorporated by Reference (FEB 1998)', 'no date could be read'],
+    ['52.232-20 Limitation of Cost (OCT 2010)', 'no date could be read in the indexed clause'],
+    ['52.232-20 Limitation of Cost (JUN 2024)', 'no date could be read in the indexed clause'],
   ])('needs a person to look: %s', (list, note) => {
     const row = only(list);
     expect(row.status).toBe('needs a person to look');
