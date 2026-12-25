@@ -71,7 +71,7 @@
    * it reveals the banner.
    */
   const DEMO_NOTICE_TEXT =
-    'Demo mode: this server is serving abbreviated demo excerpts of Title 38 provisions, not the complete regulatory text. Verify any quotation against the current eCFR before relying on it.';
+    'Demo mode: this server is serving curated demo excerpts — Title 38 veterans’ benefits provisions and a small set of contractor provisions from Titles 32 and 48 — not the complete regulatory text. Verify any quotation against the current eCFR before relying on it.';
   // Incremented on every navigation; a response may only mutate the DOM
   // while the generation it captured is still current.
   let routeGeneration = 0;
