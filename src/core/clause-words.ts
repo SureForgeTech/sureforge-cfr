@@ -125,17 +125,28 @@ function takeAlternates(text: string): { text: string; alternates: ListedAlterna
   return { text: kept + text.slice(from), alternates };
 }
 
-/** Take out the clause's own date. A second date that differs is unread. */
+/** What stands before a date that a list gives for an alternate it does not name. */
+const NAMELESS_ALTERNATE_RE = /\balternate dated\s*$/i;
+
+/**
+ * Take out the clause's own date. A second date that differs is unread, and so
+ * is the date of an alternate that has no name: it is never the clause's own.
+ */
 function takeDates(text: string): { text: string; date: ClauseDate | null; unread: string[] } {
-  const dates = findDates(text);
-  const own = dates[0]?.date ?? null;
-  const others = dates.filter(({ date }) => own !== null && !sameDate(date, own));
-  const kept = dates.map(({ start }, at) => text.slice(dates[at - 1]?.end ?? 0, start) + TAKEN);
-  return {
-    text: kept.join('') + text.slice(dates.at(-1)?.end ?? 0),
-    date: own,
-    unread: others.map(({ date }) => formatClauseDate(date)),
-  };
+  let kept = '';
+  let from = 0;
+  let own: ClauseDate | null = null;
+  const unread: string[] = [];
+  for (const { date, start, end } of findDates(text)) {
+    const before = text.slice(from, start);
+    const nameless = NAMELESS_ALTERNATE_RE.test(before);
+    if (nameless) unread.push(`alternate dated ${formatClauseDate(date)}`);
+    else if (own === null) own = date;
+    else if (!sameDate(date, own)) unread.push(formatClauseDate(date));
+    kept += (nameless ? before.replace(NAMELESS_ALTERNATE_RE, '') : before) + TAKEN;
+    from = end;
+  }
+  return { text: kept + text.slice(from), date: own, unread };
 }
 
 /** `deviation`, and the number one goes by. `Authorized Deviations` is a clause title. */
