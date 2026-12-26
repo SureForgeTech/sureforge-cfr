@@ -1024,7 +1024,7 @@ components:
         demo:
           {
             type: boolean,
-            description: 'True when the text behind this response is demo material (`serve --demo`): abbreviated curated excerpts, not complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+            description: 'True when the text behind this response is demo material (`serve --demo`): curated excerpts, some complete provisions and some abbreviated. Always present — false on a live index — so a client never treats an absent field as the signal.',
           }
         matchedTerms:
           type: array
@@ -1283,7 +1283,7 @@ components:
         demo:
           {
             type: boolean,
-            description: 'True when this provision text is demo material (`serve --demo`): an abbreviated curated excerpt, not the complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+            description: 'True when this provision text is demo material (`serve --demo`): curated excerpts, some complete provisions and some abbreviated. Always present — false on a live index — so a client never treats an absent field as the signal.',
           }
       additionalProperties: false
     BrowseResult:

@@ -10,8 +10,8 @@ import { CFRService } from '../src/core/service.js';
 import { browseSectionCitations } from './helpers.js';
 
 /**
- * The sha256 of every contractor excerpt's stored text, with the source it
- * was fetched from.
+ * The sha256 of every contractor excerpt's TEXT AS FETCHED, with the source
+ * it was fetched from.
  *
  * The text was fetched on 2026-12-25 from the eCFR's own service and read
  * with this repository's XML parser (src/core/xml.ts), which is the reading
@@ -21,9 +21,14 @@ import { browseSectionCitations } from './helpers.js';
  *   https://www.ecfr.gov/api/versioner/v1/full/2026-12-22/title-32.xml
  *
  * 2026-12-22 is the eCFR "up to date as of" date for both titles — the
- * date the text is of, and the date the demo records for it. The digest
- * pins the stored text to that fetch: a reworded, reflowed or truncated
- * excerpt fails here, offline.
+ * date the text is of, and the date the demo records for it.
+ *
+ * The digest covers the fetched text: the stored text is the demo's own
+ * citation line (its first line) followed by the eCFR's text, and the
+ * digest is taken over the part that is the eCFR's. So each constant is
+ * the digest a fresh fetch and parse of the same date reproduces — it is
+ * not the digest of a string this repository wrote — and a reworded,
+ * reflowed or truncated excerpt fails here, offline.
  */
 const CONTRACTOR_SOURCES: readonly {
   readonly citation: string;
@@ -33,31 +38,50 @@ const CONTRACTOR_SOURCES: readonly {
   {
     citation: '52.204-21',
     title: 48,
-    sha256: '7008296c140bb2702e80aa67d750bbceeaf53619944f63a9ebb847592495c4de',
+    sha256: '6faabad1680faaab0cde9f2d06c73ca0258c64dcce3c4156cef82adbfbda957f',
   },
   {
     citation: '252.204-7012',
     title: 48,
-    sha256: '3606bb1ccd31d8d9e824df0fa206841afd81cfdd8b9ea7ecc46e86ef456f797a',
+    sha256: '5f7258a973266587c50abc06cede8a45bd07ffbddc1750f2e9722c048400db7c',
   },
   {
     citation: '170.1',
     title: 32,
-    sha256: 'f0d03ed9f114892752b0ba717f9d217fa9c55df1c82588e3374be3025a75eaf6',
+    sha256: '4262d70cd031b7cd44d93f7d19e8e55e5e8b208653aa56944ef94d3d10a069c1',
   },
   {
     citation: '170.3',
     title: 32,
-    sha256: '11340ea3ad87c4ea02b371964b5ebed1282323961ec0a4ab097f849a05668d21',
+    sha256: 'fe850bb1073b58456bea67f3fe18b94112197f1daf83bf1797caa5665e7f8add',
   },
   {
     citation: '170.23',
     title: 32,
-    sha256: '3796fdfc3c5aa7044e6f3c53d127e082f866c73a3f1204084a736d0e33febc1b',
+    sha256: '77b0eaffc74463c0276a2e5e73e1981b570cf5078adb54efb6bed2970afc9697',
   },
 ];
 
 const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
+
+/**
+ * The text as fetched: the stored text without the demo's own citation line
+ * (its first line), which is the demo's and not the eCFR's.
+ */
+const fetchedText = (text: string): string => {
+  const marker = text.indexOf('\n\n');
+  return marker === -1 ? '' : text.slice(marker + 2);
+};
+
+/**
+ * The demo's citation line: the citation and the heading, with the number
+ * written once even where the stored heading keeps it (the FAR and DFARS
+ * headings).
+ */
+const citationLine = (citation: string, heading: string): string => {
+  const title = heading.startsWith(`${citation} `) ? heading.slice(citation.length + 1) : heading;
+  return `§ ${citation} ${title}`;
+};
 
 describe('the contractor demo excerpts', () => {
   it('holds the contractor provisions of Titles 32 and 48 beside the Title 38 ones', () => {
@@ -84,13 +108,19 @@ describe('the contractor demo excerpts', () => {
     try {
       const clause = service.getSection('52.204-21');
       expect(clause.title).toBe(48);
-      expect(clause.heading).toContain('Basic Safeguarding');
+      // The FAR and DFARS headings keep their number, exactly as a live
+      // sync stores them (the parser drops only a "§ <citation>" prefix).
+      expect(clause.heading).toBe(
+        '52.204-21 Basic Safeguarding of Covered Contractor Information Systems.',
+      );
       expect(clause.issueDate).toBe(DEMO_CONTRACTOR_ISSUE_DATE);
       expect(clause.demo).toBe(true);
 
       const dfars = service.getSection('252.204-7012');
       expect(dfars.title).toBe(48);
-      expect(dfars.heading).toContain('Cyber Incident Reporting');
+      expect(dfars.heading).toBe(
+        '252.204-7012 Safeguarding Covered Defense Information and Cyber Incident Reporting.',
+      );
       expect(dfars.issueDate).toBe(DEMO_CONTRACTOR_ISSUE_DATE);
 
       const cmmc = service.getSection('170.23');
@@ -129,7 +159,12 @@ describe('the contractor demo excerpts', () => {
       for (const source of CONTRACTOR_SOURCES) {
         const row = store.getSection(source.citation, 'section', source.title);
         expect(row, `${source.title} CFR ${source.citation} must be in the demo`).not.toBeNull();
-        expect(digest(row?.text ?? '')).toBe(source.sha256);
+        // The demo's own citation line is the demo's; the text under it is
+        // the eCFR's, and the digest is the one a fresh fetch reproduces.
+        expect(row?.text.slice(0, row.text.indexOf('\n\n'))).toBe(
+          citationLine(source.citation, row?.heading ?? ''),
+        );
+        expect(digest(fetchedText(row?.text ?? ''))).toBe(source.sha256);
       }
       // The digests cover every contractor excerpt, so a new one cannot slip
       // in without one.

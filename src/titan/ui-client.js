@@ -71,7 +71,7 @@
    * it reveals the banner.
    */
   const DEMO_NOTICE_TEXT =
-    'Demo mode: this server is serving curated demo excerpts — Title 38 veterans’ benefits provisions and a small set of contractor provisions from Titles 32 and 48 — not the complete regulatory text. Verify any quotation against the current eCFR before relying on it.';
+    'Demo mode: this server is serving curated demo excerpts — Title 38 veterans’ benefits provisions and a small set of contractor provisions from Titles 32 and 48. Some of these excerpts are complete provisions and some are abbreviated. Verify any quotation against the current eCFR before relying on it.';
   // Incremented on every navigation; a response may only mutate the DOM
   // while the generation it captured is still current.
   let routeGeneration = 0;
@@ -1407,7 +1407,7 @@
     // like sourced verbatim text.
     if (section.demo === true) {
       lines.push(
-        'NOTE: DEMO MATERIAL — this is an abbreviated demo excerpt, not the complete provision text; verify against the current eCFR before relying on this citation.',
+        'NOTE: DEMO MATERIAL — this is a curated demo excerpt; some demo excerpts are complete provisions and some are abbreviated; verify against the current eCFR before relying on this citation.',
       );
     }
     const body = String(section.text);
@@ -2139,7 +2139,7 @@
       })
     ) {
       lines.push(
-        '> Warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR.',
+        '> Warning: demo material — curated excerpts, some complete provisions and some abbreviated; verify against the current eCFR.',
       );
       lines.push('');
     }

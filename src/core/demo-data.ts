@@ -145,7 +145,7 @@ export const DEMO_SECTIONS: readonly RawSection[] = [
 /**
  * The CONTRACTOR excerpts: real public text, fetched from the eCFR on
  * 2026-12-25 and read with this repository's own XML parser
- * (`src/core/xml.ts`), so every word is the eCFR's own and the reading is
+ * (`src/core/xml.ts`), so every word is the eCFR's own and the text is
  * the one a live `cfr-free update` stores:
  *
  *   https://www.ecfr.gov/api/versioner/v1/full/2026-12-22/title-48.xml
@@ -156,6 +156,12 @@ export const DEMO_SECTIONS: readonly RawSection[] = [
  * The citation line above each body is the demo's own citation line, the
  * same shape as the Title 38 excerpts above; the body under it is the
  * eCFR's text of the whole provision, unabridged and unedited.
+ *
+ * The headings are stored as a live sync stores them: the parser drops only
+ * a `§ <citation>` prefix, and the FAR and DFARS headings carry no `§`,
+ * so those two keep their number ("52.204-21 Basic Safeguarding …"). The
+ * rows carry no part-level authority notes — the Title 38 rows carry none
+ * either — so a demo read answers `statutoryAuthority: []`.
  */
 const FAR_CLAUSE_52_204_21 =
   '§ 52.204-21 Basic Safeguarding of Covered Contractor Information Systems.\n\n' +
@@ -288,7 +294,7 @@ export const DEMO_CONTRACTOR_SECTIONS: readonly RawSection[] = [
     title: 48,
     citation: '52.204-21',
     kind: 'section',
-    heading: 'Basic Safeguarding of Covered Contractor Information Systems.',
+    heading: '52.204-21 Basic Safeguarding of Covered Contractor Information Systems.',
     chapter: '1',
     subchapter: null,
     part: '52',
@@ -302,7 +308,7 @@ export const DEMO_CONTRACTOR_SECTIONS: readonly RawSection[] = [
     title: 48,
     citation: '252.204-7012',
     kind: 'section',
-    heading: 'Safeguarding Covered Defense Information and Cyber Incident Reporting.',
+    heading: '252.204-7012 Safeguarding Covered Defense Information and Cyber Incident Reporting.',
     chapter: '2',
     subchapter: null,
     part: '252',
@@ -385,9 +391,15 @@ const demoSectionNodes = (
 ): readonly StructureNode[] =>
   sections
     .filter((section) => section.part === part && section.subpart === subpart)
-    .map((section) =>
-      demoNode('section', section.citation, `§ ${section.citation} ${section.heading} (demo)`),
-    );
+    .map((section) => {
+      // The label is the eCFR's own display form, `§ <citation> <heading>`,
+      // with the citation written once even where the stored heading keeps
+      // its number (the FAR and DFARS headings).
+      const heading = section.heading.startsWith(`${section.citation} `)
+        ? section.heading
+        : `${section.citation} ${section.heading}`;
+      return demoNode('section', section.citation, `§ ${heading} (demo)`);
+    });
 
 /**
  * The Title 38 demo tree, derived from the demo provisions' own paths and
