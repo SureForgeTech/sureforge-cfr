@@ -429,19 +429,25 @@ seen but not compared: a statute in brackets.
 - a **clause line**: one clause number with the words and the date that belong to it, such as
   `52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)`; the title may wrap onto the
   next line.
-- a **table row read as it was written**: a row of a table whose header names no column the reader has to
-  interpret, so every cell is read exactly as it stands. A table row with no header row is read as a clause line.
+- a **table row read as it was written**: a row of a table whose every column header is on a short list of
+  harmless headers — number, title, date and their close spellings — so every cell is read exactly as it stands.
+  A table row with no header row is read as a clause line when every cell of it is the number, the title or the
+  date.
 
 Anything else is `needs a person to look`, and the note says why: a sign beside or after the number (`[ ]`, `☐`,
-`X`), a table column the reader had to interpret (the header it guessed from is quoted), a heading over the
-clause, a second clause on the line, a deviation, an alternate the indexed text does not print, or words that were
-not read.
+`X`), a table column the reader does not know (the header is quoted), a cell of a table without a header row that
+is neither the number, the title nor the date, a heading over the clause, a second clause on the line, a deviation,
+an alternate the indexed text does not print, or words that were not read.
+
+The reader does not look for words that signal trouble. A clause is called a match only when everything that can
+qualify it is understood: the line above it, the columns of its table, and its own words.
 
 Every other line is either plainly neutral (a page number, a bare section heading, a table's header or rule,
 `(End of clause)`) or listed at the end as a line that was not read. Look at those: a sentence further up or down
-can change a clause that says `match`. A heading that says it is about deviations, or about tailored, waived or
-deleted clauses, is held against every clause under it, but it is found by such words and one that puts it
-differently is only listed.
+can change a clause that says `match`. A line the reader did not understand, and that is not a neutral heading, is
+held against every clause under it, until a neutral heading comes. The neutral headings are a short, exact list —
+`clauses`, `provisions`, `contract clauses`, `applicable clauses`, `attachments`, `the following clauses are
+incorporated by reference` and the like — and `docs/SPEC.md` §3 writes them down in full.
 
 Every report carries the index date, and a list is never cut short (a file over 5 MB is refused). The exit code
 is 0 whatever the statuses are, 2 when the file cannot be read or lists no clause, and 3 when Title 48 is not
