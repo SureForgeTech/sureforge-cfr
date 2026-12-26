@@ -18,6 +18,8 @@
 | Clause | Case name | Docket number | Forum | Decision date | Official copy on www.gao.gov | Link opened by a person |
 | ------ | --------- | ------------- | ----- | ------------- | ---------------------------- | ----------------------- |
 
+Every row carries the forum label `GAO bid protest decision`.
+
 No decision is confirmed in this version of the list. The table has no rows
 because no GAO page could be read from the environment this run was made in:
 no decision's own text was read, so no clause number was seen in it. Nothing
