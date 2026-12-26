@@ -39,7 +39,7 @@ Design choices that keep the attack surface small:
   `CFR_HOST=0.0.0.0` and `CFR_ALLOW_REMOTE=1` intentionally: the published
   port is the explicit exposure gate — a loopback bind inside the container
   would make that port unreachable. The documented default publishes on
-  loopback (`-p 127.0.0.1:8787:8787`, as in the README and in
+  loopback (`-p 127.0.0.1:8787:8787`, as in the README, the release notes and
   `docker-compose.yml`); publishing on every interface (`-p 8787:8787`) is
   the opt-in, and the unauthenticated API then needs your own auth in front.
   `/metrics` and `/health` are unauthenticated by design; coarse 429 rate
