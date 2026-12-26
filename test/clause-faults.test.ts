@@ -124,9 +124,11 @@ describe('fault 5: a long line of colons', () => {
     };
     const small = time(10_000);
     const large = time(40_000);
-    // Four times the size may not cost four times the time; a quadratic scan
-    // would cost sixteen times as much.
-    expect(large).toBeLessThan(Math.max(small * 3, 250));
+    // Four times the size may not cost much more than four times the time; a
+    // quadratic scan would cost sixteen times as much. The bound is loose
+    // because a shared runner with coverage on is slow, and the reader is
+    // linear: 40,000 characters of colons take two milliseconds here.
+    expect(large).toBeLessThan(Math.max(small * 5, 250));
   });
 
   it('reads the other patterns of the reader the same way', () => {
@@ -159,12 +161,12 @@ describe('fault 5: a long line of colons', () => {
       };
       const small = time(10_000);
       const large = time(40_000);
-      expect({ unit, large, bound: Math.max(small * 3, 250) }).toEqual({
+      expect({ unit, large, bound: Math.max(small * 5, 250) }).toEqual({
         unit,
         large: expect.any(Number),
         bound: expect.any(Number),
       });
-      expect(large).toBeLessThan(Math.max(small * 3, 250));
+      expect(large).toBeLessThan(Math.max(small * 5, 250));
     }
   });
 });
