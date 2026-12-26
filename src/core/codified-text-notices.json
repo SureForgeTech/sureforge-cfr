@@ -1,0 +1,28 @@
+{
+  "notices": [
+    {
+      "title": 48,
+      "chapter": "1",
+      "text": "This is the codified CFR version of the FAR. An agency deviation may apply; the solicitation and the contracting officer control.",
+      "checkedOn": "2026-12-24",
+      "links": [
+        {
+          "label": "FAR Part Deviation Guidance",
+          "url": "https://www.acquisition.gov/far-overhaul/far-part-deviation-guide"
+        }
+      ]
+    },
+    {
+      "title": 48,
+      "chapter": "2",
+      "text": "This is the codified CFR version of the DFARS. An agency deviation may apply; the solicitation and the contracting officer control.",
+      "checkedOn": "2026-12-24",
+      "links": [
+        {
+          "label": "DFARS Revolutionary FAR Overhaul Class Deviations",
+          "url": "https://www.acq.osd.mil/dpap/dars/dfars_far_overhaul_class_deviations.html"
+        }
+      ]
+    }
+  ]
+}

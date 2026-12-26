@@ -7,6 +7,12 @@ import {
   upstreamCitation,
 } from './citations.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
+import {
+  codifiedTextNoticeFor,
+  loadCodifiedTextNotices,
+  type CodifiedTextNotice,
+  type CodifiedTextRule,
+} from './codified-text.js';
 import { extractCrossTitleReferences, extractReferences } from './references.js';
 import { verifyCitationsInStore, type CitationVerificationReport } from './cite-check.js';
 import { statutoryAuthorityFor, type StatutoryAuthority } from './statutory.js';
@@ -145,6 +151,8 @@ export interface PresentedHit extends SearchHit {
   /** Part title from the index's structure tree, without the "Part N—" prefix;
    * null when the hit has no part, the part has no title, or the map is empty. */
   readonly partTitle: string | null;
+  /** Present when an agency deviation may replace this text; see `codified-text.ts`. */
+  readonly codifiedTextNotice?: CodifiedTextNotice;
 }
 
 export interface SearchResponse {
@@ -355,6 +363,8 @@ export interface SectionDetail {
   readonly indexStale: boolean;
   /** Warning to surface when the index is stale; null otherwise. */
   readonly notice: string | null;
+  /** Present when an agency deviation may replace this text; see `codified-text.ts`. */
+  readonly codifiedTextNotice?: CodifiedTextNotice;
   /**
    * True when this provision's text is DEMO material (`serve --demo`):
    * curated excerpts, some complete provisions and some abbreviated.
@@ -793,6 +803,7 @@ export class CFRService {
   /** The authority the freshness/status surface describes. */
   private readonly statusTitle: number;
   private readonly expectedTitles: (() => readonly number[]) | undefined;
+  private readonly codifiedTextNotices: readonly CodifiedTextRule[];
   /**
    * True when this service serves the curated demo store (`serve --demo`).
    * Public because the HTTP layer serves the demo browser shell from it —
@@ -823,6 +834,8 @@ export class CFRService {
       readonly demo?: boolean;
       /** The titles the index should hold, asked at each use: another process may change them. */
       readonly expectedTitles?: () => readonly number[];
+      /** Default: the checked-in `codified-text-notices.json`. */
+      readonly codifiedTextNotices?: readonly CodifiedTextRule[];
     } = {},
   ) {
     this.store = store;
@@ -836,6 +849,7 @@ export class CFRService {
     // finding F3).
     this.statusTitle = options.statusTitle ?? DEFAULT_TITLE;
     this.expectedTitles = options.expectedTitles;
+    this.codifiedTextNotices = options.codifiedTextNotices ?? loadCodifiedTextNotices();
     // `serve --demo` (and `search --demo`) serve the curated demo store;
     // every response that returns text then carries `demo: true` so a
     // client can tell demo material from indexed source text.
@@ -990,6 +1004,7 @@ export class CFRService {
       direct,
       inResults,
       partTitle: partTitleValue,
+      ...codifiedTextNoticeFor(this.codifiedTextNotices, hit.title, hit.path),
     };
   }
 
@@ -1296,6 +1311,7 @@ export class CFRService {
       citationSupport: this.store.citationSupport(row.citation, row.title),
       indexStale: status.stale,
       notice: [noticeFor(status, row.title), held].filter(Boolean).join('. ') || null,
+      ...codifiedTextNoticeFor(this.codifiedTextNotices, row.title, row.path),
       demo: this.demo,
     };
   }
