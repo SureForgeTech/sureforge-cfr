@@ -41,7 +41,7 @@ interface Row {
 const PAGE_RE = /^[\s-]*(?:pages?[\s:]*\d{1,4}|pages?[\s:]*\d{1,4} *(?:of|\/) *\d{1,4})[\s-]*$/i;
 const BARE_PAGE_RE = /^[\s-]*(?:\d{1,3}|\d{1,3} *of *\d{1,3})[\s-]*$/i;
 const RULE_RE = /^(?:[\s=_+|:.>#\u2014-]+|[\s*]{2,})$/;
-const END_RE = /^[\s()\[\].*_-]*end of (?:clause|provision)s?[\s()\[\].*_-]*$/i;
+const END_RE = /^[\s()[\].*_-]*end of (?:clause|provision)s?[\s()[\].*_-]*$/i;
 /**
  * The shape of a heading: Markdown marks in front, a section or part label, or
  * a colon at the end. The words of such a line are not read as the words of a
