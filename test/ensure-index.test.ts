@@ -649,9 +649,15 @@ describe('ensureIndex', () => {
         expect(service.search({ query }).notice).toMatch(lacks);
       }
       expect(service.search({ query: 'mental disorder', title: 32 }).notice).toMatch(lacks);
-      for (const query of ['38 CFR 4.125', '38 CFR 99.999', 'the 38 CFR 4.125-32 CFR clause']) {
+      for (const query of ['38 CFR 4.125', 'the 38 CFR 4.125-32 CFR clause']) {
         expect(service.search({ query }).notice).toBeNull();
       }
+      // A clause in a title the index holds, but a clause it does not hold:
+      // the search says the clause was not found rather than answering with
+      // keyword noise.
+      expect(service.search({ query: '38 CFR 99.999' }).notice).toMatch(
+        /does not hold 99\.999 in Title 38, so no exact clause was found/,
+      );
       expect(service.search({ query: '4.125' }).notice).toMatch(/holds only CFR Title 38/);
       expect(() => service.getSection('32 CFR 4.125')).toThrow(lacks);
       expect(() => service.getSection('9.9 (part 9)')).toThrow(/holds only CFR Title 38/);

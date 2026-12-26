@@ -694,13 +694,63 @@ function readCitedScope(query: string, scope: TitleScope) {
   return { citation, namedPart, citedTitle, scopeNotice };
 }
 
-/** The grounding split of a query; an agency name read as a title is never an unmatched word. */
-function groundQuery(query: string, scope: TitleScope, hits: readonly PresentedHit[]) {
+/**
+ * The clause a query names that this index does not hold.
+ *
+ * A query that IS a citation the index does not hold is UNANSWERED: the
+ * clause was not found, and the keyword results that stand in for it are
+ * not it. A citation the index holds but a filter excluded is NOT a miss —
+ * the filter says why it is not here — and neither is a citation whose
+ * title is outside the search scope: the scope notice says that.
+ *
+ * @returns Whether the exact lookup failed, and the note every surface
+ *   shows: the web page's status line, the command line's warning, the
+ *   API's `notice` and MCP's search result.
+ */
+function missingClause(
+  citation: ResolvedCitation | null,
+  scopeNotice: string | null,
+  held: boolean,
+): { readonly missing: boolean; readonly note: string | null } {
+  if (citation === null || scopeNotice !== null || held) {
+    return { missing: false, note: null };
+  }
+  const title = citation.title === undefined ? '' : ` in Title ${citation.title}`;
+  return {
+    missing: true,
+    note:
+      `This index does not hold ${citation.citation}${title}, so no exact clause was found; ` +
+      'the results are keyword matches',
+  };
+}
+
+/**
+ * The grounding split of a query; an agency name read as a title is never an unmatched word.
+ *
+ * A query that IS a citation the index does not hold is UNANSWERED: the
+ * citation is named as the thing no hit answered, so the web caution, the
+ * command line, the API and MCP all say the clause was not found instead of
+ * answering with keyword noise. A number contributes no query terms (it is a
+ * bare numeral), so without this the split was empty and every surface went
+ * quiet.
+ */
+function groundQuery(
+  query: string,
+  scope: TitleScope,
+  hits: readonly PresentedHit[],
+  exact: { readonly citation: ResolvedCitation | null; readonly missing: boolean },
+) {
   const read = grounding(queryTerms(query, scope), hits);
   const agency = parseAgencyCitation(stripParagraphSuffix(query));
-  if (agency?.kind !== 'section') return read;
+  if (agency?.kind !== 'section') {
+    if (!exact.missing || exact.citation === null) return read;
+    return { ...read, unmatchedTerms: [...read.unmatchedTerms, exact.citation.citation] };
+  }
   const { unmatchedTerms } = grounding(queryTerms(agency.citation, scope), hits);
-  return { ...read, unmatchedTerms };
+  return {
+    ...read,
+    unmatchedTerms: exact.missing ? [agency.citation, ...unmatchedTerms] : unmatchedTerms,
+  };
 }
 
 /** First sentence(s) of a section's text, capped at ~200 chars on a boundary. */
@@ -895,10 +945,16 @@ export class CFRService {
     const listed = listing !== undefined;
     const outcome =
       listing ?? this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
-    const pins =
+    const direct =
       citation === null || scopeNotice !== null
-        ? []
+        ? { pins: [], held: false }
         : this.directHits(query, citation, { part, kind, chapter }, scope, now);
+    const pins = direct.pins;
+    // A query that IS a citation the index does not hold is UNANSWERED: the
+    // clause was not found, and the keyword results that stand in for it are
+    // not it. A citation the index holds but a filter excluded is not a
+    // miss — the filter says why it is not here.
+    const exact = missingClause(citation, scopeNotice, direct.held);
 
     let hits = outcome.hits.map((hit) => this.presentHit(hit, false, now));
     let total = outcome.total;
@@ -923,7 +979,9 @@ export class CFRService {
       namedPart === null || listed || scopeNotice !== null
         ? null
         : `Title 48 part ${namedPart.part} has nothing to list in this index, or with the filters given, so this is an ordinary keyword search`;
-    const groundingTerms = listed ? grounding([], hits) : groundQuery(query, scope, hits);
+    const groundingTerms = listed
+      ? grounding([], hits)
+      : groundQuery(query, scope, hits, { citation, missing: exact.missing });
     return {
       query,
       page,
@@ -933,7 +991,7 @@ export class CFRService {
       hits,
       ...freshness,
       notice:
-        [agencyProblem(query), unlisted, freshness.notice, coverage, scopeNotice]
+        [agencyProblem(query), exact.note, unlisted, freshness.notice, coverage, scopeNotice]
           .filter(Boolean)
           .join('. ') || null,
       demo: this.demo,
@@ -965,7 +1023,11 @@ export class CFRService {
     },
     scope: TitleScope,
     now: number,
-  ): (PresentedHit & { readonly inResults: boolean })[] {
+  ): {
+    readonly pins: (PresentedHit & { readonly inResults: boolean })[];
+    /** True when the index holds this citation at all, filter or no filter. */
+    readonly held: boolean;
+  } {
     const pinScope = normalized.title ?? scope;
     const rows =
       pinScope === 'all'
@@ -974,7 +1036,12 @@ export class CFRService {
             (row): row is SectionRow => row !== null,
           );
     const pins: (PresentedHit & { readonly inResults: boolean })[] = [];
+    // Whether the index HOLDS the citation, which is not the same question
+    // as whether the filters keep it: a held row the filters drop is a
+    // filtered result, a missing row is a clause this index does not have.
+    let held = false;
     for (const row of rows) {
+      held = true;
       if (filters.part !== undefined && row.part !== filters.part) continue;
       if (filters.kind !== undefined && row.kind !== filters.kind) continue;
       if (filters.chapter !== undefined && row.chapter !== filters.chapter) continue;
@@ -990,7 +1057,7 @@ export class CFRService {
       const hit = this.presentHit({ ...plain, matches }, true, now, inResults);
       pins.push({ ...hit, inResults });
     }
-    return pins;
+    return { pins, held };
   }
 
   /**

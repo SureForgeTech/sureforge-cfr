@@ -97,12 +97,29 @@ describe('normalizeTitledCitation with FAR and DFARS section identifiers', () =>
     });
   });
 
-  it.each(['52.212-', '52.212-5-2', '52.212-extras'])(
+  it.each(['52.212-', '52.212-5-2-3', '52.212-extras'])(
     'rejects malformed section %s',
     (citation) => {
       expect(normalizeTitledCitation('48 CFR § ' + citation)).toBeNull();
     },
   );
+
+  it('reads a section number with two hyphen groups', () => {
+    // eCFR's own Title 48 names 37 sections with two hyphen groups (read
+    // from eCFR's structure on 2026-12-22), e.g. `215.404-71-1` and
+    // `215.407-5-70`. Three groups name a RANGE of sections, not one
+    // provision, and are refused above.
+    expect(normalizeTitledCitation('48 CFR § 215.404-71-1')).toEqual({
+      kind: 'section',
+      citation: '215.404-71-1',
+      title: 48,
+    });
+    expect(normalizeTitledCitation('48 CFR § 215.407-5-70')).toEqual({
+      kind: 'section',
+      citation: '215.407-5-70',
+      title: 48,
+    });
+  });
 });
 
 describe('upstreamCitation', () => {

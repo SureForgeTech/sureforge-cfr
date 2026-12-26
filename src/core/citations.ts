@@ -47,9 +47,16 @@ function parseCitationBody(text: string): ParsedCitation | null {
   // P1-03). The optional dots are per letter and flat, so no ReDoS shape.
   const withoutSection = text.replace(/^§\s*/, '');
   const candidate = withoutSection.replace(/\.$/, '').trim();
-  const [base = '', suffix, ...extra] = candidate.split('-');
-  if (!SECTION_RE.test(base) || extra.length > 0) return null;
-  if (suffix !== undefined && !HYPHEN_SUFFIX_RE.test(suffix)) return null;
+  const [base = '', ...groups] = candidate.split('-');
+  if (!SECTION_RE.test(base)) return null;
+  // A Title 48 number may carry TWO hyphen groups: eCFR's own Title 48
+  // names 37 sections with two groups (`215.404-71-1`, `215.407-5-70`),
+  // read from eCFR's structure on 2026-12-22. THREE groups name a RANGE
+  // of sections (`52.208-1-52.208-3`), which is not one provision, so
+  // it is refused here, and so is a group that is not a number
+  // (`750.7110-750.7110-6`).
+  if (groups.length > 2) return null;
+  if (groups.some((group) => !HYPHEN_SUFFIX_RE.test(group))) return null;
   return { kind: 'section', citation: candidate.toLowerCase() };
 }
 
@@ -162,12 +169,17 @@ const CLAUSE_WORD_RE = /^clause\s+/i;
 
 /**
  * The trailing qualifiers a contractor writes after a clause number: a
- * paragraph designator (`(b)`, `(1)`, `(iv)`) or an effective date
+ * paragraph designator (`(b)`, `(1)`, `(iv)`, `(aa)`) or an effective date
  * (`(NOV 2024)`, `(JUNE 2020)`, `(Nov. 2024)`). A date needs a month NAME,
  * so `(note)` and `(XYZ 2024)` are NOT qualifiers and are left alone.
+ *
+ * A paragraph designator is ONE letter or TWO: the CFR's own order runs
+ * `(a)`..`(z)` and then `(aa)`, `(bb)`, `(cc)` (1 CFR 21.11), so `(aa)` is a
+ * paragraph like `(a)` — and a WORD in parentheses (`(note)`, `(see)`) is
+ * prose, which stays where it is.
  */
 const TRAILING_QUALIFIER_RE =
-  /\s*\((?:[a-z]|\d+|[ivxlcdm]+|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4})\)$/i;
+  /\s*\((?:[a-z]{1,2}|\d+|[ivxlcdm]+|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4})\)$/i;
 
 function stripTrailingQualifiers(text: string): string {
   let stripped = text;
