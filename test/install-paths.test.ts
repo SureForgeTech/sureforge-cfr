@@ -783,6 +783,17 @@ describe('the release workflow', () => {
     expect(workflow).toContain('contents: write');
   });
 
+  it('writes notes that keep the container on this computer', () => {
+    // The notes told readers `-p 8787:8787`, which opens an API that has no
+    // login to every network the machine is on. The README's command did not.
+    const start = workflow.indexOf('echo "## SureForge CFR');
+    const notes = workflow.slice(start, workflow.indexOf('} > release-notes.md'));
+    expect(start).toBeGreaterThan(-1);
+    expect(notes).toContain('docker run -d --name cfr-free -p 127.0.0.1:8787:8787 ');
+    expect(notes).not.toMatch(/(?:-p|--publish)[ =](?!127\.0\.0\.1:)/);
+    expect(notes).toContain('have no login');
+  });
+
   it('attaches the tarball the npm job would publish', () => {
     // The assertion is scoped to the `gh release create` invocation, not to
     // the file: the same filename also appears in the release notes, and a
