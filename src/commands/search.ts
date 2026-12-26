@@ -1,4 +1,5 @@
 import { servingTitle, type AppConfig } from '../config.js';
+import { formatCodifiedTextNotice } from '../core/codified-text.js';
 import { openDemoStore } from '../core/demo-data.js';
 import { expandSemanticQuery } from '../core/semantic-expansion.js';
 import { CFRService, type PresentedHit, type SearchResponse } from '../core/service.js';
@@ -113,11 +114,15 @@ function formatHit(hit: PresentedHit, rank: number): string {
   // why instead of printing a URL that may resolve to a different
   // provision than the text being quoted.
   const verify = hit.sourceUrlAtIndexDate ?? hit.sourceUrlGap ?? '';
-  return [
+  const lines = [
     `${rank}. ${hit.citationDisplay} — ${hit.heading}${part}`,
     `   ${verify}`,
     `   ${hit.snippet}`,
-  ].join('\n');
+  ];
+  if (hit.codifiedTextNotice !== undefined) {
+    lines.push(`   ${formatCodifiedTextNotice(hit.codifiedTextNotice)}`);
+  }
+  return lines.join('\n');
 }
 
 /** Render search results for stdout: the hits, then the grounding summary. */
