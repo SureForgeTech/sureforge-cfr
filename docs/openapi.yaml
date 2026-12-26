@@ -323,7 +323,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
+          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only, and the contractor acronyms (cui, cmmc, sprs, fci) expand to their phrases in the titles that own them — Titles 2, 32 and 48 for `cui`, Titles 32 and 48 for the other three; every other title, and `all`, search the words as written.'
           schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
         - name: semantic
           in: query
@@ -374,7 +374,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
+          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only, and the contractor acronyms (cui, cmmc, sprs, fci) expand to their phrases in the titles that own them — Titles 2, 32 and 48 for `cui`, Titles 32 and 48 for the other three; every other title, and `all`, search the words as written.'
           schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
         - name: semantic
           in: query
@@ -1035,7 +1035,7 @@ components:
         demo:
           {
             type: boolean,
-            description: 'True when the text behind this response is demo material (`serve --demo`): abbreviated curated excerpts, not complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+            description: 'True when the text behind this response is demo material (`serve --demo`): curated excerpts, some complete provisions and some abbreviated. Always present — false on a live index — so a client never treats an absent field as the signal.',
           }
         matchedTerms:
           type: array
@@ -1092,7 +1092,7 @@ components:
         matches:
           type: array
           items: { type: string }
-          description: 'Query terms this hit answered — the term itself, or, in a Title 38 search, the corpus phrase a claims-shorthand synonym stands for (there a hit that matched "special monthly compensation" answers the term "smc"). The shorthand is Title 38 language: a search in any other title, or in `all`, reads every term as written, so the same hit does not answer "smc" there.'
+          description: 'Query terms this hit answered — the term itself, or the phrase a curated expansion stands for: in a Title 38 search the claims-shorthand phrase (a hit that matched "special monthly compensation" answers the term "smc"), and in the titles that own the word the contractor phrase (a hit that matched "cybersecurity maturity model certification" answers the term "cmmc" in Titles 32 and 48; a hit that matched "controlled unclassified information" answers the term "cui" in Titles 2, 32 and 48). Every other title, and `all`, read every term as written, so the same hit does not answer "smc" or "cmmc" there.'
         citationDisplay: { type: string, description: 'Paste-ready form, e.g. 38 C.F.R. § 4.130.' }
         sourceUrl:
           type: [string, 'null']
@@ -1294,7 +1294,7 @@ components:
         demo:
           {
             type: boolean,
-            description: 'True when this provision text is demo material (`serve --demo`): an abbreviated curated excerpt, not the complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+            description: 'True when this provision text is demo material (`serve --demo`): curated excerpts, some complete provisions and some abbreviated. Always present — false on a live index — so a client never treats an absent field as the signal.',
           }
       additionalProperties: false
     BrowseResult:

@@ -137,7 +137,7 @@ export function formatRefsGraph(graph: CitationGraphSummary): string {
   const lines: string[] = [`${citeLabel} — ${graph.heading} (as of ${graph.issueDate})`];
   if (graph.demo) {
     lines.push(
-      'Warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR',
+      'Warning: demo material — curated excerpts, some complete provisions and some abbreviated; verify against the current eCFR',
     );
   }
   if (graph.notice !== null) lines.push(`Notice: ${graph.notice}`);
