@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEMO_ISSUE_DATE, DEMO_SECTIONS, openDemoStore } from '../src/core/demo-data.js';
+import { CFRService } from '../src/core/service.js';
+import { browseSectionCitations } from './helpers.js';
 
 describe('demo data', () => {
   it('opens an in-memory store populated with core Title 38 provisions', () => {
@@ -36,6 +38,32 @@ describe('demo data', () => {
         type: string;
       } | null;
       expect(structure?.type).toBe('title');
+    } finally {
+      store.close();
+    }
+  });
+
+  it('reaches every Title 38 excerpt by browsing down to it', () => {
+    const store = openDemoStore();
+    const service = new CFRService(store, 7, undefined, undefined, { demo: true });
+    try {
+      const indexed = store
+        .allSections()
+        .filter((row) => row.title === 38 && row.kind === 'section');
+      expect(indexed.length).toBe(DEMO_SECTIONS.length);
+
+      // The demo tree's subparts carry the excerpts as children, so browsing
+      // down to them reaches every one of them.
+      const reachable = browseSectionCitations(service, 38);
+      expect([...reachable].sort()).toEqual(indexed.map((row) => row.citation).sort());
+
+      // And each excerpt the walk reached opens, with the text indexed.
+      for (const row of indexed) {
+        const opened = service.getSection(row.citation, 38);
+        expect(opened.title).toBe(38);
+        expect(opened.text).toBe(row.text);
+        expect(opened.issueDate).toBe(DEMO_ISSUE_DATE);
+      }
     } finally {
       store.close();
     }

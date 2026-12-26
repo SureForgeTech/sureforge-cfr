@@ -1795,6 +1795,23 @@ describe('MCP surface contracts', () => {
     }
   });
 
+  it('tells the assistant to quote, cite, date, and never claim compliance (441)', async () => {
+    const temp = openTempStore();
+    const probe = await connect(new CFRService(temp.store, 7));
+    try {
+      const research = await probe.client.getPrompt({
+        name: 'cfr_research',
+        arguments: { topic: 'contractor safeguards' },
+      });
+      const text = promptText(research);
+      expect(text).toContain('quote it, cite the section, and give the index date');
+      expect(text).toContain('Never state that a company is compliant');
+    } finally {
+      await probe.close();
+      temp.cleanup();
+    }
+  });
+
   it('bounds a provision body and reports the truncation (CR-28)', async () => {
     const body = 'A'.repeat(PROVISION_TEXT_CAP + 5_000);
     const seeded = openTempStore({
