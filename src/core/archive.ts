@@ -7,6 +7,14 @@ import { DEFAULT_TITLE } from './titles.js';
 export const ARCHIVE_FLOOR = '2017-01-01';
 
 /**
+ * How long a dated read waits, all attempts together, for an eCFR that does
+ * not answer. Someone is waiting on these reads: `historical`, `diff` and
+ * `redline`, on the CLI, the HTTP API and MCP. The index sync is not one of
+ * them and keeps the full retries.
+ */
+export const DATED_READ_NO_ANSWER_BUDGET_MS = 15_000;
+
+/**
  * Fetch the full title XML, turning eCFR's "no revision for this date"
  * into the usage error it is.
  *
@@ -25,7 +33,9 @@ export async function fetchFullTitleXml(
   title: number = DEFAULT_TITLE,
 ): Promise<string> {
   try {
-    return await ecfr.getFullTitleXml(date, title);
+    return await ecfr.getFullTitleXml(date, title, {
+      noAnswerBudgetMs: DATED_READ_NO_ANSWER_BUDGET_MS,
+    });
   } catch (error) {
     // An `instanceof` check, not a cast (CR-22): `HttpError` declares
     // `readonly status: number | undefined`, so the cast would silently read

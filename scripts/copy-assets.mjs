@@ -7,10 +7,13 @@
  * a TypeScript module, so that eslint and prettier can see them: inside a
  * `String.raw` template literal, 840 lines of browser JavaScript reached
  * no linter, no formatter and no type-checker in the gate. `tsc` compiles
- * TypeScript and copies nothing else, so the build copies these two into
+ * TypeScript and copies nothing else, so the build copies these into
  * `dist/` itself — the server reads them from the directory beside its own
  * module, which is `src/titan/` in development and `dist/titan/` in a
  * build.
+ *
+ * The FAR/DFARS notice data (`src/core/codified-text-notices.json`) is read
+ * the same way, from beside its own module.
  *
  * A build that skipped this step would produce a package whose `/ui.js`
  * route answers 404, and a missing source file would fail here rather
@@ -32,6 +35,7 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const ASSETS = [
   { from: 'src/titan/ui-client.js', to: 'dist/titan/ui-client.js' },
   { from: 'src/titan/ui-client.css', to: 'dist/titan/ui-client.css' },
+  { from: 'src/core/codified-text-notices.json', to: 'dist/core/codified-text-notices.json' },
 ];
 
 for (const asset of ASSETS) {

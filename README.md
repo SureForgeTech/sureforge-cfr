@@ -360,10 +360,15 @@ Contractors write acquisitions clauses by the name of their regulation, and
 `get` reads them in that form: the FAR is Title 48 parts 1-99, the DFARS
 parts 200-299. A name that disagrees with the part it carries
 (`FAR 252.204-7012`) is reported with the reason, never silently corrected.
+Search reads them too, on the web page, the HTTP API and MCP as well as here,
+and `FAR Part 15` lists that whole part in order. `historical` and `redline`
+take section names such as `FAR 52.204-21`. Other agency supplements (`GSAR 552.212-4`) are
+not read by name; the answer gives the Title 48 number to use instead.
 
 ```bash
 cfr-free get "FAR 52.204-21"
 cfr-free get "DFARS clause 252.204-7012"
+cfr-free search "FAR Part 15"
 ```
 
 `cfr-free refs` reshapes the same provision into its citation graph —
@@ -606,9 +611,20 @@ snapshots and never contacts eCFR), while `get_section_at`, `diff_issues` and
 `redline` fetch from eCFR on demand (a point-in-time revision, or two issue
 dates' full-title XML); a fetched document is reused for up to five minutes by
 the process that fetched it (at most four documents are kept), and concurrent
-readers of the same date share one upstream fetch. Search and section
+readers of the same date share one upstream fetch. When eCFR does not
+answer, those three say so instead of failing with a generic error, and the
+HTTP API answers `504 upstream_unreachable`. That normally takes under 25
+seconds, but only four documents are fetched at a time, so a request that has
+to wait its turn on a busy server takes longer. Search and section
 responses carry a freshness envelope (`indexStale` + a `notice` when the local
 index has aged out) so a client can never unknowingly quote a lapsed version.
+
+FAR and DFARS results (48 CFR chapters 1 and 2) also carry a
+`codifiedTextNotice`, on the command line and the web page too: the text is the
+codified CFR version, an agency deviation may apply, and the solicitation and
+the contracting officer control. It links to the official deviation page and
+gives the date that page was last checked. The deviation text itself is not
+included.
 
 Beyond tools, the server exposes four MCP **resource** entries that clients
 can read directly — `cfr://index/status` (freshness JSON: issue date, last

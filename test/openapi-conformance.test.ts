@@ -46,12 +46,18 @@ import type { AnySchema } from 'ajv';
 import { parse as parseYaml, parseDocument, visit } from 'yaml';
 import { EcfrApi } from '../src/core/ecfr.js';
 import { SemaphoreOverflowError } from '../src/core/semaphore.js';
-import { HttpClient } from '../src/core/http-client.js';
+import { HttpClient, HttpError } from '../src/core/http-client.js';
 import type { FetchLike } from '../src/core/http-client.js';
 import { CFRService } from '../src/core/service.js';
 import { syncIndex } from '../src/core/sync.js';
 import { createHttpServer } from '../src/titan/http-server.js';
-import { FIXTURE_STRUCTURE, createTestLogger, openTempStore, type TempStore } from './helpers.js';
+import {
+  FIXTURE_STRUCTURE,
+  createTestLogger,
+  makeSection,
+  openTempStore,
+  type TempStore,
+} from './helpers.js';
 
 // ---------------------------------------------------------------------------
 // Spec loading: the real YAML, parsed in-process by the `yaml` package.
@@ -407,6 +413,9 @@ const CONDITIONAL_FIELDS: Readonly<Record<string, readonly string[]>> = {
   // disk fields and browse's `available`.
   RedlineResult: ['fromText', 'toText'],
   SearchResponse: ['semanticMatches'],
+  // Only on codified text an agency deviation may replace (48 CFR chapters 1 and 2).
+  SearchHit: ['codifiedTextNotice'],
+  SectionDetail: ['codifiedTextNotice'],
 };
 
 describe('OpenAPI spec well-formedness (docs/openapi.yaml)', () => {
@@ -640,6 +649,8 @@ function makeRedlineEcfr(): EcfrApi {
 
 /** The issue date whose fetch refuses because the upstream queue is full. */
 const BUSY_DATE = '2026-03-03';
+/** The issue date whose fetch gets no answer, as on a disconnected network. */
+const OFFLINE_DATE = '2026-04-04';
 
 /**
  * Offline eCFR stub for the `503 upstream_busy` probe: the upstream wait
@@ -650,6 +661,16 @@ function makeBusyEcfr(): EcfrApi {
   return {
     getFullTitleXml: async (issueDate: string) => {
       if (issueDate === BUSY_DATE) throw new SemaphoreOverflowError(16);
+      throw new Error(`HTTP 404 for ${issueDate}`);
+    },
+  } as unknown as EcfrApi;
+}
+
+/** Offline eCFR stub for the `504 upstream_unreachable` probe. */
+function makeOfflineEcfr(): EcfrApi {
+  return {
+    getFullTitleXml: async (issueDate: string) => {
+      if (issueDate === OFFLINE_DATE) throw new HttpError('request failed', '/full');
       throw new Error(`HTTP 404 for ${issueDate}`);
     },
   } as unknown as EcfrApi;
@@ -670,7 +691,8 @@ function mergeEcfr(...clients: readonly EcfrApi[]): EcfrApi {
           // A full upstream queue is a real answer, not a "this stub has
           // no such date" miss: it must reach the client as the
           // documented 503, not be swallowed by the next stub.
-          if (error instanceof SemaphoreOverflowError) throw error;
+          // So must an eCFR that gave no answer: that is the 504.
+          if (error instanceof SemaphoreOverflowError || error instanceof HttpError) throw error;
           // Fall through to the next stub's registry.
         }
       }
@@ -817,6 +839,22 @@ const ERROR_PROBES: readonly ErrorProbeRow[] = [
     url: `/api/v1/redline?from=${BUSY_DATE}&to=2026-06-01&citation=4.125`,
     expectedStatus: 503,
   },
+  {
+    label: 'diff GET when eCFR cannot be reached',
+    specPath: '/api/v1/diff',
+    operation: 'get',
+    method: 'GET',
+    url: `/api/v1/diff?from=${OFFLINE_DATE}&to=2026-06-01`,
+    expectedStatus: 504,
+  },
+  {
+    label: 'redline GET when eCFR cannot be reached',
+    specPath: '/api/v1/redline',
+    operation: 'get',
+    method: 'GET',
+    url: `/api/v1/redline?from=${OFFLINE_DATE}&to=2026-06-01&citation=4.125`,
+    expectedStatus: 504,
+  },
 ];
 
 describe('OpenAPI response conformance (in-process server vs spec)', () => {
@@ -831,7 +869,7 @@ describe('OpenAPI response conformance (in-process server vs spec)', () => {
     // The happy probes for /api/v1/diff and /api/v1/redline need a fetching
     // client, so this server carries the merged stub stack — every other route
     // still reads the fixture store exactly as before.
-    const ecfr = mergeEcfr(makeDiffEcfr(), makeRedlineEcfr(), makeBusyEcfr());
+    const ecfr = mergeEcfr(makeDiffEcfr(), makeRedlineEcfr(), makeBusyEcfr(), makeOfflineEcfr());
     server = createHttpServer(
       new CFRService(temp.store, 7, ecfr, createTestLogger()),
       createTestLogger(),
@@ -1069,6 +1107,43 @@ function makeSyncFetch(): FetchLike {
     return new Response('not found', { status: 404 });
   };
 }
+
+describe('OpenAPI conformance: a FAR record (codifiedTextNotice present)', () => {
+  it.each([
+    ['/api/v1/sections/{citation}', '/api/v1/sections/52.204-21'],
+    ['/api/v1/sections/batch', '/api/v1/sections/batch?citations=52.204-21'],
+    ['/api/v1/search', '/api/v1/search?q=52.204-21'],
+  ])('%s matches the spec with the notice', async (specPath, url) => {
+    const temp = openTempStore({
+      sections: [
+        makeSection({
+          title: 48,
+          citation: '52.204-21',
+          chapter: '1',
+          part: '52',
+          path: '/title:48/subtitle:A/chapter:1/part:52',
+        }),
+      ],
+    });
+    const server = createHttpServer(new CFRService(temp.store, 7), createTestLogger());
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = (server.address() as AddressInfo).port;
+      const response = await fetch(`http://127.0.0.1:${port}${url}`);
+      const text = await response.text();
+      expect(text).toContain('"codifiedTextNotice":{');
+      const ok200 = responseFor(operationOf(specPath, 'get'), '200');
+      if (ok200 === undefined) throw new Error(`${specPath}: no 200 response in the spec`);
+      assertBodyConforms(url, ok200, response.headers, text);
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      });
+      temp.cleanup();
+    }
+  });
+});
 
 describe('OpenAPI conformance: sync-seeded /health (lastChanges non-null branch)', () => {
   it('validates the recorded SyncChanges against the Health schema', async () => {

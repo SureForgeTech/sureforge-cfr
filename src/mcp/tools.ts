@@ -3,12 +3,13 @@ import { z } from 'zod';
 import type { Logger } from '../logger.js';
 import { CHANGE_LIST_CAP, CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
 import { diffIssues } from '../core/diff.js';
-import { normalizeTitledCitation } from '../core/citations.js';
+import { agencyReadProblem, normalizeTitledCitation } from '../core/citations.js';
 import type { EcfrApi } from '../core/ecfr.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection } from '../core/redline.js';
 import { ARCHIVE_FLOOR } from '../core/archive.js';
 import { historicalSection } from '../core/historical.js';
+import { codifiedTextNoticeSchema } from '../core/codified-text.js';
 import { PART_NUMBER_PATTERN } from '../core/part-number.js';
 import {
   compareSnapshots,
@@ -89,6 +90,16 @@ const indexNoticeField = {
     ),
 };
 
+/** On a search hit or a section whose codified text an agency deviation may replace. */
+const codifiedTextNoticeField = {
+  codifiedTextNotice: codifiedTextNoticeSchema
+    .optional()
+    .describe(
+      'present when this is codified CFR text that an agency deviation may replace, as with the ' +
+        'FAR and DFARS; pass it on to the reader with its link. Absent otherwise',
+    ),
+};
+
 const searchOutputSchema = z.object({
   query: z.string(),
   page: z.number(),
@@ -140,6 +151,7 @@ const searchOutputSchema = z.object({
       score: z.number(),
       matches: z.array(z.string()),
       inResults: z.boolean(),
+      ...codifiedTextNoticeField,
     }),
   ),
 });
@@ -211,6 +223,7 @@ const sectionOutputSchema = z.object({
     ),
   indexStale: z.boolean(),
   notice: z.string().nullable(),
+  ...codifiedTextNoticeField,
   demo: z
     .boolean()
     .describe(
@@ -559,7 +572,8 @@ export function registerTools(
       const title = named.title ?? normalizeTitledCitation(named.citation ?? '')?.title;
       if (!complete && title === undefined) {
         throw new ServiceError(
-          'the index is not complete yet, so name the CFR title for this call',
+          agencyReadProblem(named.citation ?? '') ??
+            'the index is not complete yet, so name the CFR title for this call',
           'invalid_input',
         );
       }
@@ -587,9 +601,10 @@ export function registerTools(
         '`kind` to restrict results to one provision kind ("section" or "appendix"), and ' +
         '`chapter` to scope to one chapter by its Roman-numeral identifier (e.g. "I"; exact, case-sensitive). ' +
         'Follow up with get_section to read a hit in full. ' +
-        'If the query itself is a citation (e.g. "4.130" or "38 CFR 4.16"), matching ' +
+        'If the query itself is a citation (e.g. "4.130", "38 CFR 4.16" or "FAR 52.204-21"), matching ' +
         'sections in scope are pinned to the top of page 1 (totals include pins on every page) ' +
-        "and marked `direct: true`. A citation that names a title pins only that title's section. The pinned hit's " +
+        'and marked `direct: true`. "FAR Part 15" lists that whole part in order. ' +
+        "A citation that names a title pins only that title's section. The pinned hit's " +
         '`inResults` flag reports whether it also matched the ranked results. ' +
         'Quoted spans (e.g. "exact regulatory language") are emitted as FTS5 phrase queries — the last token gets a prefix wildcard (so "language" also matches "languages"); earlier tokens are matched exactly. ' +
         'Hits are ranked by LEXICAL OVERLAP with the query, not by legal authority: the first hit is the provision sharing the most words with the query, which is often not the provision that governs the question. ' +
@@ -675,7 +690,7 @@ export function registerTools(
       title: 'Read a CFR section',
       description:
         'Fetch the full text of one CFR section or appendix as markdown. Accepts flexible citations: ' +
-        '"4.125", "§ 4.125", "38 CFR 4.125", or appendix names like "Appendix A to Part 4". ' +
+        '"4.125", "§ 4.125", "38 CFR 4.125", "FAR 52.204-21", or appendix names like "Appendix A to Part 4". ' +
         'Returns heading, hierarchy path, issue date, the CFR title the provision belongs to, ' +
         'and an ecfr.gov permalink — or null plus `sourceUrlGap` when no exact official link exists. ' +
         'A bare citation must resolve uniquely across the local index. ' +
