@@ -46,11 +46,22 @@ export const codifiedTextNoticeSchema = z.object({
 
 export type CodifiedTextNotice = z.infer<typeof codifiedTextNoticeSchema>;
 
-/** A notice, and the CFR chapter whose provisions carry it. */
-const codifiedTextRuleSchema = codifiedTextNoticeSchema.extend({
-  title: z.number().int().min(1).max(50),
-  chapter: z.string().min(1),
-});
+/** How the eCFR writes a chapter: `1` in Title 48, `I` in most titles, `101` in Title 41. */
+const CHAPTER_RE = /^(?:[1-9]\d{0,2}|[IVXLCDM]+)$/;
+
+/**
+ * A notice, and the CFR chapter whose provisions carry it. A chapter written
+ * another way (`01`, or `I` in Title 48) would match nothing and look retired.
+ */
+const codifiedTextRuleSchema = codifiedTextNoticeSchema
+  .extend({
+    title: z.number().int().min(1).max(50),
+    chapter: z.string().regex(CHAPTER_RE, 'is not a chapter as the eCFR writes it'),
+  })
+  .refine(({ title, chapter }) => title !== 48 || /^\d/.test(chapter), {
+    path: ['chapter'],
+    message: 'Title 48 numbers its chapters 1, 2, 3',
+  });
 
 export type CodifiedTextRule = z.infer<typeof codifiedTextRuleSchema>;
 

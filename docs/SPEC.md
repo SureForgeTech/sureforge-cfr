@@ -670,8 +670,9 @@ every read names the authority it answers with:
   starts and never fetched. To update one, read the linked page and edit the
   file, `checkedOn` included; to retire one, delete its entry. A file that does
   not parse, a `checkedOn` that is not a real day, a link that is not a complete
-  https address, or a chapter listed twice stops the program with a message that
-  names the file and the fault, instead of dropping the notices. Date-keyed reads
+  https address, a chapter not written the way the eCFR writes it (`01`, or `I` in
+  Title 48), or a chapter listed twice stops the program with a message that names
+  the file and the fault, instead of dropping the notices. Date-keyed reads
   (`historical`, `redline`, `diff`), `refs` text, exports and the web page's
   research packet do not show it. Deviation text itself is not stored, searched
   or shown.

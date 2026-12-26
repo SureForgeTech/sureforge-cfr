@@ -144,6 +144,14 @@ describe('the notice file', () => {
     expect(service.getSection('252.204-7012')).not.toHaveProperty('codifiedTextNotice');
   });
 
+  it.each([
+    [38, 'I'],
+    [41, '101'],
+  ])('takes a chapter the way Title %d writes it: %s', (title, chapter) => {
+    const [rule] = fromFile({ notices: [{ ...updated, title, chapter }] });
+    expect(rule).toMatchObject({ title, chapter });
+  });
+
   it('retires every notice when the list is empty', () => {
     const urls = Object.values(noticesFound(reader(fromFile({ notices: [] }))));
     expect(urls).toHaveLength(6);
@@ -151,6 +159,7 @@ describe('the notice file', () => {
   });
 
   const withUrl = (url: string) => ({ notices: [{ ...updated, links: [{ label: 'x', url }] }] });
+  const withChapter = (chapter: string) => ({ notices: [{ ...updated, chapter }] });
   const withDate = (checkedOn?: string) => ({ notices: [{ ...updated, checkedOn }] });
   it.each([
     ['broken JSON', '{', 'JSON'],
@@ -164,6 +173,9 @@ describe('the notice file', () => {
     ['a link with no host', withUrl('https://'), 'is not a complete https address'],
     ['a link to a bare word', withUrl('https://tbd'), 'is not a complete https address'],
     ['a link with a space', withUrl('https://www.acquisition.gov/a b'), 'complete https address'],
+    ['a chapter with a leading zero', withChapter('01'), 'notices.0.chapter: is not a chapter'],
+    ['a chapter in words', withChapter('one'), 'notices.0.chapter: is not a chapter'],
+    ['a Roman chapter in Title 48', withChapter('I'), 'notices.0.chapter: Title 48 numbers'],
     ['a chapter listed twice', { notices: [updated, updated] }, 'notices.1: repeats Title 48'],
   ])('is refused by name, not ignored, with %s', (_what, content, fault) => {
     const read = (): unknown => fromFile(content);
