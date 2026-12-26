@@ -105,3 +105,89 @@ describe('a paragraph designator of more than one letter', () => {
     expect(service.search({ query: input }).notice).toContain(reason);
   });
 });
+
+describe('a clause the index holds part-scoped', () => {
+  const scoped = openTempStore({
+    sections: [
+      farTalker,
+      makeSection({ title: 38, part: '4', citation: '4.125 (part 4)' }),
+      makeSection({ title: 38, part: '5', citation: '4.125 (part 5)' }),
+    ],
+  });
+  const scopedService = new CFRService(scoped.store, 7);
+  afterAll(() => scoped.cleanup());
+
+  it('does not say the index does not hold it', () => {
+    const result = scopedService.search({ query: '4.125' });
+    // The results ARE the clause: the scope is what tells the two apart.
+    expect(result.hits.map((hit) => hit.citation)).toContain('4.125 (part 4)');
+    expect(result.notice ?? '').not.toContain('does not hold 4.125');
+    expect(result.unmatchedTerms).not.toContain('4.125');
+  });
+
+  it('does not say the index does not hold it when a filter drops it', () => {
+    // A held clause a filter excludes is not a miss — the filter says why
+    // it is not here — and the part-scoped rows are held all the same.
+    const result = scopedService.search({ query: '4.125', part: '9' });
+    expect(result.hits).toHaveLength(0);
+    expect(result.notice ?? '').not.toContain('does not hold 4.125');
+  });
+});
+
+describe('the notice about a clause the index does not hold', () => {
+  it.each([
+    ['4.125', '4.125', ['4.125 (part 4)', '4.125 (part 5)']],
+    ['52.204-25', '52.204-25', ['52.204-25']],
+  ])('never stands above a result that IS %s', (query, cited, rows) => {
+    const sections = rows.map((citation, index) =>
+      makeSection({
+        title: cited.startsWith('52.') ? 48 : 38,
+        part: cited.startsWith('52.') ? '52' : String(index + 4),
+        citation,
+      }),
+    );
+    const temp = openTempStore({ sections: [...sections, farTalker] });
+    try {
+      const result = new CFRService(temp.store, 7).search({ query });
+      // A result that IS the clause answers the query.
+      expect(result.hits.map((hit) => hit.citation)).toEqual(expect.arrayContaining(rows));
+      // So the notice must not deny that the index holds it.
+      expect(result.notice ?? '').not.toContain(`does not hold ${cited}`);
+      expect(result.unmatchedTerms).not.toContain(cited);
+    } finally {
+      temp.cleanup();
+    }
+  });
+});
+
+describe('a clause the query names among other words', () => {
+  const missing = openTempStore({ sections: [farTalker] });
+  const missingService = new CFRService(missing.store, 7);
+  afterAll(() => missing.cleanup());
+
+  it.each([
+    ['FAR 52.204-25,', '52.204-25'],
+    ['"52.204-25"', '52.204-25'],
+    ['FAR 52.204-25 safeguarding', '52.204-25'],
+  ])('says the clause %s names was not found', (query, cited) => {
+    const result = missingService.search({ query });
+    expect(result.notice).toContain(`does not hold ${cited}`);
+    expect(result.unmatchedTerms).toContain(cited);
+  });
+
+  it('says nothing of the sort when a result IS the clause the query names', () => {
+    const holding = openTempStore({
+      sections: [farTalker, makeSection({ title: 48, part: '52', citation: '52.204-25' })],
+    });
+    try {
+      const result = new CFRService(holding.store, 7).search({
+        query: 'FAR 52.204-25 safeguarding',
+      });
+      expect(result.hits.map((hit) => hit.citation)).toContain('52.204-25');
+      expect(result.notice ?? '').not.toContain('does not hold 52.204-25');
+      expect(result.unmatchedTerms).not.toContain('52.204-25');
+    } finally {
+      holding.cleanup();
+    }
+  });
+});

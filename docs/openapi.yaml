@@ -1044,7 +1044,7 @@ components:
         unmatchedTerms:
           type: array
           items: { type: string }
-          description: "The query's content terms NO returned hit answered. This describes the RESULTS, never what Title 38 covers: a term can be unmatched because the governing provision is outside the returned window, because it uses other words, or because the corpus does not discuss it. A query that IS a citation the index does not hold names that citation here, so a clause that was not found is never answered silently."
+          description: "The query's content terms NO returned hit answered. This describes the RESULTS, never what Title 38 covers: a term can be unmatched because the governing provision is outside the returned window, because it uses other words, or because the corpus does not discuss it. A query that names a citation the index does not hold — the whole query, or a citation among other words — names that citation here, so a clause that was not found is never answered silently."
         semanticMatches:
           type: array
           description: 'Clinical semantic mapping matches triggered when semantic expansion is enabled.'
