@@ -156,7 +156,7 @@ export function formatSearchResults(result: SearchResponse): string {
   if (result.notice !== null) lines.push(`warning: ${result.notice}`);
   if (result.demo === true) {
     lines.push(
-      'warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR',
+      'warning: demo material — curated excerpts, some complete provisions and some abbreviated; verify against the current eCFR',
     );
   }
   return `${lines.join('\n')}\n`;

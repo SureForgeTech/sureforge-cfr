@@ -273,3 +273,78 @@ describe('the title scope decides how a query is read', () => {
     );
   });
 });
+
+describe('the contractor shorthand', () => {
+  it('expands a contractor acronym in the titles that own it', () => {
+    // The acronym still matches itself, exactly like "ptsd" does in Title
+    // 38: the expansion ADDS the spelled-out phrase beside the word.
+    const cui = '("cui"* OR "controlled unclassified information"*)';
+    expect(toFtsQuery('cui', 'and', 2)).toBe(cui);
+    expect(toFtsQuery('cui', 'and', 32)).toBe(cui);
+    expect(toFtsQuery('cui', 'and', 48)).toBe(cui);
+    expect(toFtsQuery('cmmc', 'and', 32)).toBe(
+      '("cmmc"* OR "cybersecurity maturity model certification"*)',
+    );
+    expect(toFtsQuery('sprs', 'and', 48)).toBe('("sprs"* OR "supplier performance risk system"*)');
+    expect(toFtsQuery('fci', 'and', 32)).toBe('("fci"* OR "federal contract information"*)');
+  });
+
+  it('does not expand a contractor acronym in a title that does not have the phrase', () => {
+    // "cybersecurity maturity model certification", "supplier performance
+    // risk system" and "federal contract information" do not occur in Title
+    // 2 (eCFR search counts of 2026-12-21: 0 sections each), so "cmmc"
+    // there is whatever Title 2 means by it.
+    expect(toFtsQuery('cmmc', 'and', 2)).toBe('"cmmc"*');
+    expect(toFtsQuery('sprs', 'and', 2)).toBe('"sprs"*');
+    expect(toFtsQuery('fci', 'and', 2)).toBe('"fci"*');
+  });
+
+  it('does not expand a contractor acronym in Title 38, or in every title', () => {
+    // Title 38 is the claims reading, not the contractor one: its results
+    // do not change. "all" (and an omitted title) blends the authorities,
+    // so it reads every word as written.
+    expect(toFtsQuery('cui', 'and', 38)).toBe('"cui"*');
+    expect(toFtsQuery('cmmc', 'and', 38)).toBe('"cmmc"*');
+    expect(toFtsQuery('cmmc', 'and', 'all')).toBe('"cmmc"*');
+    expect(toFtsQuery('cmmc', 'and')).toBe('"cmmc"*'); // no scope: Title 38
+    // A title that has no acronym at all is untouched.
+    expect(toFtsQuery('cmmc', 'and', 12)).toBe('"cmmc"*');
+  });
+
+  it('leaves the Title 38 claims shorthand exactly as it was', () => {
+    expect(toFtsQuery('ptsd', 'and', 38)).toBe(
+      '("ptsd"* OR "posttraumatic stress"* OR "post-traumatic stress"*)',
+    );
+    expect(toFtsQuery('dic', 'and', 38)).toBe(
+      '("dic"* OR "dependency and indemnity compensation"*)',
+    );
+    // ...and the clinical reading still applies only there.
+    expect(toFtsQuery('ptsd', 'and', 32)).toBe('"ptsd"*');
+  });
+
+  it('keeps a quoted span verbatim in a contractor title', () => {
+    // A quoted span is what the client asked for: it is never expanded.
+    expect(toFtsQuery('"cmmc"', 'and', 48)).toBe('"cmmc"*');
+    expect(toFtsQuery('"controlled unclassified information"', 'and', 48)).toBe(
+      '"controlled unclassified information"*',
+    );
+    const [term] = queryTerms('"cmmc"', 48);
+    expect(term?.kind).toBe('phrase');
+    expect(term?.expansions).toEqual([]);
+  });
+
+  it('reports a hit that answers through the spelled-out phrase', () => {
+    // The hit never writes "cui": it spells the phrase the acronym stands
+    // for, so the term still answered — the same rule the claims
+    // shorthand uses.
+    const hit = {
+      citation: '52.204-21',
+      heading: 'Basic safeguarding rules for covered defense information.',
+      snippet: 'Contractors shall mark controlled unclassified information appropriately.',
+    };
+    expect(visibleMatches(queryTerms('cui', 48), hit)).toEqual(['cui']);
+    // The same hit does not answer the word in a title that does not
+    // expand it: "cui" is not in the text.
+    expect(visibleMatches(queryTerms('cui', 38), hit)).toEqual([]);
+  });
+});

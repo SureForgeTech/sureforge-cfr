@@ -88,7 +88,7 @@ export function formatGetSection(section: SectionDetail, options: FormatGetOptio
   ];
   if (section.demo === true) {
     lines.push(
-      'Warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR',
+      'Warning: demo material — curated excerpts, some complete provisions and some abbreviated; verify against the current eCFR',
     );
   }
   if (section.sourceUrlAtIndexDate !== null) {
