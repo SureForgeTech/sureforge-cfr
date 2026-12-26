@@ -656,7 +656,7 @@ describe('ensureIndex', () => {
       // the search says the clause was not found rather than answering with
       // keyword noise.
       expect(service.search({ query: '38 CFR 99.999' }).notice).toMatch(
-        /does not hold 99\.999 in Title 38, so no exact clause was found/,
+        /Title 38 in this index does not hold 99\.999, so no exact clause was found/,
       );
       expect(service.search({ query: '4.125' }).notice).toMatch(/holds only CFR Title 38/);
       expect(() => service.getSection('32 CFR 4.125')).toThrow(lacks);
