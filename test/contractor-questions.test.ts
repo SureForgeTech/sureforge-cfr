@@ -219,6 +219,24 @@ describe('the contractor question set (issue #441)', () => {
     }
   });
 
+  it('keeps every quote off the heading of its own section', () => {
+    for (const question of ALL) {
+      for (const [index, quote] of question.quotes.entries()) {
+        const key = question.expected[index];
+        if (key === undefined) continue;
+        const citation = key.slice(key.indexOf(':') + 1);
+        // A quote is a line of the section's BODY. A heading names the
+        // section and nothing else, so a quote that starts with its own
+        // section number is the heading, and it cannot answer the question
+        // on its own.
+        expect(
+          quote.startsWith(citation),
+          `${question.id} quote starts with its own section number ${citation}`,
+        ).toBe(false);
+      }
+    }
+  });
+
   it('asks no question twice', () => {
     const asked = new Map<string, string>();
     for (const question of ALL) {

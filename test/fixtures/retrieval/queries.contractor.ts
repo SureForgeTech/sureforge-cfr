@@ -41,6 +41,10 @@ import type { RetrievalQuery } from './queries.dev.js';
  * question. Every quote, with an empty column for that decision, is listed
  * in `docs/research/contractor-question-set-review-2026-12-26.md`.
  *
+ * A quote is a line of the section's BODY, never its heading: a heading
+ * only names the section, so it cannot answer a question on its own. The
+ * offline test checks that no quote starts with its own section number.
+ *
  * ## Format
  *
  * The `RetrievalQuery` shape the frozen Title 38 sets use, plus `id`
@@ -83,7 +87,8 @@ export interface ContractorQuestion extends RetrievalQuery {
   /**
    * One short exact quote per expected section, in the same order: the
    * words of the live text that support the answer, for a person to check.
-   * Empty for a no-answer entry, which expects no provision.
+   * A line of the section's body, never its heading. Empty for a no-answer
+   * entry, which expects no provision.
    */
   readonly quotes: readonly string[];
 }
@@ -97,7 +102,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:52.204-21'],
-    quotes: ['52.204-21 Basic Safeguarding of Covered Contractor Information Systems.'],
+    quotes: [
+      'The Contractor shall apply the following basic safeguarding requirements and procedures to protect covered contractor information systems.',
+    ],
     rationale:
       'FAR 52.204-21 Basic Safeguarding of Covered Contractor Information Systems, the clause 4.1903 inserts when a contractor system may hold federal contract information',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -110,7 +117,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:252.204-7012'],
-    quotes: ['252.204-7012 Safeguarding Covered Defense Information and Cyber Incident Reporting.'],
+    quotes: ['Rapidly report means within 72 hours of discovery of any cyber incident.'],
     rationale:
       'DFARS 252.204-7012 Safeguarding Covered Defense Information and Cyber Incident Reporting, whose definitions set "rapidly report" at 72 hours of discovery',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -138,7 +145,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:252.204-7020'],
-    quotes: ['Medium Assessment means an assessment conducted by the Government that'],
+    quotes: [
+      'The Contractor shall provide access to its facilities, systems, and personnel necessary for the Government to conduct a Medium or High NIST SP 800-171 DoD Assessment',
+    ],
     rationale:
       'DFARS 252.204-7020 NIST SP 800-171 DoD Assessment Requirements is the clause that defines the basic, medium and high assessments',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -237,7 +246,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
   {
     id: 'cq-011',
     topic: 'controlled-information',
-    query: 'What does CUI mean?',
+    query: 'CUI',
     category: 'abbreviation',
     title: 32,
     expected: ['32:2002.4'],
@@ -272,7 +281,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     title: 32,
     expected: ['32:2002.16'],
     quotes: [
-      'Agencies should disseminate and permit access to CUI, provided such access or dissemination',
+      'Agencies should disseminate and permit access to CUI, provided such access or dissemination: (i) Abides by the laws, regulations, or Government-wide policies that established the CUI category or subcategory',
     ],
     rationale:
       '32 CFR 2002.16 Accessing and disseminating states the general policy on who may be given access to CUI and under what limits',
@@ -287,7 +296,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     title: 32,
     expected: ['32:2002.30'],
     quotes: [
-      'Agency training policy must ensure that personnel who have access to CUI receive training on designating CUI, relevant CUI categories and subcategories, the CUI Registry',
+      'personnel who have access to CUI receive training on designating CUI, relevant CUI categories and subcategories, the CUI Registry, associated markings, and applicable safeguarding',
     ],
     rationale:
       '32 CFR 2002.30 Education and training requires that personnel who have access to CUI receive training on designating it and on the Registry',
@@ -360,7 +369,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:52.219-1'],
-    quotes: ['52.219-1 Small Business Program Representations.'],
+    quotes: [
+      '(c) Representations. (1) The offeror represents as part of its offer that— (i) It □ is, □ is not a small business concern',
+    ],
     rationale:
       'FAR 52.219-1 Small Business Program Representations is the provision that collects the representations',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -374,7 +385,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     title: 48,
     expected: ['48:19.502-2'],
     quotes: [
-      'above the micro-purchase threshold, but not over the simplified acquisition threshold, shall be set aside for small business',
+      'acquisition of supplies or services that has an anticipated dollar value above the micro-purchase threshold, but not over the simplified acquisition threshold, shall be set aside for small business',
     ],
     rationale:
       'FAR 19.502-2 Total small business set-asides: above the micro-purchase threshold and up to the simplified acquisition threshold a set-aside is required unless there is no reasonable expectation of two or more competitive small business offers',
@@ -417,7 +428,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     title: 48,
     expected: ['48:19.601'],
     quotes: [
-      'A Certificate of Competency (COC) is the certificate issued by the Small Business Administration (SBA) stating that the holder is responsible',
+      'A contracting officer shall, upon determining an apparent successful small business offeror to be nonresponsible, refer that small business to the SBA for a possible COC',
     ],
     rationale:
       'FAR 19.601 General defines the COC and requires the contracting officer to refer an apparently successful small business offeror found nonresponsible to SBA',
@@ -471,11 +482,13 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
   {
     id: 'cq-027',
     topic: 'subcontracting',
-    query: 'Which clause do I use for my small business subcontracting plan?',
+    query: '52.219-9',
     category: 'bare-citation',
     title: 48,
     expected: ['48:52.219-9'],
-    quotes: ['52.219-9 Small Business Subcontracting Plan.'],
+    quotes: [
+      'As prescribed in 19.708(b), insert the following clause: Small Business Subcontracting Plan',
+    ],
     rationale:
       'the clause number a contractor pastes in; FAR 52.219-9 Small Business Subcontracting Plan is the clause itself',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -488,7 +501,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:52.219-8'],
-    quotes: ['52.219-8 Utilization of Small Business Concerns.'],
+    quotes: [
+      'shall have the maximum practicable opportunity to participate in performing contracts let by any Federal agency, including contracts and subcontracts',
+    ],
     rationale:
       'FAR 52.219-8 Utilization of Small Business Concerns carries the policy that small business concerns get the maximum practicable opportunity to participate, including in subcontracts',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -502,8 +517,8 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     title: 48,
     expected: ['48:19.705-7', '48:52.219-16'],
     quotes: [
-      'Maximum practicable utilization of small business, veteran-owned small business, service-disabled veteran-owned small business, HUBZone small business, small disadvantaged business',
-      'Failure to make a good faith effort to comply with the subcontracting plan, as used in this clause, means a willful or intentional failure',
+      'The fact that the contractor failed to meet its subcontracting goals does not, in and of itself, constitute a failure to make a good faith effort',
+      'the Contractor shall pay the Government liquidated damages in an amount stated',
     ],
     rationale:
       'FAR 19.705-7 Compliance with the subcontracting plan says liquidated damages are paid when the good faith effort fails, and 52.219-16 is the clause that imposes them',
@@ -518,7 +533,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     title: 48,
     expected: ['48:32.009-1'],
     quotes: [
-      'agrees to make payments to the small business subcontractor within 15 days of receiving the accelerated payment from the Government',
+      'the prime contractor agrees to make payments to the small business subcontractor within 15 days of receiving the accelerated payment from the Government',
     ],
     rationale:
       'FAR 32.009-1 General sets the accelerated-payment goal of 15 days after a proper invoice to small business contractors and to primes that pay their small business subcontractors within 15 days',
@@ -591,7 +606,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:31.205-20'],
-    quotes: ['costs of preparing and issuing stock rights are unallowable (but see 31.205-28)'],
+    quotes: [
+      'Interest on borrowings (however represented), bond discounts, costs of financing and refinancing capital (net worth plus long-term liabilities)',
+    ],
     rationale:
       'FAR 31.205-20 Interest and other financial costs makes interest on borrowings unallowable, with stated exceptions',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -694,7 +711,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     title: 2,
     expected: ['2:200.113'],
     quotes: [
-      'must promptly disclose whenever, in connection with the Federal award (including any activities or subawards thereunder), it has credible evidence',
+      'whenever, in connection with the Federal award (including any activities or subawards thereunder), it has credible evidence of the commission of a violation of Federal criminal law involving fraud',
     ],
     rationale:
       '2 CFR 200.113 Mandatory disclosures requires prompt disclosure on credible evidence of specified federal criminal law violations connected to the award',
@@ -724,7 +741,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     title: 2,
     expected: ['2:200.305'],
     quotes: [
-      'The recipient or subrecipient must be paid in advance, provided it maintains or demonstrates the willingness to maintain',
+      'The recipient or subrecipient must be paid in advance, provided it maintains or demonstrates the willingness to maintain both written procedures',
     ],
     rationale:
       '2 CFR 200.305 Federal payment covers advance payments, which must be limited to the minimum amounts needed and timed to immediate cash requirements',

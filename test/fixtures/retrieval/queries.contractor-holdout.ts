@@ -19,7 +19,8 @@ import { CONTRACTOR_TEXT_DATE, type ContractorQuestion } from './queries.contrac
  * from memory and unconfirmed candidates were dropped. Every answerable
  * entry also carries `quotes`: one short exact quote per expected section,
  * checked against the live text on 2026-12-26, for the person who reviews
- * this set to read.
+ * this set to read. A quote is a line of the section's body, never its
+ * heading.
  *
  * `id`s are `ch-` prefixed and `query` strings do not overlap the main
  * set, so `test/contractor-questions.test.ts` can prove the two sets are
@@ -116,7 +117,7 @@ export const CONTRACTOR_HOLDOUT_QUESTIONS: readonly ContractorQuestion[] = [
     title: 48,
     expected: ['48:19.502-3'],
     quotes: [
-      'The contracting officer shall set aside a portion or portions of an acquisition, except for construction, for exclusive small business participation when',
+      'The contracting officer shall set aside a portion or portions of an acquisition, except for construction, for exclusive small business participation',
     ],
     rationale:
       'FAR 19.502-3 Partial set-asides of contracts other than multiple-award contracts covers dividing an acquisition into portions for exclusive small business participation',
@@ -133,7 +134,7 @@ export const CONTRACTOR_HOLDOUT_QUESTIONS: readonly ContractorQuestion[] = [
     title: 48,
     expected: ['48:52.209-6'],
     quotes: [
-      'shall not enter into any subcontract, in excess of the threshold specified in FAR 9.405-2(b) on the date of subcontract award',
+      'shall not enter into any subcontract, in excess of the threshold specified in FAR 9.405-2(b) on the date of subcontract award, with a Contractor that is debarred',
     ],
     rationale:
       'FAR 52.209-6 Protecting the Government’s Interest When Subcontracting With Contractors Debarred, Suspended, Proposed for Debarment, or Voluntarily Excluded is the clause that governs it',
