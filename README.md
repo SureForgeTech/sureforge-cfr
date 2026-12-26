@@ -606,7 +606,11 @@ snapshots and never contacts eCFR), while `get_section_at`, `diff_issues` and
 `redline` fetch from eCFR on demand (a point-in-time revision, or two issue
 dates' full-title XML); a fetched document is reused for up to five minutes by
 the process that fetched it (at most four documents are kept), and concurrent
-readers of the same date share one upstream fetch. Search and section
+readers of the same date share one upstream fetch. When eCFR does not
+answer, those three say so instead of failing with a generic error, and the
+HTTP API answers `504 upstream_unreachable`. That normally takes under 25
+seconds, but only four documents are fetched at a time, so a request that has
+to wait its turn on a busy server takes longer. Search and section
 responses carry a freshness envelope (`indexStale` + a `notice` when the local
 index has aged out) so a client can never unknowingly quote a lapsed version.
 

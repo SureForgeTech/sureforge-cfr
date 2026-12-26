@@ -5,6 +5,7 @@ import { CHANGE_LIST_CAP } from '../core/changes.js';
 import { SemaphoreOverflowError } from '../core/semaphore.js';
 import type { CFRService } from '../core/service.js';
 import { ServiceError, StructureError, UpstreamFormatError } from '../core/errors.js';
+import { noAnswerMessage } from '../core/http-client.js';
 import type { Logger } from '../logger.js';
 import { canonicalIp, RateLimiter } from './rate-limit.js';
 import { UI_CSP, UI_CSS, UI_HTML, UI_HTML_DEMO, UI_JS } from './ui.js';
@@ -501,9 +502,9 @@ function handleBrowse(
  * The `await` rejects into the same catch every sync handler uses:
  * `ServiceError` maps through `statusFor` (400/404 + client-safe message),
  * a full upstream queue (`SemaphoreOverflowError`) answers 503
- * `upstream_busy`, and anything else (`HttpError` from an upstream fetch,
- * `SyncError`) falls to the generic 500 path with the detail logged
- * server-side only.
+ * `upstream_busy`, an eCFR that gave no answer is 504 `upstream_unreachable`,
+ * and anything else (an eCFR error status, `SyncError`) falls to the generic
+ * 500 path with the detail logged server-side only.
  */
 async function handleDiff(
   service: CFRService,
@@ -562,9 +563,10 @@ async function handleDiff(
  * The `await` rejects into the same catch every sync handler uses:
  * `ServiceError` maps through `statusFor` (invalid_input → 400, not_found →
  * 404 — a citation missing from BOTH dates), a full upstream queue
- * (`SemaphoreOverflowError`) answers 503 `upstream_busy`, and anything else
- * (`HttpError` from an upstream fetch, `SyncError`) falls to the generic 500
- * path with the detail logged server-side only.
+ * (`SemaphoreOverflowError`) answers 503 `upstream_busy`, an eCFR that gave
+ * no answer is 504 `upstream_unreachable`, and anything else (an eCFR error
+ * status, `SyncError`) falls to the generic 500 path with the detail logged
+ * server-side only.
  */
 async function handleRedline(
   service: CFRService,
@@ -1250,6 +1252,21 @@ export function createHttpServer(
             503,
             errorBody('upstream_busy', 'too many requests in flight — retry shortly'),
           );
+          return;
+        }
+        // eCFR was not reached, or gave no complete answer. The reader can
+        // act on that, so it is said; the raw detail stays in the log.
+        const noAnswer = noAnswerMessage(error);
+        if (noAnswer !== null) {
+          logger.error('eCFR gave no answer', {
+            path: url.pathname,
+            message: error instanceof Error ? error.message : String(error),
+          });
+          if (!res.headersSent) {
+            sendJson(req, res, 504, errorBody('upstream_unreachable', noAnswer));
+          } else {
+            res.end();
+          }
           return;
         }
         // An upstream-DATA fault: eCFR answered, and what it sent is not what
