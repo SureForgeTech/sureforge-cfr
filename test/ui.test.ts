@@ -1390,6 +1390,16 @@ describe('UI redline view (M5 slice 2)', () => {
     expect(again?.url).not.toContain('title=');
   });
 
+  it('drops the preserved title when the citation is edited to a FAR name', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/redline?from=2026-01-01&to=2026-06-01&citation=4.130&title=38');
+    harness.element('redline-citation').value = 'FAR 52.204-21';
+    harness.element('redline-form').dispatch('submit', { preventDefault: () => undefined });
+    await harness.flush();
+    expect(harness.calls.at(-1)?.url).toContain('citation=FAR+52.204-21');
+    expect(harness.calls.at(-1)?.url).not.toContain('title=');
+  });
+
   it('strips any part-scope token from dated links, not just numeric parts', async () => {
     const harness = makeHarness();
     await harness.navigate('#/redline?from=2026-01-01&to=2026-06-01&citation=4.125%20(part%20IV)');
