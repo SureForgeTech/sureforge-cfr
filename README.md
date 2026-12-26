@@ -123,7 +123,8 @@ Next: [connect an AI app](#use-with-claude-mcp), or follow
 - **Reading and citation checks:** `cfr-free get` reads one provision
   directly, `cfr-free refs` shows outgoing, cross-title, incoming and
   statutory citation links, `cfr-free cite-check` verifies citations in text
-  or a file against the local index, and `cfr-free doctor` runs offline
+  or a file against the local index, `cfr-free clauses` checks the clause list
+  of a solicitation, and `cfr-free doctor` runs offline
   readiness checks for Node, the index and MCP client configuration.
   `get`, `refs` and `cite-check` run the same startup readiness refresh as
   `search` when a configured title is missing or stale; with an already-populated
@@ -395,6 +396,51 @@ cfr-free cite-check notes.md
 cfr-free cite-check --text "See 38 CFR 4.130 and 28 CFR 16.3."
 cfr-free cite-check notes.md --json --title 38
 ```
+
+`cfr-free clauses` reads the FAR, DFARS and other agency clauses listed in a solicitation and checks each one
+against Title 48 in the local index:
+
+```bash
+cfr-free clauses section-i.txt
+cfr-free clauses clause-list.csv --format csv > checked.csv
+cfr-free clauses clause-list.md --format json
+```
+
+The file is read on your computer and goes nowhere: the command makes no network request, not even to refresh
+an old index. It reads plain text, Markdown and CSV. PDF and Word files are not supported, so save the list as
+text first. For each clause you get the listed title and date, the indexed heading and the date printed in the
+indexed clause, any alternate, a link, and one status: `match`, `date differs`, `title differs`, `not found` or
+`needs a person to look`. A difference is something to check, not an error in the solicitation: an older date
+or a deviation can be intentional, and a local clause is not in the CFR.
+
+`match` means that every word listed for the clause was read and agrees: the words on its line, right under it
+and in the first paragraph after it. Anything else there, such as `tailored`, `waived` or a second date, is quoted
+and left to a person. So are two clauses with titles on one line, and anything that only looks like a clause
+number (`52.2O4-21`, `53.204-21`). The note of a match says when no title or no date was listed, and what was
+seen but not compared: a statute in brackets.
+
+`match` is said for a small set of layouts only, and they are these:
+
+- a **clause line**: one clause number with the words and the date that belong to it, such as
+  `52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)`; the title may wrap onto the
+  next line.
+- a **table row read as it was written**: a row of a table whose header names no column the reader has to
+  interpret, so every cell is read exactly as it stands. A table row with no header row is read as a clause line.
+
+Anything else is `needs a person to look`, and the note says why: a sign beside or after the number (`[ ]`, `☐`,
+`X`), a table column the reader had to interpret (the header it guessed from is quoted), a heading over the
+clause, a second clause on the line, a deviation, an alternate the indexed text does not print, or words that were
+not read.
+
+Every other line is either plainly neutral (a page number, a bare section heading, a table's header or rule,
+`(End of clause)`) or listed at the end as a line that was not read. Look at those: a sentence further up or down
+can change a clause that says `match`. A heading that says it is about deviations, or about tailored, waived or
+deleted clauses, is held against every clause under it, but it is found by such words and one that puts it
+differently is only listed.
+
+Every report carries the index date, and a list is never cut short (a file over 5 MB is refused). The exit code
+is 0 whatever the statuses are, 2 when the file cannot be read or lists no clause, and 3 when Title 48 is not
+indexed.
 
 `cfr-free doctor` runs offline readiness checks — Node.js version (at least
 22.16), index open/integrity, index file permissions, and MCP client
@@ -768,8 +814,8 @@ eCFR API ──sync──▶ SQLite (sections + FTS5 + structure meta)
 - `src/titan/` — HTTP JSON API
 - `src/commands/` — one entrypoint per subcommand: `mcp`, `mcp install`,
   `update`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
-  `refs`, `cite-check`, `doctor`, `serve`, `export`, `verify`, and the
-  `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
+  `refs`, `cite-check`, `clauses`, `doctor`, `serve`, `export`, `verify`,
+  and the `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
 - `docs/SPEC.md` — the design authority
 
 Sync is atomic: the title's slice of the index is replaced inside one

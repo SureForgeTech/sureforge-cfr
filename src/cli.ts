@@ -10,6 +10,7 @@ import { normalizePartNumber, PART_NUMBER_PATTERN } from './core/part-number.js'
 import { formatExportReport, runExportCommand } from './commands/export.js';
 import { formatSnapshotComparison, runCompareCommand } from './commands/compare.js';
 import { formatCiteCheckReport, runCiteCheckCommand } from './commands/cite-check.js';
+import { formatClauseReport, runClausesCommand, type ClausesFormat } from './commands/clauses.js';
 import { formatRefsGraph, runRefsCommand } from './commands/refs.js';
 import { formatDoctorReport, runDoctorCommand } from './commands/doctor.js';
 import { formatIssueDiff, runDiffCommand } from './commands/diff.js';
@@ -92,6 +93,10 @@ Usage:
                           Show outgoing, cross-title, incoming, and statutory citation links
   cfr-free cite-check (<path> | --text "...") [--title N] [--json] [--demo]
                           Verify CFR citations in text or a file against the local index
+  cfr-free clauses <file> [--format table|csv|json]
+                          Check a solicitation's FAR/DFARS clause list against the local
+                          index: number, title, date and alternate. Reads text, Markdown
+                          and CSV, not PDF or Word. The file stays on this computer
   cfr-free doctor [--json]
                           Check Node version, index health, permissions, and MCP client config
   cfr-free help           Show this help
@@ -222,6 +227,7 @@ export type Command =
   | 'refs'
   | 'doctor'
   | 'cite-check'
+  | 'clauses'
   | 'serve'
   | 'export'
   | 'verify'
@@ -283,6 +289,11 @@ export type ParsedCommand =
       readonly title?: number | undefined;
       readonly json: boolean;
       readonly demo?: boolean | undefined;
+    }
+  | {
+      readonly command: 'clauses';
+      readonly filePath: string;
+      readonly format: ClausesFormat;
     }
   | {
       readonly command: 'serve';
@@ -366,6 +377,7 @@ export type ParsedCommand =
         | 'refs'
         | 'doctor'
         | 'cite-check'
+        | 'clauses'
         | 'help'
         | 'mcp-install'
         | 'verify'
@@ -1249,6 +1261,32 @@ function parseCiteCheckArgs(rest: readonly string[]): ParsedCommand {
   };
 }
 
+function parseClausesArgs(rest: readonly string[]): ParsedCommand {
+  let format = 'table';
+  const files: string[] = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    const arg = rest[i] as string;
+    if (arg === '--format') {
+      i += 1;
+      format = rest[i] ?? '';
+    } else if (arg.startsWith('--format=')) {
+      format = arg.slice('--format='.length);
+    } else if (arg.startsWith('-')) {
+      throw new CliError(`unknown option for clauses: ${arg}`);
+    } else {
+      files.push(arg);
+    }
+  }
+  if (format !== 'table' && format !== 'csv' && format !== 'json') {
+    throw new CliError('--format must be table, csv or json');
+  }
+  const [filePath, ...extra] = files;
+  if (filePath === undefined || extra.length > 0) {
+    throw new CliError('clauses requires one file (e.g. `cfr-free clauses clause-list.csv`)');
+  }
+  return { command: 'clauses', filePath, format };
+}
+
 function parseRefsFlag(
   arg: string,
   next: string | undefined,
@@ -1311,6 +1349,7 @@ const ARG_PARSERS = new Map<string, (rest: readonly string[]) => ParsedCommand>(
   ['get', parseGetArgs],
   ['refs', parseRefsArgs],
   ['cite-check', parseCiteCheckArgs],
+  ['clauses', parseClausesArgs],
   ['export', parseExportTarget],
   ['diff', parseDiffArgs],
   ['compare', parseCompareArgs],
@@ -1803,6 +1842,10 @@ async function dispatchConfigCommand(
   if (command === 'doctor') return runDoctorDispatch(parsed, config, io);
   if (command === 'refs') return await runRefsDispatch(parsed, config, logger, io);
   if (command === 'cite-check') return await runCiteCheckDispatch(parsed, config, logger, io);
+  if (command === 'clauses') {
+    io.out(formatClauseReport(runClausesCommand(config, parsed.filePath), parsed.format));
+    return EXIT.OK;
+  }
   if (command === 'search') return await runSearchDispatch(parsed, config, logger, io);
   if (PROVISION_READ_COMMANDS.has(command)) {
     return await runProvisionRead(parsed, logger, io);

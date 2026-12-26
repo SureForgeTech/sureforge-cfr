@@ -16,7 +16,7 @@ A self-hosted **Code of Federal Regulations (CFR) data service ("Titan")** plus 
 Single npm package, one CLI (`cfr-free`) with subcommands (default: `mcp`):
 
 ```
-mcp  mcp install  vibe  update  diff  compare  redline  historical  search  get  refs  cite-check  doctor  serve  demo  export  verify  help  version
+mcp  mcp install  vibe  update  diff  compare  redline  historical  search  get  refs  cite-check  clauses  doctor  serve  demo  export  verify  help  version
 ```
 
 Signatures and one-line purposes live in `USAGE` (`src/cli.ts`); `help`
@@ -88,7 +88,48 @@ checked (`summary.truncated` is true past that), and the CLI exits 1 when any ci
 ambiguous or mismatched. `get`, `refs` and `cite-check` run the same startup readiness refresh as
 `search` when configured titles are missing or stale unless `CFR_AUTO_SYNC=0` (a failed refresh
 falls back to the existing rows);
-`--demo` reads the offline demo data. `cfr-free doctor [--json]` runs offline
+`--demo` reads the offline demo data. `cfr-free clauses <file>` (`--format table|csv|json`)
+checks the clause list of a solicitation (text, Markdown or CSV by its `.csv` name; PDF and
+Word are refused) against Title 48 in the local index. It never syncs or refreshes, so it
+makes no network request; the report carries the index date. A clause number is any
+`52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …), `752.70nn` or
+`970.52nn-n`; spaces, a line break or an invisible character inside one are read through, and what only
+looks like one is reported as unreadable. Each distinct entry
+gets one status: `match`, `date differs`, `title differs`, `not found` or `needs a person to
+look` (a deviation, a reserved section, an alternate or a date the indexed text does not
+print, a FAR/DFARS name on the other's number, an unreadable number, or words that were not read).
+`match` needs every word listed for the clause to be read and to agree; words left over are quoted in the note,
+and a match says what was not listed (`no date was listed`) or not compared (a statute in brackets).
+
+`match` is said only for a small, written-down set of layouts, and there are two:
+
+- **a clause line** — one clause number on a line with the words and the date that belong to it, such as
+  `52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)`. The title may wrap onto
+  the next line, the number may carry a neutral sign before it (a bullet, an enumerator, `FAR`), and the line may
+  end with a full stop.
+- **a table row read as it was written** — a row of a table whose header names no column the reader has to
+  interpret (no `Section`, `Type`, `Alt` or `Deviation` column), so that every cell is read exactly as it stands.
+  A table row with no header row at all is read as a clause line.
+
+Every other layout is `needs a person to look`, and the note says why: a sign beside or after the number
+(`[ ]`, `☐`, `X`), a table column the reader had to interpret (the header it guessed from is quoted), a heading
+over the clause, a second clause on the line, a deviation, a reserved section, an alternate the indexed text does
+not print, a FAR/DFARS name on the other's number, a number that cannot be read, or words that were not read.
+
+Every line (in CSV, every row) that is not blank has one of three places. It goes with the clause
+above it: the lines right under the number, and the lines after an empty line up to and including the first
+paragraph that is not its title or date. Or it is one of a short list of neutral shapes: a page number, a heading made only of words
+such as `Section I`, `contract` and `clauses`, a table's header or rule, `(End of clause)`. Or it is reported in
+`linesNotRead` (all counted, the first 100 shown, 200 characters each). A line above a clause that goes with no
+other clause also counts for it when no empty line is between, unless it ends with a colon, and a heading, an introduction or
+the paragraph above that names a deviation, tailoring, a waiver, a deletion or the like counts for the clauses under it.
+Two or more numbers on one line are left to a person unless the line is a bare list of numbers. A table's
+header can say what a cell means (`I` under `Alternate`; any mark under `Deviation`), but a cell under
+`Section`, `Type` and the like is left out only when it holds what such a column holds. Titles are compared by
+their words, and dates by month and year, each alternate's date apart from the clause's. Entries that say the
+same, and bare numbers, are kept as `other_lines` of the row that lists the clause.
+A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
+a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and
 MCP client configuration, exiting 1 on an error check.
 `cfr-free export` filters `--title N`, `--part P` and `--citation C[,C...]`
@@ -105,7 +146,7 @@ src/
   terminal-logger.ts  the same log as plain text and one progress line, for a person at a terminal
   process-utils.ts    idempotent shutdown handling shared by serve/mcp
   version.ts          package-version resolution seam
-  commands/           per-subcommand entrypoints (cite-check, compare, diff,
+  commands/           per-subcommand entrypoints (cite-check, clauses, compare, diff,
                       doctor, export, get, historical, mcp, mcp-install,
                       redline, refs, search, serve, sync, verify, vibe,
                       vibe-ui, welcome)
@@ -117,6 +158,13 @@ src/
     changes.ts        sync change report: hash diff between syncs
     citations.ts      parse/normalize "38 CFR 4.125", "38 C.F.R. § 4.125", "§ 4.125", "4.125"
     cite-check.ts     offline CFR citation scanner (explicit, bare § and FAR/DFARS-named citations)
+    clause-entry.ts   one line with clause numbers: its numbers, marks and words
+    clause-list.ts    gives every line of a solicitation a place: with a clause, neutral, or not read
+    clause-number.ts  finds clause numbers, and what only looks like one
+    clause-report.ts  compares a listed clause with the indexed one: one plain status each
+    clause-table.ts   turns a table row into a line, by what its header says
+    clause-words.ts   reads the dates, alternates and deviations out of a clause's words
+    csv.ts            CSV in and out; a cell that would run as a formula is written as text
     demo-data.ts      offline fixture store: core Title 38 provisions + contractor excerpts
     diff.ts           point-in-time diff (no local index): fetch two issue dates, hash per citation
     ecfr.ts           eCFR endpoints: dates, structure, full-title XML, section renderer, search
