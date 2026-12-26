@@ -5,7 +5,7 @@
 ## Scope
 
 - **Source:** GAO bid-protest decisions on www.gao.gov. Links only.
-- **Clauses:** the ten FAR and DFARS clauses named in the owner's approval on issue #138 (comment of 2026-12-26).
+- **Clauses:** the ten FAR and DFARS clauses listed in the approval record on issue #138 (comment of 2026-12-26). The agent chose them, because the owner named none.
 - **Per clause:** at most three decisions, newest first.
 - **This list is short and not complete.** See [Limits](#limits).
 
@@ -70,8 +70,7 @@ GAO's web page for Radiance Technologies prints the clause number as "52.21928".
 
 ## Limits
 
-- A listed decision contains the clause number. That does not mean it interprets the clause or turns on it. Some only
-  mention the clause, and in Hatalom and Tryfacta the text says the solicitation did not include it.
+- A listed decision contains the clause number. That does not mean it interprets the clause or turns on it. Some only mention the clause, and in Tryfacta the text says the solicitation did not include it.
 - Decisions can refer to different versions of a clause. Casey & Company (FAR 52.212-1) and LJR Solutions
   (FAR 52.219-14) refer to the "RFO" version.
 - "Newest" means newest among what GAO's search returned on 2026-12-26. Other decisions may cite these clauses.
