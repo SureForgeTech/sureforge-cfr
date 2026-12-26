@@ -117,7 +117,9 @@ change, no crawl.
    needing its own SPEC change and its own review.
 
 The short list of step 1 to step 3 is merged as pull request #474
-(`docs/research/gao-decision-links-2026-12-26.md`). Step 4 — a person opens
+(`docs/research/gao-decision-links-2026-12-26.md`). It is smaller than step 1
+describes: it lists at most three decisions per clause, newest first, and says
+that it is not complete. Step 4 — a person opens
 every link and the error count is published — is still open.
 
 This keeps #442's "design note first, no code" rule and #138's defer intact:
