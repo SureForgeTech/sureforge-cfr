@@ -213,6 +213,13 @@ const MARK_RE = new RegExp(
   'u',
 );
 
+/**
+ * A box that is empty, such as `[ ]`. A box with a mark in it is read by
+ * MARK_RE below; an empty one is punctuation, and punctuation must not hide a
+ * mark that a person has to look at.
+ */
+const EMPTY_BOX_RE = /\[\s*\]|\(\s*\)/g;
+
 /** Read the words listed for a clause. */
 export function readDetails(raw: string): ListedDetails {
   const whole = raw.replace(/ {2,}/g, ' ');
@@ -233,6 +240,7 @@ export function readDetails(raw: string): ListedDetails {
     unread: [
       ...dates.unread,
       ...(mark === null ? [] : [mark[0]]),
+      ...[...named.matchAll(EMPTY_BOX_RE)].map(([box]) => box),
       ...(whole.length > MAX_WORDS_CHARS ? ['what follows the first 4,000 characters'] : []),
     ],
   };

@@ -99,8 +99,24 @@ gets one status: `match`, `date differs`, `title differs`, `not found` or `needs
 look` (a deviation, a reserved section, an alternate or a date the indexed text does not
 print, a FAR/DFARS name on the other's number, an unreadable number, or words that were not read).
 `match` needs every word listed for the clause to be read and to agree; words left over are quoted in the note,
-and a match says what was not listed (`no date was listed`) or not compared (a statute in brackets, a mark before
-the number). Every line (in CSV, every row) that is not blank has one of three places. It goes with the clause
+and a match says what was not listed (`no date was listed`) or not compared (a statute in brackets).
+
+`match` is said only for a small, written-down set of layouts, and there are two:
+
+- **a clause line** — one clause number on a line with the words and the date that belong to it, such as
+  `52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)`. The title may wrap onto
+  the next line, the number may carry a neutral sign before it (a bullet, an enumerator, `FAR`), and the line may
+  end with a full stop.
+- **a table row read as it was written** — a row of a table whose header names no column the reader has to
+  interpret (no `Section`, `Type`, `Alt` or `Deviation` column), so that every cell is read exactly as it stands.
+  A table row with no header row at all is read as a clause line.
+
+Every other layout is `needs a person to look`, and the note says why: a sign beside or after the number
+(`[ ]`, `☐`, `X`), a table column the reader had to interpret (the header it guessed from is quoted), a heading
+over the clause, a second clause on the line, a deviation, a reserved section, an alternate the indexed text does
+not print, a FAR/DFARS name on the other's number, a number that cannot be read, or words that were not read.
+
+Every line (in CSV, every row) that is not blank has one of three places. It goes with the clause
 above it: the lines right under the number, and the lines after an empty line up to and including the first
 paragraph that is not its title or date. Or it is one of a short list of neutral shapes: a page number, a heading made only of words
 such as `Section I`, `contract` and `clauses`, a table's header or rule, `(End of clause)`. Or it is reported in

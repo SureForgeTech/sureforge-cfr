@@ -50,6 +50,8 @@ function isNeutralHeading(text: string): boolean {
 /** A heading, or the introduction of a list: it is about what stands under it. */
 const HEADS_RE =
   /^\s*#|^\W*(?:section|part)\b|:\W*$|\b(?:clauses|provisions|deviations|alternates)\W*$/i;
+/** A heading that names a section: it ends what stands over the clauses. */
+const SECTION_RE = /^\W*section [a-m](?![a-z])/i;
 /** Words that say a clause is not used as it stands. */
 const CHANGES_RE =
   /deviat|\b20\d\d-o\d{4}|\bdev\b|alternate|tailor|waive|delet|modified|amended|changed|remov|replac|revised|supersed|except|exempt|cancel|\bvoid|omit|in lieu|reserved|\bn[o']t (?:be )?(?:appl|us|incl|incorp)/i;
@@ -65,6 +67,10 @@ interface OpenEntry {
   /** The line right above it, and what it certainly stands under. */
   readonly above: string;
   readonly over: readonly string[];
+  /** The header of the table the row came from, when there was one. */
+  readonly header: string | null;
+  /** True when the reader had to guess what a column holds to read the row. */
+  readonly guessed: boolean;
   /** What was read since the last empty line. */
   paragraph: string[];
   /** True once an earlier paragraph gave it words. */
@@ -81,20 +87,26 @@ class ListReader {
   private entry: OpenEntry | null = null;
   private columns: Columns | null = null;
   private inTable = false;
+  /** The header row of the table being read, when the columns were read by guesswork. */
+  private header = '';
   /** The line right above, whether it is no other clause's, and the last heading of a change. */
   private above = '';
   private loose = false;
   private heading = '';
 
   read(row: Row): void {
-    if (!row.table) this.inTable = false;
+    if (!row.table) {
+      this.inTable = false;
+      this.header = '';
+    }
     if (!this.inTable) this.columns = null;
     const whole = row.cells.filter((cell) => cell !== '').join(' | ');
     if (whole === '') return this.endParagraph();
-    const read = this.columns === null ? whole : readCells(row.cells, this.columns);
-    const text = read === '' ? whole : read;
+    const read =
+      this.columns === null ? { text: whole, guessed: false } : readCells(row.cells, this.columns);
+    const text = read.text === '' ? whole : read.text;
     const found = findNumbers(text);
-    if (found.length > 0) return this.readNumbers(row, text, found);
+    if (found.length > 0) return this.readNumbers(row, text, found, read.guessed);
     if (this.readColumns(row, text) || this.isNeutral(row, whole)) return;
     this.place(row, text);
     this.readHeading(text);
@@ -105,12 +117,19 @@ class ListReader {
     return { clauses: this.clauses, notRead: this.notRead };
   }
 
-  private readNumbers(row: Row, text: string, found: readonly FoundNumber[]): void {
+  private readNumbers(
+    row: Row,
+    text: string,
+    found: readonly FoundNumber[],
+    guessed: boolean,
+  ): void {
     this.closeEntry();
     const head = readNumberLine(row.line, text, found);
     this.entry = {
       ...{ head, tail: [], above: this.above },
       over: [...(this.loose ? [this.above] : []), this.heading],
+      header: this.header === '' ? null : this.header,
+      guessed,
       ...{ paragraph: [head.words], worded: head.numbers.length > 1, open: true },
     };
     this.inTable = row.table;
@@ -126,6 +145,9 @@ class ListReader {
     if (header === null || (this.inTable && !header.whole)) return false;
     this.columns = header.columns;
     this.inTable = true;
+    // The header names the columns: it is never swallowed, and the rows under
+    // it carry it, so that the guess the reader made is always visible.
+    this.header = text;
     if (!header.whole) this.place(row, text);
     return true;
   }
@@ -137,7 +159,10 @@ class ListReader {
       return true;
     if (!isNeutralHeading(whole)) return false;
     // The heading of the page, printed again, does not end the heading above.
-    if (!this.headings.has(whole) && !/\bcont/i.test(whole)) this.heading = '';
+    // A subheading does not end it either; only a new section does.
+    if (!this.headings.has(whole) && !/\bcont/i.test(whole)) {
+      if (!saysChanged(this.heading) || SECTION_RE.test(whole)) this.heading = '';
+    }
     this.headings.add(whole);
     return true;
   }
@@ -157,7 +182,13 @@ class ListReader {
     // An ordinary sentence above a list holds until the next paragraph.
     if (this.above === '' && !HEADS_RE.test(this.heading)) this.heading = '';
     const ours = this.entry?.open !== true;
-    if ((ours || HEADS_RE.test(text)) && saysChanged(text)) this.heading = text;
+    if ((ours || HEADS_RE.test(text)) && saysChanged(text)) {
+      // A heading that says the clauses are changed is not lost to a later
+      // heading; a new section ends it.
+      if (this.heading === '' || !saysChanged(this.heading) || SECTION_RE.test(text)) {
+        this.heading = text;
+      }
+    }
     this.above = text;
     // The introduction of a list is about no single clause.
     this.loose = ours && !text.endsWith(':');
@@ -177,8 +208,8 @@ class ListReader {
 
   private closeEntry(): void {
     if (this.entry === null) return;
-    const { head, tail, above, over } = this.entry;
-    for (const clause of listClauses(head, tail.join('\n'), { above, over })) {
+    const { head, tail, above, over, header, guessed } = this.entry;
+    for (const clause of listClauses(head, tail.join('\n'), { above, over, header, guessed })) {
       this.clauses.push(clause);
     }
     this.entry = null;

@@ -247,11 +247,10 @@ function dateNotes(details: ListedDetails, printed: PrintedClause): string[] {
 }
 
 /** What a matching entry did not list, so nobody takes it for compared. */
-function gapNotes({ details, title }: Reading, mark: string | null): string[] {
+function gapNotes({ details, title }: Reading): string[] {
   const { date, alternates, statute } = details;
-  const marked = mark === null ? [] : [`what the mark "${mark}" before it means was not read`];
   if (title === '' && date === null && alternates.length === 0) {
-    return ['only the number was listed, so nothing else was compared', ...marked];
+    return ['only the number was listed, so nothing else was compared'];
   }
   const undated = alternates.filter((alternate) => alternate.date === null);
   const notes = undated.map(({ name }) => `no date was listed for Alternate ${name}`);
@@ -259,7 +258,7 @@ function gapNotes({ details, title }: Reading, mark: string | null): string[] {
   if (date === null && undated.length === alternates.length) notes.unshift('no date was listed');
   if (title === '') notes.unshift('no title was listed');
   if (statute) notes.push('the statute named beside it was not compared');
-  return [...notes, ...marked];
+  return notes;
 }
 
 interface Verdict {
@@ -267,8 +266,27 @@ interface Verdict {
   readonly notes: readonly string[];
 }
 
+/**
+ * What the reader did not understand: a sign beside the clause, or a table
+ * whose columns it read by guesswork. Neither may be called a match.
+ */
+function unclearNotes(mark: string | null, guessed: boolean, header: string | null): string[] {
+  return [
+    ...(mark === null ? [] : [`what the mark "${mark}" before it means was not read`]),
+    ...(guessed && header !== null
+      ? [`the columns of the table were read by guesswork: ${header}`]
+      : []),
+  ];
+}
+
 /** The status of a clause that is in the index, and what to say about it. */
-function judge(reading: Reading, printed: PrintedClause, mark: string | null): Verdict {
+function judge(
+  reading: Reading,
+  printed: PrintedClause,
+  mark: string | null,
+  guessed: boolean,
+  header: string | null,
+): Verdict {
   const review = reviewNotes(reading, printed);
   const titles =
     reading.title === '' || reading.titleFits
@@ -276,12 +294,15 @@ function judge(reading: Reading, printed: PrintedClause, mark: string | null): V
       : ['the listed title is not the indexed heading'];
   const dates = dateNotes(reading.details, printed);
   const notes = [...review, ...titles, ...dates];
-  if (review.length > 0) return { status: 'needs a person to look', notes };
+  const unclear = unclearNotes(mark, guessed, header);
+  if (review.length > 0 || unclear.length > 0) {
+    return { status: 'needs a person to look', notes: [...notes, ...unclear] };
+  }
   if (titles.length > 0) return { status: 'title differs', notes };
   if (dates.length > 0) {
     return { status: 'date differs', notes: [...notes, 'an older date can be intentional'] };
   }
-  return { status: 'match', notes: gapNotes(reading, mark) };
+  return { status: 'match', notes: gapNotes(reading) };
 }
 
 const NOT_FOUND_NOTE =
@@ -295,6 +316,12 @@ function compareClause(listed: ListedClause, indexed: PrintedClause | null): Cla
   const reading = readTitle(listed, printed);
   const { details, title } = reading;
   const { status, notes } = verdictOn(listed, reading, printed);
+  // The header of the table is shown, so that the way its columns were
+  // understood is never hidden.
+  const headed =
+    listed.header === null || listed.guessed
+      ? []
+      : [`the table it came from was headed: ${listed.header}`];
   return {
     line: listed.line,
     otherLines: [],
@@ -305,12 +332,12 @@ function compareClause(listed: ListedClause, indexed: PrintedClause | null): Cla
     alternate: nameAlternates(details) || null,
     alternateListedDate: showDates(details.alternates.map(({ date }) => date)),
     ...indexedSide(listed.number, details, printed),
-    note: notes.join('; ') || null,
+    note: [...notes, ...headed].join('; ') || null,
   };
 }
 
 function verdictOn(listed: ListedClause, reading: Reading, printed: PrintedClause | null): Verdict {
-  if (printed !== null) return judge(reading, printed, listed.mark);
+  if (printed !== null) return judge(reading, printed, listed.mark, listed.guessed, listed.header);
   const unread = unreadNote(reading.unread);
   if (listed.conflict !== null || !listed.readable) {
     const reason = listed.conflict ?? UNREADABLE_NOTE;

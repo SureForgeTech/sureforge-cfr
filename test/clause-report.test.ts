@@ -194,9 +194,9 @@ describe('match is said only when every word was read', () => {
     expect(check('52.204-21, 52.204-7').counts.match).toBe(2);
   });
 
-  it('says so when a mark stands before the number', () => {
+  it('says so when a mark stands before the number, and does not call it a match', () => {
     expect(only(`[ ] ${FULL}`)).toMatchObject({
-      status: 'match',
+      status: 'needs a person to look',
       note: 'what the mark "[ ]" before it means was not read',
     });
   });

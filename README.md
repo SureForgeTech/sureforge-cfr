@@ -417,7 +417,20 @@ or a deviation can be intentional, and a local clause is not in the CFR.
 and in the first paragraph after it. Anything else there, such as `tailored`, `waived` or a second date, is quoted
 and left to a person. So are two clauses with titles on one line, and anything that only looks like a clause
 number (`52.2O4-21`, `53.204-21`). The note of a match says when no title or no date was listed, and what was
-seen but not compared: a statute in brackets, or a mark before the number such as `[ ]`.
+seen but not compared: a statute in brackets.
+
+`match` is said for a small set of layouts only, and they are these:
+
+- a **clause line**: one clause number with the words and the date that belong to it, such as
+  `52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)`; the title may wrap onto the
+  next line.
+- a **table row read as it was written**: a row of a table whose header names no column the reader has to
+  interpret, so every cell is read exactly as it stands. A table row with no header row is read as a clause line.
+
+Anything else is `needs a person to look`, and the note says why: a sign beside or after the number (`[ ]`, `☐`,
+`X`), a table column the reader had to interpret (the header it guessed from is quoted), a heading over the
+clause, a second clause on the line, a deviation, an alternate the indexed text does not print, or words that were
+not read.
 
 Every other line is either plainly neutral (a page number, a bare section heading, a table's header or rule,
 `(End of clause)`) or listed at the end as a line that was not read. Look at those: a sentence further up or down

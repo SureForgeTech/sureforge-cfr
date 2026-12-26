@@ -16,6 +16,13 @@ export interface ListedClause {
   readonly entry: boolean;
   /** A check mark or a letter that stands before the number, as written: `[X]`, `☐`. */
   readonly mark: string | null;
+  /**
+   * The header of the table this row came from. It is kept so that the way the
+   * columns were understood is never hidden from the reader.
+   */
+  readonly header: string | null;
+  /** True when the reader had to guess what a column holds to read this row. */
+  readonly guessed: boolean;
 }
 
 /** The FAR and the names of its supplements. */
@@ -103,7 +110,17 @@ export function readNumberLine(
 export function listClauses(
   { line, numbers, entry, mark, words }: NumberLine,
   tail: string,
-  { above, over }: { readonly above: string; readonly over: readonly string[] },
+  {
+    above,
+    over,
+    header,
+    guessed,
+  }: {
+    readonly above: string;
+    readonly over: readonly string[];
+    readonly header: string | null;
+    readonly guessed: boolean;
+  },
 ): ListedClause[] {
   const single = numbers.length === 1;
   const read = readDetails(single ? `${words}\n${tail}` : '');
@@ -111,6 +128,6 @@ export function listClauses(
   const unread = new Set([...others, ...over].filter((text) => text.trim() !== ''));
   const details = { ...read, unread: [...read.unread, ...[...unread].map(shorten)] };
   return numbers.map(({ number, readable, conflict }) => {
-    return { number, readable, line, conflict, details, entry, mark };
+    return { number, readable, line, conflict, details, entry, mark, header, guessed };
   });
 }

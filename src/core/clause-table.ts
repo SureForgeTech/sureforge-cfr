@@ -18,7 +18,7 @@ const ASIDE_RE =
   /#|\b(?:item|line|row|seq|section|page|type|link|url|prescri\w+|ibr|reference|text)\b|^(?:no|number)\.?$/i;
 /** What such a column holds: `12`, `I.2`, `FAR`, `Yes`, an address, `4.1105(a)(1)`. */
 const ASIDE_CELL_RE =
-  /^(?:(?:section )?[a-m]|(?:[a-m][.-]?|)\d{1,4}(?:\.\d)?\.?|d?fars?|clause|provision|[pcxy✓✔☑☒]|yes|\[x\]|(?:by )?reference|full text|ibr|https?:\S+|(?:d?fars? |)\d{1,3}\.\d{3,4}(?:\([a-z\d]\)|\([ivx][ivx]\))*)$/i;
+  /^(?:(?:section )?[a-m]|(?:[a-m][.-]?|)\d{1,4}(?:\.\d)?\.?|d?fars?|clause|provision|yes|(?:by )?reference|full text|ibr|https?:\S+|(?:d?fars? |)\d{1,3}\.\d{3,4}(?:\([a-z\d]\)|\([ivx][ivx]\))*)$/i;
 /** A cell that says there is nothing to say. Every other mark says something. */
 const EMPTY_RE = /^(?:[\s.\u2014-]*|n\/a|no|none|☐|\[ ?\])$/i;
 
@@ -44,20 +44,45 @@ export function readHeader(
   return { columns, whole: columns.filter((role) => role !== null).length === filled.length };
 }
 
-function readCell(cell: string, role: Role): string {
-  if (role === null || role === 'other' || findNumbers(cell).length > 0) return cell;
-  if (EMPTY_RE.test(cell) || (role === 'aside' && ASIDE_CELL_RE.test(cell))) return '';
-  if (role === 'deviation') return `deviation ${cell}`;
+/**
+ * What the reader made of one cell: the text it gives the clause, and whether
+ * it had to guess what the column holds to do so.
+ */
+export interface Cell {
+  readonly text: string;
+  /** True when the reader read the cell by guessing what its column holds. */
+  readonly guessed: boolean;
+}
+
+function readCell(cell: string, role: Role): Cell {
+  if (role === null || role === 'other' || findNumbers(cell).length > 0) {
+    return { text: cell, guessed: false };
+  }
+  // A cell that holds nothing to say is left out; a cell that holds a mark is
+  // a guess about the column, and the header that says so is shown.
+  if (EMPTY_RE.test(cell)) return { text: '', guessed: role !== 'plain' };
+  if (role === 'aside' && ASIDE_CELL_RE.test(cell)) return { text: '', guessed: true };
+  if (role === 'deviation') return { text: `deviation ${cell}`, guessed: true };
+  if (role === 'alternate date') return { text: cell, guessed: true };
+  // A plain column is read as it was written: no guess, no loss.
+  if (role === 'plain') return { text: cell, guessed: false };
   const named = role !== 'alternate' || /\balt|^basic$/i.test(cell);
-  return named ? cell : `Alternate ${cell}`;
+  return { text: named ? cell : `Alternate ${cell}`, guessed: true };
 }
 
 /** The words of a row. The alternate comes last, so the clause's own date is not taken for its. */
-export function readCells(cells: readonly string[], columns: Columns): string {
+export function readCells(cells: readonly string[], columns: Columns): Cell {
   const read = cells.map((cell, at) => readCell(cell, columns[at] ?? null));
-  const pick = (role: Role): string => read.filter((_, at) => columns[at] === role).join(' ');
+  const pick = (role: Role): string =>
+    read
+      .filter((_, at) => columns[at] === role)
+      .map((cell) => cell.text)
+      .join(' ');
   const [alternate, date] = [pick('alternate').trim(), pick('alternate date').trim()];
-  const own = read.filter((_, at) => !columns[at]?.startsWith('alternate'));
+  const own = read
+    .filter((_, at) => !columns[at]?.startsWith('alternate'))
+    .map((cell) => cell.text);
   const dated = alternate === '' ? `alternate dated ${date}` : `${alternate} (${date})`;
-  return [...own, date === '' ? alternate : dated].filter((cell) => cell !== '').join(' | ');
+  const text = [...own, date === '' ? alternate : dated].filter((cell) => cell !== '').join(' | ');
+  return { text, guessed: read.some((cell) => cell.guessed) };
 }
