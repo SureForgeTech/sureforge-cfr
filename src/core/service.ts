@@ -1,9 +1,12 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import {
+  agencyProblem,
+  agencyReadProblem,
   normalizeCitation,
   normalizeTitledCitation,
   parseAgencyCitation,
+  parseAgencyPart,
   upstreamCitation,
 } from './citations.js';
 import { datedSourceUrlFor, sourceUrlFor } from './urls.js';
@@ -34,7 +37,15 @@ import {
 } from './query.js';
 import { servingTitle } from '../config.js';
 import { ACTIVE_TITLES } from './titles.js';
-import { DEFAULT_TITLE, Store, type SearchHit, type SectionRow, type TitleScope } from './store.js';
+import {
+  DEFAULT_TITLE,
+  Store,
+  type SearchHit,
+  type SearchOutcome,
+  type SearchQuery,
+  type SectionRow,
+  type TitleScope,
+} from './store.js';
 
 /**
  * Application facade shared by the MCP server and the HTTP API. All input
@@ -671,6 +682,27 @@ function parseCitation(input: string): ResolvedCitation | null {
   return plain === null ? null : { ...plain, title: undefined };
 }
 
+/** What a search query cites: a provision or a whole part, and a warning when the scope omits it. */
+function readCitedScope(query: string, scope: TitleScope) {
+  const citation = parseCitation(stripParagraphSuffix(query));
+  const namedPart = parseAgencyPart(query);
+  const citedTitle = citation?.title ?? namedPart?.title;
+  const scopeNotice =
+    scope !== 'all' && citedTitle !== undefined && citedTitle !== scope
+      ? `The citation names Title ${citedTitle}, outside the Title ${scope} search scope. Pass title=${citedTitle} to search that title.`
+      : null;
+  return { citation, namedPart, citedTitle, scopeNotice };
+}
+
+/** The grounding split of a query; an agency name read as a title is never an unmatched word. */
+function groundQuery(query: string, scope: TitleScope, hits: readonly PresentedHit[]) {
+  const read = grounding(queryTerms(query, scope), hits);
+  const agency = parseAgencyCitation(stripParagraphSuffix(query));
+  if (agency?.kind !== 'section') return read;
+  const { unmatchedTerms } = grounding(queryTerms(agency.citation, scope), hits);
+  return { ...read, unmatchedTerms };
+}
+
 /** First sentence(s) of a section's text, capped at ~200 chars on a boundary. */
 function excerpt(text: string): string {
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -684,6 +716,13 @@ function excerpt(text: string): string {
   if (stop >= 100) return clean.slice(0, stop + 1);
   const word = window.lastIndexOf(' ');
   return `${window.slice(0, word > 0 ? word : 200)}…`;
+}
+
+/** A stored row in the shape of a search hit, for provisions the ranked search did not supply. */
+function hitFromRow(row: SectionRow, score: number): SearchHit {
+  const { title, citation, kind, heading, part, path, issueDate } = row;
+  const snippet = excerpt(row.text);
+  return { title, citation, kind, heading, part, path, snippet, issueDate, score, matches: [] };
 }
 
 /** What a miss, or a lone match, leaves open on an index that lacks titles, by choice or not. */
@@ -741,11 +780,12 @@ function titlesCitedIn(query: string): number[] {
 function searchCoverageNote(
   store: Store,
   search: { readonly query: string; readonly scope: TitleScope; readonly total: number },
+  citedTitle: number | undefined,
   citation: ResolvedCitation | null,
 ): string | undefined {
   const { query, scope, total } = search;
-  const exact = citation?.title === undefined ? [] : [citation.title];
-  const named = citation === null ? titlesCitedIn(query) : exact;
+  const exact = citedTitle === undefined ? [] : [citedTitle];
+  const named = citation === null && citedTitle === undefined ? titlesCitedIn(query) : exact;
   if (scope !== 'all') return unheldTitlesNote(store, [...named, scope]);
   if (named.length > 0) return unheldTitlesNote(store, named);
   return total === 0 || citation !== null ? absentTitlesNote(store) : undefined;
@@ -850,13 +890,11 @@ export class CFRService {
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
     const scope: TitleScope = title ?? 'all';
     const now = Date.now();
-    const outcome = this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
-    const citation = parseCitation(stripParagraphSuffix(query));
-    const citedTitle = citation?.title;
-    const scopeNotice =
-      scope !== 'all' && citedTitle !== undefined && citedTitle !== scope
-        ? `The citation names Title ${citedTitle}, outside the Title ${scope} search scope. Pass title=${citedTitle} to search that title.`
-        : null;
+    const { citation, namedPart, citedTitle, scopeNotice } = readCitedScope(query, scope);
+    const listing = this.listPart({ query, page, perPage, part, kind, chapter }, scope, namedPart);
+    const listed = listing !== undefined;
+    const outcome =
+      listing ?? this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
     const pins =
       citation === null || scopeNotice !== null
         ? []
@@ -880,8 +918,12 @@ export class CFRService {
     }
 
     const freshness = this.searchFreshness(scope, hits, now);
-    const coverage = searchCoverageNote(this.store, { query, scope, total }, citation);
-    const groundingTerms = grounding(queryTerms(query, scope), hits);
+    const coverage = searchCoverageNote(this.store, { query, scope, total }, citedTitle, citation);
+    const unlisted =
+      namedPart === null || listed || scopeNotice !== null
+        ? null
+        : `Title 48 part ${namedPart.part} has nothing to list in this index, or with the filters given, so this is an ordinary keyword search`;
+    const groundingTerms = listed ? grounding([], hits) : groundQuery(query, scope, hits);
     return {
       query,
       page,
@@ -890,7 +932,10 @@ export class CFRService {
       matchMode: outcome.matchMode,
       hits,
       ...freshness,
-      notice: [freshness.notice, coverage, scopeNotice].filter(Boolean).join('. ') || null,
+      notice:
+        [agencyProblem(query), unlisted, freshness.notice, coverage, scopeNotice]
+          .filter(Boolean)
+          .join('. ') || null,
       demo: this.demo,
       matchedTerms: groundingTerms.matchedTerms,
       unmatchedTerms: groundingTerms.unmatchedTerms,
@@ -938,33 +983,32 @@ export class CFRService {
       // report a pinned citation as "not in the results" when the candidate
       // set holds it, and the pin would then be counted twice in `total`.
       const inResults = this.store.hasSearchMatch('or', query, row.citation, row.title, scope);
-      const snippet = excerpt(row.text);
-      const hit = this.presentHit(
-        {
-          title: row.title,
-          citation: row.citation,
-          kind: row.kind,
-          heading: row.heading,
-          part: row.part,
-          path: row.path,
-          snippet,
-          issueDate: row.issueDate,
-          // Fabricated bm25, strictly better than any real score, so array order
-          // and score order agree; `direct: true` is the reliable client signal.
-          score: -1_000_000,
-          matches: visibleMatches(queryTerms(query, scope), {
-            citation: row.citation,
-            heading: row.heading,
-            snippet,
-          }),
-        },
-        true,
-        now,
-        inResults,
-      );
+      // Fabricated bm25, strictly better than any real score, so array order
+      // and score order agree; `direct: true` is the reliable client signal.
+      const plain = hitFromRow(row, -1_000_000);
+      const matches = visibleMatches(queryTerms(query, scope), plain);
+      const hit = this.presentHit({ ...plain, matches }, true, now, inResults);
       pins.push({ ...hit, inResults });
     }
     return pins;
+  }
+
+  /**
+   * One page of the part a query like `FAR Part 15` names. `undefined` leaves
+   * it to the ordinary search: the caller's own scope or part filter says
+   * otherwise, or the part holds nothing (`FAR Part 91` is an aviation rule).
+   */
+  private listPart(
+    query: SearchQuery,
+    scope: TitleScope,
+    named: { readonly title: number; readonly part: string } | null,
+  ): SearchOutcome | undefined {
+    if (named === null || (scope !== 'all' && scope !== named.title)) return undefined;
+    if (query.part !== undefined && query.part !== named.part) return undefined;
+    const { rows, total } = this.store.listProvisions({ ...query, ...named });
+    if (total === 0) return undefined;
+    const hits = rows.map((row) => hitFromRow(row, 0));
+    return { hits, total, page: query.page, perPage: query.perPage, matchMode: 'or' };
   }
 
   /** Attach display citation, source URL, direct flag, and inResults to a raw hit. */
@@ -1139,6 +1183,8 @@ export class CFRService {
     if (agency !== null && agency.kind === 'mismatch') {
       throw new ServiceError(agency.message, 'invalid_input');
     }
+    const problem = agencyReadProblem(parsed.data);
+    if (problem !== undefined) throw new ServiceError(problem, 'invalid_input');
     // A body the strict grammar does not model is read the way the `48 CFR` form is.
     if (agency !== null && agency.kind === 'loose') {
       return this.readLooseSection(`${agency.title} CFR ${agency.body}`, titleInput);
@@ -1415,7 +1461,8 @@ export class CFRService {
     if (named !== undefined) return named;
     const [only, second] = this.store.storeSummary().titles;
     if (only !== undefined && second === undefined) return only;
-    throw new ServiceError('specify a CFR title for this operation', 'invalid_input');
+    const problem = citation === undefined ? undefined : agencyReadProblem(citation);
+    throw new ServiceError(problem ?? 'specify a CFR title for this operation', 'invalid_input');
   }
 
   /** Title choices for the browser without computing per-title freshness or counts. */

@@ -2,6 +2,7 @@ import type { Logger } from '../logger.js';
 import { fetchFullTitleXml } from './archive.js';
 import { hashText } from './changes.js';
 import {
+  agencyReadProblem,
   findProvision,
   normalizeCitation,
   normalizeTitledCitation,
@@ -366,7 +367,8 @@ export async function redlineSection(
   const target = titled ?? normalizeCitation(citation);
   if (target === null) {
     throw new ServiceError(
-      `unrecognized citation: ${JSON.stringify(citation)} (expected e.g. "4.125" or "38 CFR 4.125")`,
+      agencyReadProblem(citation) ??
+        `unrecognized citation: ${JSON.stringify(citation)} (expected e.g. "4.125" or "38 CFR 4.125")`,
       'invalid_input',
     );
   }
