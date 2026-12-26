@@ -69,6 +69,13 @@ interface OpenEntry {
   open: boolean;
 }
 
+/**
+ * How many of the lines that stand over a clause are quoted with it. The lines
+ * are kept for the report, but a clause quotes only the last few of them, so
+ * that a long file costs time in proportion to its size.
+ */
+const MAX_OVER_LINES = 20;
+
 /** Give every row its place, one after the other. */
 class ListReader {
   private readonly clauses: ListedClause[] = [];
@@ -132,7 +139,7 @@ class ListReader {
     ];
     this.entry = {
       ...{ head, tail: [] },
-      over: [...this.unclear],
+      over: this.unclear.slice(-MAX_OVER_LINES),
       header: this.header === '' ? null : this.header,
       guessed,
       unclear,
