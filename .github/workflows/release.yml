@@ -226,8 +226,10 @@ jobs:
             echo "Or use the container image, which needs neither:"
             echo
             echo '```bash'
-            echo "docker run -d --name cfr-free -p 8787:8787 -v cfr-data:/data ghcr.io/sureforgetech/sureforge-cfr:${GITHUB_REF_NAME#v}"
+            echo "docker run -d --name cfr-free -p 127.0.0.1:8787:8787 -v cfr-data:/data ghcr.io/sureforgetech/sureforge-cfr:${GITHUB_REF_NAME#v}"
             echo '```'
+            echo
+            echo "The web page and API have no login. This command lets only your own computer reach them. Before you open the port to a network, put your own sign-in in front of it."
             echo
             echo "### Changes"
             echo

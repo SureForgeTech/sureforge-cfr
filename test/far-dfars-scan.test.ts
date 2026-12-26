@@ -75,11 +75,57 @@ describe('a list that a title does not end', () => {
     ['FAR 52.204-21 Terms for the car\n52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 Title,\u00a052.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 Title 52.212-5', ['52.204-21']],
+    ['FAR 52.204-21 Title brand 52.212-5 Terms', ['52.204-21']],
     ['FAR 52.204-21 Title\nfar away\n52.212-5', ['52.204-21', '52.212-5']],
     ['FAR 52.204-21 Title (FAR 12.301)\n52.212-5 Terms', ['52.204-21', '12.301']],
     ['FAR 52.204-21 CAR TITLE\n52.212-5', ['52.204-21', '52.212-5']],
   ])('reads %s', (input, citations) => {
     expect(extractAllCitations(input).items.map((item) => item.citation)).toEqual(citations);
+  });
+});
+
+describe('a list that a heading hides', () => {
+  it.each([
+    ['FAR Clauses:\n52.204-21 Basic\n52.212-5 Terms', ['FAR 52.204-21', 'FAR 52.212-5']],
+    ['FAR:\n52.204-21 Title', ['FAR 52.204-21']],
+    ['DFARS Clauses:\n252.204-7012 Title', ['DFARS 252.204-7012']],
+    ['FAR\n1. 52.204-21 Title\n2. 52.212-5 Title', ['FAR 52.204-21', 'FAR 52.212-5']],
+    [
+      'FAR Required Clauses:\n| 52.204-21 | Basic Safeguarding |\n| 52.212-5 | Terms for Payment |',
+      [],
+    ],
+    ['FAR: 9.5-10 hours', []],
+    ['FAR:\n15.101', []],
+    ['FAR applies to this\n52.212-5', []],
+    ['as required by the FAR\n1. 3.2-1 Submit', []],
+    ['FAR:\nDFARS:\n52.204-21', []],
+    ['FAR\n1. 150.101-1', []],
+    ['| FAR 52.215-2 | Audit and Records | 3.2-1 |', ['FAR 52.215-2']],
+    [
+      '| FAR 52.215-2 Audit and Records; 52.212-5 Terms | 52.219-8 Small Business |',
+      ['FAR 52.215-2', 'FAR 52.212-5'],
+    ],
+    [
+      '| Req ID | Requirement | Source |\n|---|---|---|\n| 3.1-1 | Protect contractor systems | FAR 52.204-21 |\n| 3.1-2 | Report cyber incidents | DFARS 252.204-7012 |\n| 3.1-3 | Flow down terms | FAR 52.212-5 |\n| 3.1-4 | Submit monthly status report | SOW 3.1 |',
+      ['FAR 52.204-21', 'DFARS 252.204-7012', 'FAR 52.212-5'],
+    ],
+    [
+      '| FAR 52.204-21 | Basic Safeguarding |\n| 3.2-1 | Submit monthly report |',
+      ['FAR 52.204-21'],
+    ],
+    [
+      '(i) FAR 52.204-21 Basic\n(ii) 52.212-5 Terms\n(iii) 52.219-8, 19.702 and 4.1903\n(iv) 52.222-50 T',
+      [
+        'FAR 52.204-21',
+        'FAR 52.212-5',
+        'FAR 52.219-8',
+        'FAR 19.702',
+        'FAR 4.1903',
+        'FAR 52.222-50',
+      ],
+    ],
+  ])('reads %s', (input, raws) => {
+    expect(extractAllCitations(input).items.map((item) => item.raw)).toEqual(raws);
   });
 });
 
@@ -177,6 +223,19 @@ describe('a text with many citations', () => {
     const titled = titledUnit.repeat(Math.floor(200_000 / titledUnit.length)).padEnd(200_000, ' ');
     expect(titled).toHaveLength(200_000);
     expect(verifyCitationsInStore(temp.store, titled).citations).toHaveLength(1);
+  });
+
+  it('scans 200 000 characters of headed lists without a quadratic pass', () => {
+    const colon = 'FAR:\n'.repeat(Math.floor(200_000 / 5)).padEnd(200_000, ' ');
+    expect(colon).toHaveLength(200_000);
+    expect(verifyCitationsInStore(temp.store, colon).citations).toHaveLength(0);
+    const heading = 'FAR Required Clauses:\n';
+    const row = '52.204-21 Basic Safeguarding\n';
+    const table = (
+      heading + row.repeat(Math.floor((200_000 - heading.length) / row.length))
+    ).padEnd(200_000, ' ');
+    expect(table).toHaveLength(200_000);
+    expect(verifyCitationsInStore(temp.store, table).citations).toHaveLength(1);
   });
 });
 

@@ -1,4 +1,4 @@
-import { HttpError, type HttpFailureKind } from '../core/http-client.js';
+import { HttpError, noAnswerReason, type HttpFailureKind } from '../core/http-client.js';
 
 /** An upstream failure, split into what a reader needs and what an operator needs. */
 export interface UpstreamFailure {
@@ -34,7 +34,8 @@ export interface UpstreamFailure {
  * report, and "the response was too large" is what actually happened.
  */
 function reasonFor(error: HttpError): string {
-  if (error.kind === 'transport') return 'eCFR could not be reached';
+  const noAnswer = noAnswerReason(error.kind);
+  if (noAnswer !== null) return noAnswer;
   if (error.kind === 'parse') return 'eCFR answered, but not with valid JSON';
   if (error.kind === 'size') return 'eCFR answered, but the response was too large';
   if (error.status === undefined) return 'eCFR answered';
@@ -54,7 +55,7 @@ function reasonFor(error: HttpError): string {
  * page. The router is fine, and "check your network connection" would send
  * the reader after the wrong thing; what they can do is try again.
  *
- * - no answer at all: the network is the only suspect;
+ * - no complete answer: the network is the only suspect;
  * - 5xx: eCFR is unwell, and waiting is the only move;
  * - 4xx: eCFR answered and refused. Retrying changes nothing, so no advice
  *   is offered — the reason alone says what happened;
@@ -63,7 +64,7 @@ function reasonFor(error: HttpError): string {
  * - an answer over the cap: nothing the reader does changes it.
  */
 function adviceFor(error: HttpError): string {
-  if (error.kind === 'transport') return 'Check your network connection and try again.';
+  if (noAnswerReason(error.kind) !== null) return 'Check your network connection and try again.';
   if (error.kind === 'parse') return 'Try again in a moment.';
   if (error.kind === 'size') return '';
   if (error.status !== undefined && error.status >= 500) {

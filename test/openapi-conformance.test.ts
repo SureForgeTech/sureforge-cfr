@@ -46,7 +46,7 @@ import type { AnySchema } from 'ajv';
 import { parse as parseYaml, parseDocument, visit } from 'yaml';
 import { EcfrApi } from '../src/core/ecfr.js';
 import { SemaphoreOverflowError } from '../src/core/semaphore.js';
-import { HttpClient } from '../src/core/http-client.js';
+import { HttpClient, HttpError } from '../src/core/http-client.js';
 import type { FetchLike } from '../src/core/http-client.js';
 import { CFRService } from '../src/core/service.js';
 import { syncIndex } from '../src/core/sync.js';
@@ -640,6 +640,8 @@ function makeRedlineEcfr(): EcfrApi {
 
 /** The issue date whose fetch refuses because the upstream queue is full. */
 const BUSY_DATE = '2026-03-03';
+/** The issue date whose fetch gets no answer, as on a disconnected network. */
+const OFFLINE_DATE = '2026-04-04';
 
 /**
  * Offline eCFR stub for the `503 upstream_busy` probe: the upstream wait
@@ -650,6 +652,16 @@ function makeBusyEcfr(): EcfrApi {
   return {
     getFullTitleXml: async (issueDate: string) => {
       if (issueDate === BUSY_DATE) throw new SemaphoreOverflowError(16);
+      throw new Error(`HTTP 404 for ${issueDate}`);
+    },
+  } as unknown as EcfrApi;
+}
+
+/** Offline eCFR stub for the `504 upstream_unreachable` probe. */
+function makeOfflineEcfr(): EcfrApi {
+  return {
+    getFullTitleXml: async (issueDate: string) => {
+      if (issueDate === OFFLINE_DATE) throw new HttpError('request failed', '/full');
       throw new Error(`HTTP 404 for ${issueDate}`);
     },
   } as unknown as EcfrApi;
@@ -670,7 +682,8 @@ function mergeEcfr(...clients: readonly EcfrApi[]): EcfrApi {
           // A full upstream queue is a real answer, not a "this stub has
           // no such date" miss: it must reach the client as the
           // documented 503, not be swallowed by the next stub.
-          if (error instanceof SemaphoreOverflowError) throw error;
+          // So must an eCFR that gave no answer: that is the 504.
+          if (error instanceof SemaphoreOverflowError || error instanceof HttpError) throw error;
           // Fall through to the next stub's registry.
         }
       }
@@ -817,6 +830,22 @@ const ERROR_PROBES: readonly ErrorProbeRow[] = [
     url: `/api/v1/redline?from=${BUSY_DATE}&to=2026-06-01&citation=4.125`,
     expectedStatus: 503,
   },
+  {
+    label: 'diff GET when eCFR cannot be reached',
+    specPath: '/api/v1/diff',
+    operation: 'get',
+    method: 'GET',
+    url: `/api/v1/diff?from=${OFFLINE_DATE}&to=2026-06-01`,
+    expectedStatus: 504,
+  },
+  {
+    label: 'redline GET when eCFR cannot be reached',
+    specPath: '/api/v1/redline',
+    operation: 'get',
+    method: 'GET',
+    url: `/api/v1/redline?from=${OFFLINE_DATE}&to=2026-06-01&citation=4.125`,
+    expectedStatus: 504,
+  },
 ];
 
 describe('OpenAPI response conformance (in-process server vs spec)', () => {
@@ -831,7 +860,7 @@ describe('OpenAPI response conformance (in-process server vs spec)', () => {
     // The happy probes for /api/v1/diff and /api/v1/redline need a fetching
     // client, so this server carries the merged stub stack — every other route
     // still reads the fixture store exactly as before.
-    const ecfr = mergeEcfr(makeDiffEcfr(), makeRedlineEcfr(), makeBusyEcfr());
+    const ecfr = mergeEcfr(makeDiffEcfr(), makeRedlineEcfr(), makeBusyEcfr(), makeOfflineEcfr());
     server = createHttpServer(
       new CFRService(temp.store, 7, ecfr, createTestLogger()),
       createTestLogger(),

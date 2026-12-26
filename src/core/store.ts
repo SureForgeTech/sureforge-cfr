@@ -894,7 +894,9 @@ function upgradeSchemaShapeInner(db: DatabaseSync): void {
  * phrase — which is not what delivery log §13 row 4 promises ("citation/heading
  * matches outrank body-only hits"). The key counts how many of the
  * query's content terms the heading carries (the term itself, or the
- * corpus phrase a synonym stands for) and sorts on it before the score.
+ * phrase a curated expansion stands for — the claims synonym in a Title 38
+ * search, the contractor phrase in a title that owns the word) and sorts
+ * on it before the score.
  *
  * The SQL text is assembled from a fixed shape; every value binds as a
  * parameter, so no user input reaches the statement.
@@ -1228,7 +1230,7 @@ export class Store {
    *
    * @deprecated New write paths that serve a multi-title index should prefer
    * {@link replaceTitleWithBaseline}, which preserves the other titles' rows
-   * and meta. Retained for single-title fixture seeds and the demo store.
+   * and meta. Retained for single-title fixture seeds.
    */
   replaceAllWithBaseline<T>(
     sections: readonly RawSection[],

@@ -1,5 +1,5 @@
 import { ZodError, z } from 'zod';
-import type { HttpClient } from './http-client.js';
+import type { HttpClient, RequestOptions } from './http-client.js';
 import { DEFAULT_MAX_WAITERS, Semaphore } from './semaphore.js';
 import { UpstreamFormatError } from './errors.js';
 import { DEFAULT_TITLE } from './titles.js';
@@ -235,8 +235,16 @@ export class EcfrApi {
    * The memo is per-process and ephemeral: it lives in this instance
    * only, holds at most four documents for five minutes, and disappears
    * with the process. It is not a cross-process or persistent cache.
+   *
+   * `limits` bounds the wait for an eCFR that does not answer, for a caller a
+   * person is waiting on. A reader that joins a fetch already running waits
+   * on that fetch's own limits.
    */
-  async getFullTitleXml(issueDate: string, title: number = TITLE_38): Promise<string> {
+  async getFullTitleXml(
+    issueDate: string,
+    title: number = TITLE_38,
+    limits: Pick<RequestOptions, 'noAnswerBudgetMs'> = {},
+  ): Promise<string> {
     const date = assertDate(issueDate);
     const titleNumber = assertTitle(title);
     // Title plus date: Title 32 and Title 38 documents for the same date are
@@ -257,7 +265,7 @@ export class EcfrApi {
     const inFlight = this.fullTitleXmlInFlight.get(key);
     if (inFlight !== undefined) return inFlight;
 
-    const fetch = this.fetchFullTitleXml(titleNumber, date);
+    const fetch = this.fetchFullTitleXml(titleNumber, date, limits);
     this.fullTitleXmlInFlight.set(key, fetch);
     try {
       return await fetch;
@@ -289,10 +297,15 @@ export class EcfrApi {
   }
 
   /** Fetch one document and put it in the memo. */
-  private async fetchFullTitleXml(title: number, date: string): Promise<string> {
+  private async fetchFullTitleXml(
+    title: number,
+    date: string,
+    limits: Pick<RequestOptions, 'noAnswerBudgetMs'>,
+  ): Promise<string> {
     const url = new URL(`/api/versioner/v1/full/${date}/title-${title}.xml`, this.baseUrl);
     const xml = await this.fetches.run(() =>
       this.http.getText(url, {
+        ...limits,
         headers: { accept: 'application/xml, text/xml;q=0.9, */*;q=0.1' },
       }),
     );
