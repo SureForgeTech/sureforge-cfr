@@ -60,8 +60,8 @@ Usage:
   cfr-free update [--title N|all] [--preset contractor]  Get the latest regulations (all active
                             titles, or your choice). --preset contractor chooses Titles 2, 32 and
                             48 in one step: the same list CFR_TITLES=2,32,48 names, kept for later
-                            commands. If --preset and CFR_TITLES are both set they must name the
-                            same titles.
+                            commands until a full-catalog sync ends that choice. If --preset and
+                            CFR_TITLES are both set they must name the same titles.
   cfr-free sync [--title N|all] [--preset contractor]  Old name for update; will be removed in
                             ${SYNC_REMOVED_IN}
   cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
