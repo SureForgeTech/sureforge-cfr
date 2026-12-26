@@ -11,6 +11,7 @@
  *   npx tsx test/fixtures/retrieval/run.ts dev
  *   npx tsx test/fixtures/retrieval/run.ts holdout
  *   npx tsx test/fixtures/retrieval/run.ts fresh
+ *   npx tsx test/fixtures/retrieval/run.ts contractor   # issue #441 set, DRAFT answers
  *   CFR_INDEX_PATH=/tmp/some-index.sqlite npx tsx test/fixtures/retrieval/run.ts dev
  *   # reproduce one-title retrieval on a multi-title index (bare-citation sets only)
  *   CFR_INDEX_PATH=/tmp/some-index.sqlite npx tsx test/fixtures/retrieval/run.ts dev --title 38
@@ -34,6 +35,7 @@ import { DEV_QUERIES, type RetrievalQuery } from './queries.dev.js';
 import { HOLDOUT_QUERIES } from './queries.holdout.js';
 import { FRESH_QUERIES } from './queries.fresh.js';
 import { MULTITITLE_QUERIES } from './queries.multititle.js';
+import { CONTRACTOR_QUESTIONS } from './queries.contractor.js';
 
 export interface QueryOutcome {
   readonly query: string;
@@ -102,7 +104,14 @@ export interface EvaluationReport {
   readonly outcomes: readonly QueryOutcome[];
 }
 
-export type EvaluationSet = 'dev' | 'holdout' | 'fresh' | 'multititle';
+/**
+ * The sets a set NAME may resolve to. `contractor` is issue #441's fixed
+ * contractor set (Titles 2/32/48, DRAFT answers awaiting review). Its
+ * held-back half (`queries.contractor-holdout.ts`) is deliberately NOT a
+ * member: no set name can reach the held-back questions, so they cannot be
+ * run by accident while search is being tuned.
+ */
+export type EvaluationSet = 'dev' | 'holdout' | 'fresh' | 'multititle' | 'contractor';
 
 /**
  * The label a SYNTHETIC run carries. A caller-supplied query list is not
@@ -124,6 +133,7 @@ export function queriesFor(set: EvaluationSet): readonly RetrievalQuery[] {
   if (set === 'holdout') return HOLDOUT_QUERIES;
   if (set === 'fresh') return FRESH_QUERIES;
   if (set === 'multititle') return MULTITITLE_QUERIES;
+  if (set === 'contractor') return CONTRACTOR_QUESTIONS;
   return DEV_QUERIES;
 }
 
@@ -408,7 +418,7 @@ function readMetaSnapshot(indexPath: string): Map<string, string> {
 // Human entry point: run a set against the index at CFR_INDEX_PATH.
 if (process.argv[1]?.endsWith('run.ts') || process.argv[1]?.endsWith('run.js')) {
   const args = process.argv.slice(2);
-  const setNames = ['dev', 'holdout', 'fresh', 'multititle'] as const;
+  const setNames = ['dev', 'holdout', 'fresh', 'multititle', 'contractor'] as const;
   const requestedSet = args.find((arg) => (setNames as readonly string[]).includes(arg));
   const set = (requestedSet ?? 'dev') as EvaluationSet;
   // `--title N` reproduces one-title retrieval on a multi-title index.
@@ -433,7 +443,7 @@ if (process.argv[1]?.endsWith('run.ts') || process.argv[1]?.endsWith('run.js')) 
   );
   if (unknown.length > 0) {
     console.error(
-      `unexpected arguments: ${unknown.join(' ')} (usage: run.ts [dev|holdout|fresh|multititle] [--title N])`,
+      `unexpected arguments: ${unknown.join(' ')} (usage: run.ts [dev|holdout|fresh|multititle|contractor] [--title N])`,
     );
     process.exitCode = 2;
   } else if (titleArg !== undefined && (titleValue === undefined || titleValue.startsWith('-'))) {
