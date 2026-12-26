@@ -250,8 +250,10 @@ export function agencyReadProblem(input: string): string | undefined {
  * provision it means. The name stands for a title, so it DECIDES the title;
  * the part it carries must fall in that title's range, or be reported.
  *
- * A body the strict grammar does not model (`215.404-71-1`) comes back
- * LOOSE: the caller reads it through the same lookup the `48 CFR` form uses.
+ * A body the strict grammar does not model (a RANGE of sections,
+ * `52.208-1-52.208-3`) comes back LOOSE: the caller reads it through the
+ * same lookup the `48 CFR` form uses. A Title 48 number with two hyphen
+ * groups (`215.404-71-1`) IS modelled, so it no longer comes back loose.
  *
  * @returns The provision and its title, a loose body, a mismatch to REPORT, or `null`.
  */
