@@ -31,31 +31,34 @@ const NEUTRAL_NAMES: readonly string[] = [
  * clauses under it.
  */
 const LABEL_RE =
-  /^(?:section [a-m](?![a-z])|(?:d?fars? )part (?:[ivx]+|\d{1,2})(?!\w)|d?fars?(?!\w))/;
+  /^(?:section [a-m](?![a-z])|(?:d?fars? )part (?:[ivx]+|\d{1,3})(?!\w)|d?fars?(?!\w))/;
+
+/** What a column header says the column holds. */
+export type HeaderRole = 'number' | 'title' | 'date';
 
 /**
- * The column headers that hold nothing but the number of the clause, its title
- * or its date. Every other header names a column the reader cannot read, so
+ * The column headers the reader understands, and what each of them says the
+ * column holds. Every other header names a column the reader cannot read, so
  * the rows of that table go to a person.
  */
-const HARMLESS_HEADERS: readonly string[] = [
-  'number',
-  'no',
-  'clause',
-  'clause no',
-  'clause number',
-  'provision',
-  'provision no',
-  'provision number',
-  'title',
-  'clause title',
-  'name',
-  'date',
-  'effective date',
-  'date effective',
-  'month/year',
-  'month and year',
-];
+const HEADER_ROLES: Readonly<Record<string, HeaderRole>> = {
+  number: 'number',
+  no: 'number',
+  clause: 'number',
+  'clause no': 'number',
+  'clause number': 'number',
+  provision: 'number',
+  'provision no': 'number',
+  'provision number': 'number',
+  title: 'title',
+  'clause title': 'title',
+  name: 'title',
+  date: 'date',
+  'effective date': 'date',
+  'date effective': 'date',
+  'month/year': 'date',
+  'month and year': 'date',
+};
 
 /**
  * The text of a heading or of a column header, as the reader reads it: no
@@ -90,12 +93,12 @@ export function neutralHeading(text: string): boolean {
 }
 
 /**
- * True when the column header names a column that holds the number, the title
- * or the date of the clause, and nothing else.
+ * What the column named by this header holds, or null when the reader does not
+ * know the column. The header may end in a dot or a colon.
  */
-export function harmlessHeader(cell: string): boolean {
+export function headerRole(cell: string): HeaderRole | null {
   const whole = plainShape(cell)
     .replace(/[.:]+$/, '')
     .trim();
-  return HARMLESS_HEADERS.includes(whole);
+  return HEADER_ROLES[whole] ?? null;
 }

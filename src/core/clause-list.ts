@@ -1,40 +1,59 @@
-import { listClauses, readNumberLine, type ListedClause, type NumberLine } from './clause-entry.js';
-import { neutralHeading } from './clause-layout.js';
-import { cleanLine, findNumbers, joinSplitNumbers, type FoundNumber } from './clause-number.js';
-import { readCells, readHeader, rowCellsUnderstood, type Columns } from './clause-table.js';
-import { readDetails } from './clause-words.js';
+import { readLead, type ListedClause, type UnreadLine } from './clause-entry.js';
+import { headerRole, neutralHeading, type HeaderRole } from './clause-layout.js';
+import {
+  clauseConflict,
+  cleanLine,
+  findNumbers,
+  joinSplitNumbers,
+  type FoundNumber,
+} from './clause-number.js';
+import { readDetails, type ClauseDate } from './clause-words.js';
 import { splitCsv } from './csv.js';
 
 /**
  * Read the clause list out of a solicitation: plain text, Markdown or CSV.
  *
- * Every line that is not blank ends in one of three places: with a clause, in
- * the short list of neutral shapes below, or in `notRead`. Nothing is dropped
- * because it looked unimportant. Each step walks its input once, so a hostile
- * file costs time in proportion to its size, and a list comes back whole.
+ * The text is cut into blocks by the neutral headings alone, and a table is a
+ * block of its own. A block that holds a line, or a few words, the reader did
+ * not fully understand sends every clause in it to a person: the reader never
+ * guesses whether a line belongs to the clause above it or to the one below.
  *
- * The reader does not look for words that signal trouble. It reads a clause
- * only when everything that can qualify it is understood: the line above it, the
- * columns of its table, and its own words. What is not understood goes to a
- * person.
+ * Every step walks its input once, so a hostile file costs time in proportion
+ * to its size, and a list comes back whole.
  */
 
-/** A line that belongs to no clause and is no neutral shape. */
-export interface UnreadLine {
-  /** 1-based line (in CSV, the row). */
-  readonly line: number;
-  readonly text: string;
-}
+export type { UnreadLine } from './clause-entry.js';
 
 export interface ClauseList {
   readonly clauses: readonly ListedClause[];
   readonly notRead: readonly UnreadLine[];
 }
 
-/** A line of text is a row with one cell. */
+/** A line of text is a row with one cell; a table row has a cell for every column. */
 interface Row {
   readonly line: number;
   readonly cells: readonly string[];
+  readonly table: boolean;
+  /** The row as it was written, for quoting it back. */
+  readonly text: string;
+}
+
+/** One clause as the reader saw it, before the block it stands in is closed. */
+interface Entry {
+  readonly number: string;
+  readonly readable: boolean;
+  readonly line: number;
+  readonly conflict: string | null;
+  readonly title: string;
+  readonly date: ClauseDate | null;
+  readonly header: string | null;
+}
+
+/** A block of the list: the clauses of it, and what it holds that was not read. */
+interface Block {
+  readonly entries: Entry[];
+  readonly unclear: UnreadLine[];
+  /** True for a table, which is a block of its own. */
   readonly table: boolean;
 }
 
@@ -42,176 +61,314 @@ const PAGE_RE = /^[\s-]*(?:pages?[\s:]*\d{1,4}|pages?[\s:]*\d{1,4} *(?:of|\/) *\
 const BARE_PAGE_RE = /^[\s-]*(?:\d{1,3}|\d{1,3} *of *\d{1,3})[\s-]*$/i;
 const RULE_RE = /^(?:[\s=_+|:.>#\u2014-]+|[\s*]{2,})$/;
 const END_RE = /^[\s()[\].*_-]*end of (?:clause|provision)s?[\s()[\].*_-]*$/i;
-/**
- * The shape of a heading: Markdown marks in front, a section or part label, or
- * a colon at the end. The words of such a line are not read as the words of a
- * clause: they say something about the clauses that follow.
- */
-const HEADING_SHAPE_RE = /^\s*#|^\W*(?:section|part)\b|:\s*$/i;
 
-/** The last line with a number, and the lines that belong to it so far. */
-interface OpenEntry {
-  readonly head: NumberLine;
-  readonly tail: string[];
-  /** The lines that stand over it and were not understood. */
-  readonly over: readonly string[];
-  /** The header of the table the row came from, when there was one. */
-  readonly header: string | null;
-  /** True when the reader had to guess what a column holds to read the row. */
-  readonly guessed: boolean;
-  /** What keeps the clause from being called a match, in the reader's words. */
-  readonly unclear: readonly string[];
-  /** What was read since the last empty line. */
-  paragraph: string[];
-  /** True once an earlier paragraph gave it words. */
-  worded: boolean;
-  /** True while the next line may still be about it. */
-  open: boolean;
-}
+/** A title starts with a capital and has letters in it; a sentence does not. */
+const TITLE_RE = /^\P{Ll}.*\p{L}{3}/u;
+
+/** A title of one word is a version, not the name of a clause. */
+const BASIC_RE = /^basic$/i;
 
 /**
- * How many of the lines that stand over a clause are quoted with it. The lines
- * are kept for the report, but a clause quotes only the last few of them, so
- * that a long file costs time in proportion to its size.
+ * Give every row its place, one after the other.
  */
-const MAX_OVER_LINES = 20;
-
-/** Give every row its place, one after the other. */
 class ListReader {
-  private readonly clauses: ListedClause[] = [];
+  private readonly blocks: Block[] = [];
   private readonly notRead: UnreadLine[] = [];
-  private readonly headings = new Set<string>();
-  private entry: OpenEntry | null = null;
-  private columns: Columns | null = null;
+  /** The blocks of the section being read. */
+  private section: Block[] = [];
+  /** The lines of this section that were not read. */
+  private sectionUnclear: UnreadLine[] = [];
+  private current: Block = { entries: [], unclear: [], table: false };
+  /** True while the reader is in a table. */
   private inTable = false;
-  /** The header row of the table being read. */
-  private header = '';
-  /** True when every column of the table is one the reader can read. */
-  private harmless = false;
-  /** The lines that were not understood since the last neutral heading. */
-  private unclear: string[] = [];
+  /** True for the first row of a table, which may be its header. */
+  private firstRow = false;
+  /** The columns of the table being read, when it has a header row. */
+  private header: readonly (HeaderRole | null)[] | null = null;
+  /** The header row as it was written. */
+  private headerText: string | null = null;
 
   read(row: Row): void {
-    if (!row.table) {
-      this.inTable = false;
-      this.header = '';
-      this.harmless = false;
+    if (row.table) {
+      this.readTable(row);
+      return;
     }
-    if (!this.inTable) this.columns = null;
-    const whole = row.cells.filter((cell) => cell !== '').join(' | ');
-    if (whole === '') return this.endParagraph();
-    const read =
-      this.columns === null ? { text: whole, guessed: false } : readCells(row.cells, this.columns);
-    const text = read.text === '' ? whole : read.text;
+    if (this.inTable) {
+      this.inTable = false;
+      this.closeBlock();
+    }
+    const text = (row.cells[0] ?? '').trim();
+    if (text === '') return;
+    // A neutral heading ends the block: what stood under the last one does
+    // not stand under this one.
+    if (neutralHeading(text)) {
+      this.closeSection();
+      return;
+    }
+    if (isNeutralShape(text)) return;
     const found = findNumbers(text);
-    if (found.length > 0) return this.readNumbers(row, text, found, read.guessed);
-    if (this.readColumns(row, text) || this.isNeutral(row, whole)) return;
-    this.place(row, text);
-    this.readHeading(text);
+    if (found.length === 0) {
+      this.unread(row.line, text);
+      return;
+    }
+    this.readClause(row, text, found);
   }
 
   finish(): ClauseList {
-    this.closeEntry();
-    return { clauses: this.clauses, notRead: this.notRead };
-  }
-
-  private readNumbers(
-    row: Row,
-    text: string,
-    found: readonly FoundNumber[],
-    guessed: boolean,
-  ): void {
-    this.closeEntry();
-    const head = readNumberLine(row.line, text, found);
-    // A table with a column the reader does not know, a row of a table
-    // without a header whose cell is not the number, the title or the date, and
-    // a line with two clause numbers: none of these is understood.
-    const headerless = row.table && this.columns === null;
-    const headed = row.table && this.columns !== null;
-    const unclear = [
-      ...(headed && !this.harmless
-        ? [`the table has a column the reader does not know: ${this.header}`]
-        : []),
-      ...(headerless && !rowCellsUnderstood(row.cells)
-        ? ['a cell of the row holds neither the number of the clause, nor its title, nor its date']
-        : []),
-      ...(found.length > 1 ? ['two clause numbers stand on one line'] : []),
-    ];
-    this.entry = {
-      ...{ head, tail: [] },
-      over: this.unclear.slice(-MAX_OVER_LINES),
-      header: this.header === '' ? null : this.header,
-      guessed,
-      unclear,
-      ...{ paragraph: [head.words], worded: head.numbers.length > 1, open: true },
-    };
-    this.inTable = row.table;
-  }
-
-  /** True for a header row. The first row of a table may name a column that is not known. */
-  private readColumns(row: Row, text: string): boolean {
-    const header = row.table ? readHeader(row.cells) : null;
-    if (header === null || (this.inTable && !header.whole)) return false;
-    this.columns = header.columns;
-    this.harmless = header.harmless;
-    this.inTable = true;
-    // The header names the columns: it is never swallowed, and the rows under
-    // it carry it, so that the way the columns were understood is always shown.
-    this.header = text;
-    if (!header.whole) this.place(row, text);
-    return true;
-  }
-
-  private isNeutral({ table }: Row, whole: string): boolean {
-    if (RULE_RE.test(whole) || END_RE.test(whole) || PAGE_RE.test(whole)) return true;
-    // A bare number in a table may be an alternate.
-    if (!table && (BARE_PAGE_RE.test(whole) || readHeader(whole.split(/ {2,}/))?.whole))
-      return true;
-    if (!neutralHeading(whole)) return false;
-    // A neutral heading says nothing about the clauses under it: what stood
-    // over them until now is no longer over them. A heading that is printed
-    // again, as the head of a page, says nothing new either.
-    if (!this.headings.has(whole)) this.unclear = [];
-    this.headings.add(whole);
-    return true;
-  }
-
-  /** Words belong to the clause above them, or else they are reported. */
-  private place({ line }: Row, text: string): void {
-    if (this.entry?.open === true) {
-      this.entry.tail.push(text);
-      this.entry.paragraph.push(text);
-    } else {
-      this.notRead.push({ line, text });
+    this.closeSection();
+    const clauses: ListedClause[] = [];
+    for (const block of this.blocks) {
+      for (const entry of block.entries) {
+        clauses.push({
+          number: entry.number,
+          readable: entry.readable,
+          line: entry.line,
+          conflict: entry.conflict,
+          title: entry.title,
+          date: entry.date,
+          header: entry.header,
+          unclear: block.unclear,
+        });
+      }
     }
+    return { clauses, notRead: this.notRead };
   }
 
-  /** A line the reader did not understand stands over the clauses below it. */
-  private readHeading(text: string): void {
-    // A line that belongs to a clause is its words, not a word over it. A
-    // heading says what the clauses under it are, whether it belongs to the
-    // clause above it or not.
-    if (this.entry?.open !== true || HEADING_SHAPE_RE.test(text)) this.unclear.push(text);
-  }
-
-  /** An empty line ends an entry once a paragraph came that is not its first words or its date. */
-  private endParagraph(): void {
-    const { entry } = this;
-    if (entry === null || entry.paragraph.length === 0) return;
-    const worded = readDetails(entry.paragraph.join('\n')).words.length > 0;
-    if (entry.worded && worded) entry.open = false;
-    entry.worded ||= worded;
-    entry.paragraph = [];
-  }
-
-  private closeEntry(): void {
-    if (this.entry === null) return;
-    const { head, tail, over, header, guessed, unclear } = this.entry;
-    for (const clause of listClauses(head, tail.join('\n'), { over, header, guessed, unclear })) {
-      this.clauses.push(clause);
+  /** A line with one clause number in it. */
+  private readClause(row: Row, text: string, found: readonly FoundNumber[]): void {
+    const distinct = new Map<string, FoundNumber>();
+    for (const item of found) if (!distinct.has(item.number)) distinct.set(item.number, item);
+    const numbers = [...distinct.values()];
+    if (numbers.length > 1) {
+      // Two clause numbers on one line: the reader cannot say which words
+      // belong to which of them.
+      this.unread(row.line, text);
+      for (const { number, readable, conflict } of numbers) {
+        this.current.entries.push({
+          number,
+          readable,
+          line: row.line,
+          conflict,
+          title: '',
+          date: null,
+          header: this.headerText,
+        });
+      }
+      return;
     }
-    this.entry = null;
+    const first = found[0];
+    const { words: lead, mark } = readLead(text.slice(0, first?.start ?? 0));
+    const details = readDetails(text.slice(first?.end ?? 0));
+    // The title is the words before the date, or the words after it when the
+    // date comes first.
+    const before = details.words.slice(0, details.titleRuns);
+    const after = details.words.slice(details.titleRuns);
+    const title = (before.length > 0 ? before : after).join(' ');
+    const unsure =
+      mark !== null ||
+      lead !== '' ||
+      (before.length > 0 && after.length > 0) ||
+      details.alternates.length > 0 ||
+      details.statute ||
+      details.deviation ||
+      details.unread.length > 0 ||
+      (title !== '' && !TITLE_RE.test(title));
+    if (unsure) this.unread(row.line, text);
+    this.current.entries.push({
+      number: first?.number ?? text,
+      readable: first?.readable ?? false,
+      line: row.line,
+      conflict: first?.conflict ?? null,
+      title,
+      date: details.date,
+      header: this.headerText,
+    });
   }
+
+  /** A row of a table. A table is a block of its own. */
+  private readTable(row: Row): void {
+    if (!this.inTable) {
+      this.closeBlock();
+      this.current = { entries: [], unclear: [], table: true };
+      this.inTable = true;
+      this.firstRow = true;
+      this.header = null;
+      this.headerText = null;
+    }
+    if (this.firstRow) {
+      this.firstRow = false;
+      const roles = readHeaderRoles(row.cells);
+      if (roles !== null) {
+        this.header = roles;
+        this.headerText = row.text;
+        return;
+      }
+    }
+    if (isRuleRow(row.cells)) return;
+    const read = this.readCells(row.cells);
+    // A row of a table holds a clause number, or the reader does not know what
+    // the row is.
+    if (read.unclear || read.number === null) this.unread(row.line, row.text);
+    if (read.number === null) return;
+    this.current.entries.push({
+      number: read.number,
+      readable: read.readable,
+      line: row.line,
+      conflict: read.conflict,
+      title: read.title,
+      date: read.date,
+      header: this.headerText,
+    });
+  }
+
+  /**
+   * The cells of a row of a table. Every cell must hold the number of the
+   * clause, its title, its date, or nothing at all; a column may be empty
+   * only when its header is one the reader knows.
+   */
+  private readCells(cells: readonly string[]): {
+    readonly number: string | null;
+    readonly readable: boolean;
+    readonly conflict: string | null;
+    readonly title: string;
+    readonly date: ClauseDate | null;
+    readonly unclear: boolean;
+  } {
+    let number: string | null = null;
+    let readable = true;
+    let conflict: string | null = null;
+    let title = '';
+    let date: ClauseDate | null = null;
+    let unclear = false;
+    for (const [at, cell] of cells.entries()) {
+      const role = this.header === null ? null : (this.header[at] ?? null);
+      const text = cell.trim();
+      // A column the reader does not know: nothing in it can be read.
+      if (this.header !== null && role === null) {
+        unclear = true;
+        continue;
+      }
+      if (text === '') {
+        if (this.header === null) unclear = true;
+        continue;
+      }
+      const found = findNumbers(text);
+      if (found.length > 0) {
+        if (number !== null || found.length > 1) {
+          unclear = true;
+          continue;
+        }
+        number = found[0]?.number ?? text;
+        readable = found[0]?.readable ?? false;
+        // A name of the regulation may stand in an earlier cell of the row.
+        conflict = clauseConflict(number, cells.slice(0, at).join(' '));
+        if (role !== null && role !== 'number') unclear = true;
+        continue;
+      }
+      const details = readDetails(text);
+      const words = details.words.slice(0, details.titleRuns);
+      const rest = details.words.slice(details.titleRuns);
+      // A cell that says something else than a name, a date or a number.
+      if (
+        details.alternates.length > 0 ||
+        details.statute ||
+        details.deviation ||
+        details.unread.length > 0 ||
+        rest.length > 0
+      ) {
+        unclear = true;
+        continue;
+      }
+      if (words.length === 0) {
+        // A date of its own, or nothing the reader understands.
+        if (details.date === null) {
+          unclear = true;
+          continue;
+        }
+        if (date !== null) {
+          unclear = true;
+          continue;
+        }
+        date = details.date;
+        if (role !== null && role !== 'date') unclear = true;
+        continue;
+      }
+      const name = words.join(' ');
+      if (BASIC_RE.test(name) || !TITLE_RE.test(name)) {
+        unclear = true;
+        continue;
+      }
+      if (role !== null && role !== 'title') unclear = true;
+      if (title !== '') {
+        unclear = true;
+        continue;
+      }
+      title = name;
+      if (details.date !== null) {
+        if (date !== null) {
+          unclear = true;
+          continue;
+        }
+        date = details.date;
+      }
+    }
+    return { number, readable, conflict, title, date, unclear };
+  }
+
+  /** A line, or a few words, the reader did not fully understand. */
+  private unread(line: number, text: string): void {
+    const item: UnreadLine = { line, text };
+    this.current.unclear.push(item);
+    this.sectionUnclear.push(item);
+    this.notRead.push(item);
+  }
+
+  /** End the block being read. */
+  private closeBlock(): void {
+    if (this.current.entries.length > 0 || this.current.unclear.length > 0) {
+      this.blocks.push(this.current);
+      this.section.push(this.current);
+    }
+    this.current = { entries: [], unclear: [], table: false };
+  }
+
+  /** End the section being read: a neutral heading, or the end of the file. */
+  private closeSection(): void {
+    this.closeBlock();
+    // The text that was not read around a table counts for the table as well,
+    // as far as the next neutral heading.
+    for (const block of this.section) {
+      if (!block.table) continue;
+      for (const item of this.sectionUnclear) {
+        if (!block.unclear.includes(item)) block.unclear.push(item);
+      }
+    }
+    this.section = [];
+    this.sectionUnclear = [];
+  }
+}
+
+/** The columns of a table, when its first row names them all. */
+function readHeaderRoles(cells: readonly string[]): readonly HeaderRole[] | null {
+  if (cells.length < 2) return null;
+  const roles = cells.map((cell) => headerRole(cell));
+  if (roles.some((role) => role === null)) return null;
+  return roles as readonly HeaderRole[];
+}
+
+/** A row of dashes and colons that separates a table from the text. */
+function isRuleRow(cells: readonly string[]): boolean {
+  return cells.every((cell) => /^[\s:|-]*$/.test(cell));
+}
+
+/**
+ * A line the reader understands without reading a clause from it: a rule, a
+ * page number, the end of a clause, or the header row of a plain-text table.
+ */
+function isNeutralShape(text: string): boolean {
+  if (RULE_RE.test(text) || END_RE.test(text) || PAGE_RE.test(text)) return true;
+  if (BARE_PAGE_RE.test(text)) return true;
+  return readHeaderRoles(text.split(/ {2,}/)) !== null;
 }
 
 /** Read rows in order. */
@@ -239,7 +396,7 @@ function plainLine(line: string): string {
     .replace(/\\(?=[-.*_[\]()|])/g, '')
     .replace(/~~/g, ' struck out ')
     .replace(LINK_RE, readLink)
-    .replace(/(?<!\w)(\*{1,3}|_{1,3}|`{1,3})(?=\S)([^*_`]+)\1(?!\w)/g, '$2')
+    .replace(/(?<!\w)(\*{1,3}|_{1,3}|`{1,3})(?=\S)([^*`]+)\1(?!\w)/g, '$2')
     .trim();
   // A line that is only an address is still a line.
   return read === '' ? text.trim() : read;
@@ -257,7 +414,7 @@ export function parseClauseText(text: string): ClauseList {
         table && cells[0] === '' && cells.length > 1
           ? cells.slice(1, cells[cells.length - 1] === '' ? -1 : undefined)
           : cells;
-      return { line: index + 1, cells: kept, table };
+      return { line: index + 1, cells: kept, table, text: line.trim() };
     }),
   );
 }
@@ -268,7 +425,13 @@ export function parseClauseCsv(text: string): ClauseList {
     splitCsv(text).map((row, index): Row => {
       const cells = row.map((cell) => joinSplitNumbers(cell.split(/\r\n|\r|\n/).map(cleanLine)));
       const trimmed = cells.map((lines) => lines.map((line) => line.trim()).join('\n'));
-      return { line: index + 1, cells: trimmed.map((cell) => cell.trim()), table: true };
+      const kept = trimmed.map((cell) => cell.trim());
+      return {
+        line: index + 1,
+        cells: kept,
+        table: true,
+        text: kept.filter((cell) => cell !== '').join(' | '),
+      };
     }),
   );
 }

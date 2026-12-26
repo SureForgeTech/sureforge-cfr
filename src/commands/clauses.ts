@@ -5,6 +5,7 @@ import { parseClauseCsv, parseClauseText } from '../core/clause-list.js';
 import {
   checkClauses,
   CLAUSE_STATUSES,
+  CLAUSE_STATUS_TEXT,
   CLAUSE_TITLE,
   type ClauseReport,
   type ClauseRow,
@@ -113,9 +114,6 @@ const CSV_COLUMNS: readonly (readonly [string, (row: ClauseRow) => string | numb
   ['indexed_heading', (row) => row.indexedHeading],
   ['listed_date', (row) => row.listedDate],
   ['indexed_date', (row) => row.indexedDate],
-  ['alternate', (row) => row.alternate],
-  ['alternate_listed_date', (row) => row.alternateListedDate],
-  ['alternate_indexed_date', (row) => row.alternateIndexedDate],
   ['link', (row) => row.link],
   ['note', (row) => row.note],
   ['line', (row) => row.line],
@@ -166,12 +164,6 @@ function tableRow(row: ClauseRow): string[] {
   if (heading !== null && showsOtherTitle(row.listedTitle, heading)) {
     lines.push(`    listed title: ${row.listedTitle ?? ''}`);
   }
-  if (row.alternate !== null) {
-    const listed = row.alternateListedDate ?? '-';
-    lines.push(
-      `    ${row.alternate}: listed ${listed}, indexed ${row.alternateIndexedDate ?? '-'}`,
-    );
-  }
   if (row.note !== null) lines.push(`    ${row.note}`);
   if (row.otherLines.length > 0) lines.push(`    also on line ${row.otherLines.join(', ')}`);
   if (row.link !== null) lines.push(`    ${row.link}`);
@@ -181,17 +173,27 @@ function tableRow(row: ClauseRow): string[] {
 function formatTable(report: ClauseReport): string {
   const counts = CLAUSE_STATUSES.map((status) => `${report.counts[status]} ${status}`).join(', ');
   const { total } = report.linesNotRead;
+  // What the report does and does not say comes first, and it is said once.
+  const legend = CLAUSE_STATUSES.filter((status) => report.counts[status] > 0).map(
+    (status) => `${status}: ${CLAUSE_STATUS_TEXT[status]}`,
+  );
   const lines = [
+    report.notice,
+    '',
+    ...legend,
+    '',
     `Checked ${report.total} clause(s) against Title ${report.title}, index date ${report.indexDate ?? 'unknown'}: ${counts}; ${total} line(s) not read`,
     '',
     tableCells(['STATUS', 'CLAUSE', 'LISTED', 'INDEXED', 'TITLE']),
     ...report.clauses.flatMap(tableRow),
   ];
-  if (total > 0) lines.push('', 'LINES NOT READ (they go with no clause above, so look at them)');
+  if (total > 0) {
+    lines.push('', 'LINES NOT READ (each one goes with the clauses of its block, so look at them)');
+  }
   for (const { line, text } of linesNotRead(report)) {
     lines.push(line === null ? `    ${text}` : `    line ${line}: ${text}`);
   }
-  return `${[...lines, '', report.notice].join('\n')}\n`;
+  return `${lines.join('\n')}\n`;
 }
 
 /** Render a clause report as a table to read, CSV for a spreadsheet, or JSON. */

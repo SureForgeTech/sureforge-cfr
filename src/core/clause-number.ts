@@ -61,7 +61,7 @@ export function cleanLine(line: string): string {
 }
 
 /** The disagreement a FAR or DFARS name before a number causes. */
-function conflictOf(number: string, lead: string): string | null {
+export function clauseConflict(number: string, lead: string): string | null {
   const name = /\b(FAR|DFARS)\W*(?:clause|provision|)\W*$/i.exec(lead)?.[1];
   const named = name === undefined ? null : parseAgencyCitation(`${name} ${number}`);
   return named?.kind === 'mismatch' ? named.message : null;
@@ -77,7 +77,7 @@ export function findNumbers(line: string): FoundNumber[] {
     found.push({
       number: normalizeTitledCitation(`48 CFR ${number}`)?.citation ?? number,
       readable: true,
-      conflict: conflictOf(number, line.slice(Math.max(0, start - 20), start)),
+      conflict: clauseConflict(number, line.slice(Math.max(0, start - 20), start)),
       start,
       end: start + written.length,
     });

@@ -95,59 +95,51 @@ makes no network request; the report carries the index date. A clause number is 
 `52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …), `752.70nn` or
 `970.52nn-n`; spaces, a line break or an invisible character inside one are read through, and what only
 looks like one is reported as unreadable. Each distinct entry
-gets one status: `match`, `date differs`, `title differs`, `not found` or `needs a person to
-look` (a deviation, a reserved section, an alternate or a date the indexed text does not
-print, a FAR/DFARS name on the other's number, an unreadable number, or words that were not read).
-`match` needs every word listed for the clause to be read and to agree; words left over are quoted in the note,
-and a match says what was not listed (`no date was listed`) or not compared (a statute in brackets).
+Each distinct entry gets one status: `same_as_index`, `date differs`, `title differs`, `not found` or
+`needs a person to look` (a block that holds something the reader did not fully understand, a reserved
+section, a FAR/DFARS name on the other's number, an unreadable number, a title or a date that was not
+listed). `same_as_index` is said only when the number, the title and the date of the clause are all the
+same as the ones the index holds, and the report says once at the top that it compares numbers, titles and
+dates and that it does not say whether a clause applies to you, or whether the document changes it.
 
-`match` is said only for a small, written-down set of layouts, and there are two:
+The text is cut into blocks by the neutral headings alone, and a table is a block of its own. A block that
+holds a line, or a few words, the reader did not fully understand sends every clause in it to a person, and
+the note quotes the line (at most three lines, then a count). The text that was not read directly before or
+after a table counts for the table as well, as far as the next neutral heading. A file without a neutral
+heading is one block.
 
-- **a clause line** — one clause number on a line with the words and the date that belong to it, such as
-  `52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)`. The title may wrap onto
-  the next line, the number may carry a neutral sign before it (a bullet, an enumerator, `FAR`), and the line may
-  end with a full stop.
-- **a table row read as it was written** — a row of a table whose every column header is on the list of
-  harmless headers below, so that every cell is read exactly as it stands. A table row with no header row at all is
-  read as a clause line, and only when every cell of it is the number of the clause, its title or its date.
-
-Every other layout is `needs a person to look`, and the note says why: a sign beside or after the number
-(`[ ]`, `☐`, `X`), a table column the reader does not know (the header is quoted), a cell of a table without a
-header row that is neither the number, the title nor the date, a heading over the clause, a second clause on the
-line, a deviation, a reserved section, an alternate the indexed text does not print, a FAR/DFARS name on the other's
-number, a number that cannot be read, or words that were not read.
-
-The reader does not look for words that signal trouble. It reads a clause only when everything that can qualify it
-is understood, and it knows two short lists. Both are exact:
+The reader does not look for words that signal trouble. It reads a clause only when everything that can
+qualify it is understood, and it knows two short lists. Both are exact:
 
 - **the harmless column headers** — `number`, `no`, `clause`, `clause no`, `clause number`, `provision`,
   `provision no`, `provision number`, `title`, `clause title`, `name`, `date`, `effective date`,
-  `date effective`, `month/year`, `month and year`. A table with any other column, an empty cell in such a
-  column included, is left to a person: every row of it.
+  `date effective`, `month/year`, `month and year`. A column with any other header is not read, and a
+  cell of it may not be empty.
 - **the neutral headings** — `clauses`, `provisions`, `contract clauses`, `applicable clauses`,
   `attachments`, `the following clauses are incorporated by reference`,
   `the following provisions are incorporated by reference`,
   `the following clauses are incorporated by reference into this contract`,
-  `the following provisions are incorporated by reference into this contract`. A heading is neutral when its whole
-  text is one of these, in any case, with Markdown marks in front and a colon at the end optional, or when it is a
-  label (`section a` … `section m`, `far part 52`, `dfars part 2`, `far`, `dfars`) followed by one of them.
+  `the following provisions are incorporated by reference into this contract`. A heading is neutral when its
+  whole text is one of these, in any case, with Markdown marks in front and a colon at the end optional, or
+  when it is a label (`section a` … `section m`, `far part 52`, `dfars part 252`, `far`, `dfars`) followed
+  by one of them.
 
-A line that the reader did not fully understand, and that is not a neutral heading, stands over the clauses below it
-until a neutral heading comes: those clauses are `needs a person to look`. A heading that says the clauses are
-changed (`Clauses overridden by this solicitation:`) is not neutral, so the clauses under it go to a person.
+A clause line is read when it holds the number of the clause and the words and the date that belong to it,
+on that one line. A line the reader did not fully understand — a sentence, a heading that is not neutral, a
+sign beside or after the number (`[ ]`, `☐`, `X`, `*`), a second clause on the line, a statute, an
+alternate, a deviation — sends the whole block to a person: the reader never guesses whether such a line
+belongs to the clause above it or to the one below.
 
-Every line (in CSV, every row) that is not blank has one of three places. It goes with the clause
-above it: the lines right under the number, and the lines after an empty line up to and including the first
-paragraph that is not its title or date. Or it is one of a short list of neutral shapes: a page number, a heading made only of words
-such as `Section I`, `contract` and `clauses`, a table's header or rule, `(End of clause)`. Or it is reported in
-`linesNotRead` (all counted, the first 100 shown, 200 characters each). A line above a clause that goes with no
-other clause also counts for it when no empty line is between, unless it ends with a colon, and a heading, an introduction or
-the paragraph above that names a deviation, tailoring, a waiver, a deletion or the like counts for the clauses under it.
-Two or more numbers on one line are left to a person unless the line is a bare list of numbers. A table's
-header can say what a cell means (`I` under `Alternate`; any mark under `Deviation`), but a cell under
-`Section`, `Type` and the like is left out only when it holds what such a column holds. Titles are compared by
-their words, and dates by month and year, each alternate's date apart from the clause's. Entries that say the
-same, and bare numbers, are kept as `other_lines` of the row that lists the clause.
+In a table, every cell must be the number of the clause, its title, its date or empty, and a column may be
+empty only when its header is on the list of harmless headers. A cell that says anything else (`by reference`,
+`Basic`, `(End of clause)`, a statute, `Alt I`) is left to a person. A table row with no header row at all
+is read by the look of its cells, and only when every cell of it is the number, the title or the date.
+
+Every line (in CSV, every row) that is not blank has one of three places: it is a clause line, it is one of
+a short list of neutral shapes (a page number, a rule, a table's header, `(End of clause)`), or it is
+reported in `linesNotRead` (all counted, the first 100 shown, 200 characters each) and quoted in the note of
+every clause of its block. Titles are compared by their words, and dates by month and year. Entries that say
+the same, and bare numbers, are kept as `other_lines` of the row that lists the clause.
 A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
 a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and

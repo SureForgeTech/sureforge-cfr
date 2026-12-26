@@ -5,11 +5,11 @@ import { parseTitleXml } from '../src/core/xml.js';
 import { openTempStore } from './helpers.js';
 
 /**
- * The five faults of the reader, with a solicitation made up for each.
+ * The faults of the reader, with a solicitation made up for each.
  *
  * The index holds shortened, made-up copies of clause sections, put through
- * the real parser, so that the title line and the alternates look the way the
- * sync stores them. Nothing here is from a real contract.
+ * the real parser, so that the title line looks the way the sync stores it.
+ * Nothing here is from a real contract.
  */
 
 const section = (citation: string, heading: string, body: string): string =>
@@ -49,14 +49,10 @@ describe('fault 1: an X under a column headed "No" is dropped', () => {
     '\n',
   );
 
-  it('keeps the X, and does not call the clause a match', () => {
+  it('keeps the X, and does not call the clause the same as the index', () => {
     const row = only(list);
     expect(row.status).toBe('needs a person to look');
     expect(row.note).toContain('X');
-  });
-
-  it('shows the header the reader guessed the columns from', () => {
-    expect(only(list).note).toContain('read by guesswork');
   });
 });
 
@@ -66,7 +62,7 @@ describe('fault 2: a table header such as "Deviation Clause" is swallowed', () =
     `| 52.204-21 | ${TITLE} | NOV 2021 | |`,
   ].join('\n');
 
-  it('shows the header, and does not call the clause a match', () => {
+  it('shows the header, and does not call the clause the same as the index', () => {
     const row = only(list);
     expect(row.status).toBe('needs a person to look');
     expect(row.note).toContain('Deviation Clause');
@@ -78,23 +74,23 @@ describe('fault 3: an empty check box beside or after a clause is dropped', () =
     ['before the number', `[ ] ${LINE}`],
     ['after the number', `${LINE} [ ]`],
     ['after the title', `52.204-21 ${TITLE} [ ] (NOV 2021)`],
-  ])('keeps the box %s, and does not call the clause a match', (_, list) => {
+  ])('keeps the box %s, and does not call the clause the same as the index', (_, list) => {
     const row = only(list);
     expect(row.status).toBe('needs a person to look');
-    expect(row.note).toMatch(/\[ \]|mark/);
+    expect(row.note).toContain('[ ]');
   });
 });
 
-describe('fault 4: a "Deviations" heading is lost when a neutral subheading follows it', () => {
+describe('fault 4: a heading over the clauses is lost', () => {
   const list = ['## Deviations', 'List of Deviations', LINE].join('\n');
 
-  it('keeps the heading over the clause', () => {
+  it('keeps the heading with the clause', () => {
     const row = only(list);
     expect(row.note).toContain('## Deviations');
     expect(row.status).toBe('needs a person to look');
   });
 
-  it('keeps it when a neutral subheading follows it under a clause', () => {
+  it('keeps it when a neutral heading follows it', () => {
     const list = [
       LINE,
       '## Deviations:',
@@ -173,35 +169,36 @@ describe('fault 5: a long line of colons', () => {
   });
 });
 
-describe('only the written-down layouts may be called a match', () => {
+describe('only the written-down layouts may be called the same as the index', () => {
   it.each([
     ['a clause line', LINE],
-    ['a clause line with the title on the next line', `52.204-21 ${TITLE}\n  (NOV 2021)`],
     ['a table row with no header row', `| 52.204-21 | ${TITLE} | NOV 2021 |`],
     [
       'a table row whose columns are read as written',
       `| Clause | Title | Date |\n| 52.204-21 | ${TITLE} | NOV 2021 |`,
     ],
-  ])('calls %s a match', (_, list) => {
-    expect(only(list).status).toBe('match');
+    [
+      'a table whose header uses close spellings',
+      `| No | Name | Date |\n| 52.204-21 | ${TITLE} | NOV 2021 |`,
+    ],
+  ])('calls %s the same as the index', (_, list) => {
+    expect(only(list).status).toBe('same_as_index');
   });
 
   it.each([
     ['a mark before the number', `[X] ${LINE}`],
     ['an empty box after the number', `${LINE} [ ]`],
-    [
-      'a column the reader had to interpret',
-      `| Clause | Title | Date | Alt |\n| 52.204-21 | ${TITLE} | NOV 2021 | I |`,
-    ],
+    ['a star before the number', `* ${LINE}`],
+    ['a star after the number', `${LINE} *`],
     ['a heading over the clause', `# Tailored clauses\n${LINE}`],
     ['two clauses on one line', `${LINE}; 52.204-21 ${TITLE}`],
     [
       'a table with a column the reader had to interpret',
       `| Clause | Title | Date | Section |\n| 52.204-21 | ${TITLE} | NOV 2021 | I.2 |`,
     ],
-  ])('does not call %s a match', (_, list) => {
+  ])('does not call %s the same as the index', (_, list) => {
     const row = only(list);
-    expect(row.status).not.toBe('match');
+    expect(row.status).not.toBe('same_as_index');
     expect(row.status).toBe('needs a person to look');
   });
 });
@@ -222,11 +219,8 @@ describe('no line is lost', () => {
     const list = parseClauseText(text);
     const report = checkClauses(temp.store, list);
     const said = [
-      ...list.clauses.flatMap((clause) => [
-        ...clause.details.words,
-        ...clause.details.unread,
-        clause.mark ?? '',
-      ]),
+      ...list.clauses.map((clause) => clause.title),
+      ...list.clauses.flatMap((clause) => clause.unclear.map(({ text }) => text)),
       ...list.notRead.map(({ text }) => text),
       ...report.clauses.flatMap((row) => [row.note ?? '', row.listedTitle ?? '']),
     ].join('\n');
