@@ -24,7 +24,11 @@ import { queriesFor } from './fixtures/retrieval/run.js';
  *
  * The citations themselves were confirmed against the live text at
  * https://www.ecfr.gov when the fixtures were written (2026-12-25, text
- * date 2026-12-22); this test only checks their SHAPE, so it stays offline.
+ * date 2026-12-22), and the quotes that go with them were copied from that
+ * live text on 2026-12-26; this test only checks their SHAPE, so it stays
+ * offline. The quotes and the empty reviewer column in
+ * docs/research/contractor-question-set-review-2026-12-26.md are the
+ * person's review, still to be done.
  */
 
 const ALL: readonly ContractorQuestion[] = [
@@ -190,6 +194,61 @@ describe('the contractor question set (issue #441)', () => {
       expect(loadedQueries.has(question.query), `the loader reaches "${question.query}"`).toBe(
         false,
       );
+    }
+  });
+  it('gives every answer its own quote and the date of the text', () => {
+    for (const question of ALL) {
+      if (!isAnswerable(question)) {
+        expect(question.quotes, `${question.id} expects nothing, so it quotes nothing`).toEqual([]);
+        continue;
+      }
+      expect(question.quotes.length, `${question.id} needs one quote per expected section`).toBe(
+        question.expected.length,
+      );
+      for (const [index, quote] of question.quotes.entries()) {
+        expect(
+          quote.trim().length,
+          `${question.id} needs a quote for ${question.expected[index]}`,
+        ).toBeGreaterThan(0);
+        const words = quote.trim().split(/\s+/).length;
+        expect(words, `${question.id} quote is ${words} words, keep it under 30`).toBeLessThan(30);
+      }
+      expect(question.sourceDate, `${question.id} must carry the text date`).toBe(
+        CONTRACTOR_TEXT_DATE,
+      );
+    }
+  });
+
+  it('asks no question twice', () => {
+    const asked = new Map<string, string>();
+    for (const question of ALL) {
+      const key = question.query.trim().toLowerCase();
+      expect(asked.has(key), `"${question.query}" is asked twice`).toBe(false);
+      asked.set(key, question.id);
+    }
+  });
+
+  it('lists every question in the review document, with an empty reviewer column', () => {
+    const document = readFileSync(
+      new URL('../docs/research/contractor-question-set-review-2026-12-26.md', import.meta.url),
+      'utf8',
+    );
+    expect(document).toContain(CONTRACTOR_DRAFT_MARKER);
+    const rows = document
+      .split('\n')
+      .filter((line) => line.startsWith('| `cq-') || line.startsWith('| `ch-'));
+    expect(rows.length).toBe(ALL.length);
+    for (const question of ALL) {
+      const row = rows.find((line) => line.startsWith(`| \`${question.id}\` |`));
+      expect(row, `${question.id} is missing from the review document`).toBeDefined();
+      // '', id, question, expected section, quote, reviewer, ''
+      const cells = (row ?? '').split('|').map((cell) => cell.trim());
+      expect(cells.length).toBe(7);
+      expect(cells[2], `${question.id} question text differs in the document`).toBe(question.query);
+      expect(cells[5], `${question.id} must leave the reviewer column empty`).toBe('');
+      for (const quote of question.quotes) {
+        expect(cells[4], `${question.id} must carry its quote in the document`).toContain(quote);
+      }
     }
   });
 });

@@ -32,6 +32,15 @@ import type { RetrievalQuery } from './queries.dev.js';
  * issue date. On that read the titles' `latest_issue_date` were 2026-12-18
  * (Title 2), 2026-12-17 (Title 32) and 2026-11-19 (Title 48).
  *
+ * ## The quotes a person checks
+ *
+ * Every answerable entry carries `quotes`: one short exact quote per
+ * expected section, in the same order as `expected`, taken from the live
+ * text on 2026-12-26 (the text date is still 2026-12-22). The quote is
+ * what a person reads to decide whether the section really answers the
+ * question. Every quote, with an empty column for that decision, is listed
+ * in `docs/research/contractor-question-set-review-2026-12-26.md`.
+ *
  * ## Format
  *
  * The `RetrievalQuery` shape the frozen Title 38 sets use, plus `id`
@@ -71,6 +80,12 @@ export interface ContractorQuestion extends RetrievalQuery {
   /** Unique across BOTH contractor sets (`cq-` here, `ch-` in the holdout). */
   readonly id: string;
   readonly topic: ContractorTopic;
+  /**
+   * One short exact quote per expected section, in the same order: the
+   * words of the live text that support the answer, for a person to check.
+   * Empty for a no-answer entry, which expects no provision.
+   */
+  readonly quotes: readonly string[];
 }
 
 export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
@@ -82,6 +97,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:52.204-21'],
+    quotes: ['52.204-21 Basic Safeguarding of Covered Contractor Information Systems.'],
     rationale:
       'FAR 52.204-21 Basic Safeguarding of Covered Contractor Information Systems, the clause 4.1903 inserts when a contractor system may hold federal contract information',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -94,6 +110,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:252.204-7012'],
+    quotes: ['252.204-7012 Safeguarding Covered Defense Information and Cyber Incident Reporting.'],
     rationale:
       'DFARS 252.204-7012 Safeguarding Covered Defense Information and Cyber Incident Reporting, whose definitions set "rapidly report" at 72 hours of discovery',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -106,6 +123,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:204.7301'],
+    quotes: [
+      'Covered defense information means unclassified controlled technical information or other information',
+    ],
     rationale:
       'DFARS 204.7301 Definitions defines covered defense information for the safeguarding subpart (204.73)',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -118,6 +138,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:252.204-7020'],
+    quotes: ['Medium Assessment means an assessment conducted by the Government that'],
     rationale:
       'DFARS 252.204-7020 NIST SP 800-171 DoD Assessment Requirements is the clause that defines the basic, medium and high assessments',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -130,6 +151,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 32,
     expected: ['32:170.3'],
+    quotes: [
+      'CMMC Program requirements apply to all DoD solicitations and contracts pursuant to which a defense contractor or subcontractor will process, store, or transmit FCI or CUI',
+    ],
     rationale:
       '32 CFR 170.3 Applicability applies the part to all DoD contract and subcontract awardees that process, store or transmit FCI or CUI on contractor information systems',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -142,6 +166,10 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 32,
     expected: ['32:170.16', '32:170.17'],
+    quotes: [
+      'Level 2 self-assessment. To comply with Level 2 self-assessment requirements, the OSA must meet the requirements detailed in paragraphs (a)(1) and (2) of this section.',
+      'Level 2 certification assessment. To comply with Level 2 certification assessment requirements, the OSC must meet the requirements set forth in paragraphs (a)(1) and (2) of this section.',
+    ],
     rationale:
       '32 CFR 170.16 is the Level 2 self-assessment and affirmation and 170.17 the Level 2 certification assessment; which one applies is what the question asks',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -154,6 +182,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:52.204-25'],
+    quotes: [
+      'Telecommunications equipment produced by Huawei Technologies Company or ZTE Corporation (or any subsidiary or affiliate of such entities)',
+    ],
     rationale:
       'FAR 52.204-25 Prohibition on Contracting for Certain Telecommunications and Video Surveillance Services or Equipment',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -166,6 +197,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:204.7302'],
+    quotes: [
+      'Contractors and subcontractors are required to provide adequate security on all covered contractor information systems.',
+    ],
     rationale:
       'DFARS 204.7302 Policy requires adequate security on covered contractor information systems, a current basic NIST SP 800-171 assessment at award and rapid incident reporting',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -178,6 +212,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 32,
     expected: ['32:117.2'],
+    quotes: [
+      'All industrial, educational, commercial, or other non-USG entities granted access to classified information by the USG executive branch departments and agencies or by foreign governments.',
+    ],
     rationale:
       '32 CFR 117.2 Applicability of the NISPOM rule covers non-USG entities granted access to classified information, including contractors safeguarding it through the contracting process',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -189,6 +226,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     query: 'Which cybersecurity product should my company buy?',
     category: 'no-answer',
     expected: [],
+    quotes: [],
     rationale:
       'a buying decision about a specific company; no provision of Titles 2, 32 or 48 names a product a contractor must purchase',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -199,10 +237,13 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
   {
     id: 'cq-011',
     topic: 'controlled-information',
-    query: 'CUI',
+    query: 'What does CUI mean?',
     category: 'abbreviation',
     title: 32,
     expected: ['32:2002.4'],
+    quotes: [
+      'Controlled Unclassified Information (CUI) is information the Government creates or possesses, or that an entity creates or possesses for or on behalf of the Government',
+    ],
     rationale:
       'the acronym a contractor types; 32 CFR 2002.4 Definitions paragraph (h) defines Controlled Unclassified Information',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -215,6 +256,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 32,
     expected: ['32:2002.20'],
+    quotes: [
+      'CUI markings listed in the CUI Registry are the only markings authorized to designate unclassified information requiring safeguarding or dissemination controls.',
+    ],
     rationale:
       '32 CFR 2002.20 Marking: the only markings authorized to designate CUI are the ones in the CUI Registry',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -227,6 +271,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 32,
     expected: ['32:2002.16'],
+    quotes: [
+      'Agencies should disseminate and permit access to CUI, provided such access or dissemination',
+    ],
     rationale:
       '32 CFR 2002.16 Accessing and disseminating states the general policy on who may be given access to CUI and under what limits',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -239,6 +286,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 32,
     expected: ['32:2002.30'],
+    quotes: [
+      'Agency training policy must ensure that personnel who have access to CUI receive training on designating CUI, relevant CUI categories and subcategories, the CUI Registry',
+    ],
     rationale:
       '32 CFR 2002.30 Education and training requires that personnel who have access to CUI receive training on designating it and on the Registry',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -251,6 +301,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:4.1901'],
+    quotes: [
+      'Federal contract information means information, not intended for public release, that is provided by or generated for the Government under a contract',
+    ],
     rationale:
       'FAR 4.1901 Definitions defines federal contract information for the safeguarding subpart',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -263,6 +316,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 32,
     expected: ['32:2002.18'],
+    quotes: [
+      'Agencies should decontrol as soon as practicable any CUI designated by their agency that no longer requires safeguarding or dissemination controls',
+    ],
     rationale:
       '32 CFR 2002.18 Decontrolling gives the conditions on which CUI stops being controlled',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -274,6 +330,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     query: 'How much CUI does my company have right now?',
     category: 'no-answer',
     expected: [],
+    quotes: [],
     rationale:
       'a fact about one company that only that company can count; the CUI rules say how information is handled, not what any contractor holds',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -288,6 +345,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:19.201'],
+    quotes: [
+      'It is the policy of the Government to provide maximum practicable opportunities in its acquisitions to small business, veteran-owned small business, service-disabled veteran-owned small business, HUBZone small business',
+    ],
     rationale:
       'FAR 19.201 General policy states the policy of maximum practicable opportunities for small business and the other small business categories',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -300,6 +360,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:52.219-1'],
+    quotes: ['52.219-1 Small Business Program Representations.'],
     rationale:
       'FAR 52.219-1 Small Business Program Representations is the provision that collects the representations',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -312,6 +373,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:19.502-2'],
+    quotes: [
+      'above the micro-purchase threshold, but not over the simplified acquisition threshold, shall be set aside for small business',
+    ],
     rationale:
       'FAR 19.502-2 Total small business set-asides: above the micro-purchase threshold and up to the simplified acquisition threshold a set-aside is required unless there is no reasonable expectation of two or more competitive small business offers',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -324,6 +388,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:19.302'],
+    quotes: [
+      'An offeror, the contracting officer, SBA, or another interested party may protest the small business representation of an offeror in a specific offer for a contract.',
+    ],
     rationale:
       'FAR 19.302 Protesting a small business representation or rerepresentation lets an offeror, the contracting officer, SBA or another interested party protest',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -336,6 +403,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:19.102'],
+    quotes: ['SBA establishes small business size standards on an industry-by-industry basis.'],
     rationale:
       'FAR 19.102 Small business size standards and NAICS codes says SBA sets them by industry and that they live at 13 CFR 121.201 — the standards themselves are outside Titles 2, 32 and 48',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -348,6 +416,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:19.601'],
+    quotes: [
+      'A Certificate of Competency (COC) is the certificate issued by the Small Business Administration (SBA) stating that the holder is responsible',
+    ],
     rationale:
       'FAR 19.601 General defines the COC and requires the contracting officer to refer an apparently successful small business offeror found nonresponsible to SBA',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -359,6 +430,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     query: 'Will my company still be small next year?',
     category: 'no-answer',
     expected: [],
+    quotes: [],
     rationale:
       'a prediction about one company; size status is determined against SBA standards at the time of a representation, not forecast by any provision',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -373,6 +445,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:19.702'],
+    quotes: [
+      'expected to exceed $900,000 ($2 million for construction) and that has subcontracting possibilities, shall require the apparently successful offeror to submit an acceptable subcontracting plan',
+    ],
     rationale:
       'FAR 19.702 Statutory requirements sets when a subcontracting plan is required, including the $900,000 negotiated-acquisition threshold with subcontracting possibilities',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -385,6 +460,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:19.704'],
+    quotes: [
+      'Separate percentage goals for using small business (including ANCs and Indian tribes), veteran-owned small business, service-disabled veteran-owned small business, HUBZone small business',
+    ],
     rationale:
       'FAR 19.704 Subcontracting plan requirements lists the contents, starting with separate percentage goals for each small business category',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -393,10 +471,11 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
   {
     id: 'cq-027',
     topic: 'subcontracting',
-    query: '52.219-9',
+    query: 'Which clause do I use for my small business subcontracting plan?',
     category: 'bare-citation',
     title: 48,
     expected: ['48:52.219-9'],
+    quotes: ['52.219-9 Small Business Subcontracting Plan.'],
     rationale:
       'the clause number a contractor pastes in; FAR 52.219-9 Small Business Subcontracting Plan is the clause itself',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -409,6 +488,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:52.219-8'],
+    quotes: ['52.219-8 Utilization of Small Business Concerns.'],
     rationale:
       'FAR 52.219-8 Utilization of Small Business Concerns carries the policy that small business concerns get the maximum practicable opportunity to participate, including in subcontracts',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -421,6 +501,10 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:19.705-7', '48:52.219-16'],
+    quotes: [
+      'Maximum practicable utilization of small business, veteran-owned small business, service-disabled veteran-owned small business, HUBZone small business, small disadvantaged business',
+      'Failure to make a good faith effort to comply with the subcontracting plan, as used in this clause, means a willful or intentional failure',
+    ],
     rationale:
       'FAR 19.705-7 Compliance with the subcontracting plan says liquidated damages are paid when the good faith effort fails, and 52.219-16 is the clause that imposes them',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -433,6 +517,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:32.009-1'],
+    quotes: [
+      'agrees to make payments to the small business subcontractor within 15 days of receiving the accelerated payment from the Government',
+    ],
     rationale:
       'FAR 32.009-1 General sets the accelerated-payment goal of 15 days after a proper invoice to small business contractors and to primes that pay their small business subcontractors within 15 days',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -444,6 +531,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     query: 'Which of my subcontractors will pass their next audit?',
     category: 'no-answer',
     expected: [],
+    quotes: [],
     rationale:
       'a prediction about other companies; the FAR sets flow-down and reporting duties, not the outcome of an audit nobody has run',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -458,6 +546,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:31.201-2'],
+    quotes: [
+      'A cost is allowable only when the cost complies with all of the following requirements',
+    ],
     rationale:
       'FAR 31.201-2 Determining allowability lists the requirements a cost must meet — reasonableness, allocability, CAS/GAAP, the contract and the subpart limits',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -470,6 +561,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:31.201-3'],
+    quotes: [
+      'A cost is reasonable if, in its nature and amount, it does not exceed that which would be incurred by a prudent person in the conduct of competitive business.',
+    ],
     rationale:
       'FAR 31.201-3 Determining reasonableness: a cost is reasonable if it does not exceed what a prudent person would incur in competitive business',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -482,6 +576,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:31.205-46'],
+    quotes: [
+      'Costs incurred by contractor personnel on official company business are allowable, subject to the limitations contained in this subsection.',
+    ],
     rationale:
       'FAR 31.205-46 Travel costs makes transportation, lodging, meals and incidental expenses allowable for official company business, subject to its limitations',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -494,6 +591,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:31.205-20'],
+    quotes: ['costs of preparing and issuing stock rights are unallowable (but see 31.205-28)'],
     rationale:
       'FAR 31.205-20 Interest and other financial costs makes interest on borrowings unallowable, with stated exceptions',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -506,6 +604,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:31.205-15'],
+    quotes: [
+      'Costs of fines and penalties resulting from violations of, or failure of the contractor to comply with, Federal, State, local, or foreign laws and regulations, are unallowable',
+    ],
     rationale:
       'FAR 31.205-15 Fines, penalties, and mischarging costs makes them unallowable except when incurred under specific contract terms or written contracting-officer instructions',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -518,6 +619,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:31.203'],
+    quotes: [
+      'indirect costs are those remaining to be allocated to intermediate or two or more final cost objectives',
+    ],
     rationale:
       'FAR 31.203 Indirect costs defines them as the costs remaining after direct costs are charged and sets how they are allocated',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -530,6 +634,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:15.403-4'],
+    quotes: [
+      'The contracting officer shall obtain certified cost or pricing data only if the contracting officer concludes that none of the exceptions in 15.403-1(b) applies.',
+    ],
     rationale:
       'FAR 15.403-4 Requiring certified cost or pricing data says the contracting officer obtains it only when no exception in 15.403-1(b) applies',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -542,6 +649,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 48,
     expected: ['48:9903.201-1'],
+    quotes: [
+      'Negotiated contracts not exempt in accordance with 9903.201-1(b) shall be subject to CAS.',
+    ],
     rationale:
       'FAR Appendix 9903.201-1 CAS applicability gives the rules for deciding whether a proposed contract or subcontract is exempt from CAS',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -553,6 +663,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     query: 'How much will my company get paid for this contract?',
     category: 'no-answer',
     expected: [],
+    quotes: [],
     rationale:
       'a fact about one award; the cost rules say which costs may be charged, not what any particular contract pays',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -567,6 +678,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 2,
     expected: ['2:200.403'],
+    quotes: [
+      'Except where otherwise authorized by statute, costs must meet the following criteria to be allowable under Federal awards',
+    ],
     rationale:
       '2 CFR 200.403 Factors affecting allowability of costs: necessary and reasonable, allocable, within the award limits, consistent and adequately documented',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -579,6 +693,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 2,
     expected: ['2:200.113'],
+    quotes: [
+      'must promptly disclose whenever, in connection with the Federal award (including any activities or subawards thereunder), it has credible evidence',
+    ],
     rationale:
       '2 CFR 200.113 Mandatory disclosures requires prompt disclosure on credible evidence of specified federal criminal law violations connected to the award',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -591,6 +708,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 2,
     expected: ['2:200.334'],
+    quotes: [
+      'The recipient and subrecipient must retain all Federal award records for three years from the date of submission of their final financial report.',
+    ],
     rationale:
       '2 CFR 200.334 Record retention requirements: three years from submission of the final financial report, with the stated extensions',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -603,6 +723,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 2,
     expected: ['2:200.305'],
+    quotes: [
+      'The recipient or subrecipient must be paid in advance, provided it maintains or demonstrates the willingness to maintain',
+    ],
     rationale:
       '2 CFR 200.305 Federal payment covers advance payments, which must be limited to the minimum amounts needed and timed to immediate cash requirements',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -615,6 +738,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 2,
     expected: ['2:200.501'],
+    quotes: [
+      "A non-Federal entity that expends $1,000,000 or more during the non-Federal entity's fiscal year in Federal awards must have a single or program-specific audit",
+    ],
     rationale:
       '2 CFR 200.501 Audit requirements requires a single or program-specific audit at the $1,000,000 expenditure threshold',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -627,6 +753,9 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     category: 'natural-phrasing',
     title: 2,
     expected: ['2:200.439'],
+    quotes: [
+      'Capital expenditures for general purpose equipment, buildings, and land are allowable as direct costs, but only with the prior written approval of the Federal agency or pass-through entity.',
+    ],
     rationale:
       '2 CFR 200.439 Equipment and other capital expenditures states the allowability rules for equipment and capital expenditures under an award',
     sourceDate: CONTRACTOR_TEXT_DATE,
@@ -638,6 +767,7 @@ export const CONTRACTOR_QUESTIONS: readonly ContractorQuestion[] = [
     query: 'Will my grant application be funded?',
     category: 'no-answer',
     expected: [],
+    quotes: [],
     rationale:
       'an award decision about one application; the uniform guidance governs how awards are administered, not whether a proposal is chosen',
     sourceDate: CONTRACTOR_TEXT_DATE,
