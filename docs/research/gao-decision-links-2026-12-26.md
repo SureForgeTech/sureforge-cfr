@@ -5,130 +5,87 @@
 ## Scope
 
 - **Source:** GAO bid-protest decisions on www.gao.gov. Links only.
-- **Forum label on every entry:** `GAO bid protest decision`.
-- **Clauses:** the ten FAR and DFARS clauses named in the owner's approval on
-  issue #138 (comment of 2026-12-26).
+- **Clauses:** the ten FAR and DFARS clauses named in the owner's approval on issue #138 (comment of 2026-12-26).
 - **Per clause:** at most three decisions, newest first.
-- **One row per decision:** clause, case name, docket number, forum, decision
-  date, link to the official copy on www.gao.gov, and a column for the link
-  check that a person has not done yet.
+- **This list is short and not complete.** See [Limits](#limits).
 
-## Confirmed decisions
+## Decisions
 
-| Clause | Case name | Docket number | Forum | Decision date | Official copy on www.gao.gov | Link opened by a person |
-| ------ | --------- | ------------- | ----- | ------------- | ---------------------------- | ----------------------- |
+| Clause             | Case name                                               | Docket number          | Forum                    | Decision date | Official copy                                          | Link opened by a person |
+| ------------------ | ------------------------------------------------------- | ---------------------- | ------------------------ | ------------- | ------------------------------------------------------ | ----------------------- |
+| FAR 52.204-7       | Altus Technology Solutions                              | B-424316, B-424316.2   | GAO bid protest decision | 2026-06-12    | <https://www.gao.gov/products/b-424316%2Cb-424316.2>   |                         |
+| FAR 52.204-7       | Metris LLC                                              | B-422996.2             | GAO bid protest decision | 2025-01-13    | <https://www.gao.gov/products/b-422996.2>              |                         |
+| FAR 52.204-7       | UNICA-BPA JV, LLC                                       | B-422580.3             | GAO bid protest decision | 2025-01-08    | <https://www.gao.gov/products/b-422580.3>              |                         |
+| FAR 52.212-1       | Kick It, LLC                                            | B-424867, B-424867.2   | GAO bid protest decision | 2026-12-17    | <https://www.gao.gov/products/b-424867%2Cb-424867.2>   |                         |
+| FAR 52.212-1       | Casey & Company LLC                                     | B-424785               | GAO bid protest decision | 2026-10-14    | <https://www.gao.gov/products/b-424785>                |                         |
+| FAR 52.212-1       | Weston Solutions, Inc.                                  | B-424543.2             | GAO bid protest decision | 2026-09-09    | <https://www.gao.gov/products/b-424543.2>              |                         |
+| FAR 52.212-2       | Accura Engineering and Consulting Services, Inc.--Costs | B-424049.4             | GAO bid protest decision | 2026-06-23    | <https://www.gao.gov/products/b-424049.4>              |                         |
+| FAR 52.212-2       | Mission Critical Project Services, Inc.                 | B-424081.2             | GAO bid protest decision | 2026-03-26    | <https://www.gao.gov/products/b-424081.2>              |                         |
+| FAR 52.212-2       | Prosperitus Solutions, LLC                              | B-421461, B-421461.2   | GAO bid protest decision | 2023-05-25    | <https://www.gao.gov/products/b-421461%2Cb-421461.2>   |                         |
+| FAR 52.215-1       | Hatalom Corporation                                     | B-424681               | GAO bid protest decision | 2026-10-16    | <https://www.gao.gov/products/b-424681>                |                         |
+| FAR 52.215-1       | LJR Solutions, LLC                                      | B-424487               | GAO bid protest decision | 2026-08-14    | <https://www.gao.gov/products/b-424487>                |                         |
+| FAR 52.215-1       | The NORDAM Group, LLC                                   | B-424390               | GAO bid protest decision | 2026-07-07    | <https://www.gao.gov/products/b-424390>                |                         |
+| FAR 52.217-5       | Advanced Logistics Partners, Inc.                       | B-422051.2, B-422051.3 | GAO bid protest decision | 2024-06-04    | <https://www.gao.gov/products/b-422051.2%2Cb-422051.3> |                         |
+| FAR 52.217-5       | A. Prentice Ray & Associates, LLC                       | B-421248.4             | GAO bid protest decision | 2023-09-07    | <https://www.gao.gov/products/b-421248.4>              |                         |
+| FAR 52.217-5       | University of Maryland                                  | B-416682               | GAO bid protest decision | 2018-10-24    | <https://www.gao.gov/products/b-416682>                |                         |
+| FAR 52.219-14      | LJR Solutions, LLC                                      | B-424487               | GAO bid protest decision | 2026-08-14    | <https://www.gao.gov/products/b-424487>                |                         |
+| FAR 52.219-14      | Octave Technologies Corporation                         | B-424253, B-424253.4   | GAO bid protest decision | 2026-05-15    | <https://www.gao.gov/products/b-424253%2Cb-424253.4>   |                         |
+| FAR 52.219-14      | Helgen Industries d/b/a DeSantis Gunhide                | B-423635               | GAO bid protest decision | 2025-08-26    | <https://www.gao.gov/products/b-423635>                |                         |
+| FAR 52.219-28      | Radiance Technologies, Inc.                             | B-422615               | GAO bid protest decision | 2024-08-30    | <https://www.gao.gov/products/b-422615>                |                         |
+| FAR 52.219-28      | Washington Business Dynamics, LLC                       | B-421953, B-421953.2   | GAO bid protest decision | 2023-12-18    | <https://www.gao.gov/products/b-421953%2Cb-421953.2>   |                         |
+| FAR 52.222-46      | Lingual Information System Technologies, Inc.           | B-424294.3             | GAO bid protest decision | 2026-12-04    | <https://www.gao.gov/products/b-424294.3>              |                         |
+| FAR 52.222-46      | Fluor Federal Solutions, LLC                            | B-424203.2             | GAO bid protest decision | 2026-10-13    | <https://www.gao.gov/products/b-424203.2>              |                         |
+| FAR 52.222-46      | Tryfacta, Inc.                                          | B-424600, B-424600.2   | GAO bid protest decision | 2026-09-17    | <https://www.gao.gov/products/b-424600%2Cb-424600.2>   |                         |
+| DFARS 252.204-7012 | Pitney Bowes, Inc.                                      | B-422528               | GAO bid protest decision | 2024-05-23    | <https://www.gao.gov/products/b-422528>                |                         |
+| DFARS 252.204-7024 | VGS Infrastructure Services, Inc.                       | B-424543, B-424543.3   | GAO bid protest decision | 2026-09-09    | <https://www.gao.gov/products/b-424543%2Cb-424543.3>   |                         |
+| DFARS 252.204-7024 | Equipment Solutions & Personnel, LLC                    | B-424450               | GAO bid protest decision | 2026-07-29    | <https://www.gao.gov/products/b-424450>                |                         |
+| DFARS 252.204-7024 | Mustang Survival Manufacturing, Inc.                    | B-424336               | GAO bid protest decision | 2026-06-04    | <https://www.gao.gov/products/b-424336>                |                         |
 
-Every row carries the forum label `GAO bid protest decision`.
+## Decisions per clause
 
-No decision is confirmed in this version of the list. The table has no rows
-because no GAO page could be read from the environment this run was made in:
-no decision's own text was read, so no clause number was seen in it. Nothing
-here was recorded from a search result, a snippet, or from memory. The
-"Link opened by a person" column is empty for every entry, because there are
-no entries.
-
-## Clauses in this pilot
-
-| Clause             | GAO decisions confirmed |
-| ------------------ | ----------------------- |
-| FAR 52.204-7       | None confirmed          |
-| FAR 52.212-1       | None confirmed          |
-| FAR 52.212-2       | None confirmed          |
-| FAR 52.215-1       | None confirmed          |
-| FAR 52.217-5       | None confirmed          |
-| FAR 52.219-14      | None confirmed          |
-| FAR 52.219-28      | None confirmed          |
-| FAR 52.222-46      | None confirmed          |
-| DFARS 252.204-7012 | None confirmed          |
-| DFARS 252.204-7024 | None confirmed          |
-
-All ten clauses have none confirmed, for the one reason given under
-[How the decisions were found](#how-the-decisions-were-found).
+| Clause             | Decisions listed |
+| ------------------ | ---------------- |
+| FAR 52.204-7       | 3                |
+| FAR 52.212-1       | 3                |
+| FAR 52.212-2       | 3                |
+| FAR 52.215-1       | 3                |
+| FAR 52.217-5       | 3                |
+| FAR 52.219-14      | 3                |
+| FAR 52.219-28      | 2                |
+| FAR 52.222-46      | 3                |
+| DFARS 252.204-7012 | 1                |
+| DFARS 252.204-7024 | 3                |
 
 ## How the decisions were found
 
-The method this pilot is approved to use, in the order it runs:
-
-1. For each clause, run GAO's bid-protest search with the clause number:
+1. GAO's bid-protest search was run for each clause number on 2026-12-26:
    <https://www.gao.gov/legal/bid-protests/search>.
-2. Open each result's official copy on www.gao.gov and read it.
-3. Record a decision only where the clause number appears in that decision's
-   own text. A search result, a snippet or recollection is not a record.
-4. Keep the three newest confirmed decisions for the clause; keep fewer where
-   fewer are confirmed; keep the clause with none confirmed.
-5. Write the row from what the text supports: case name, docket number, forum,
-   decision date, link.
+2. The decision's own page or PDF on www.gao.gov was opened, and a decision was recorded only when the clause number
+   was seen in its text. A search result or a snippet was not enough.
+3. The newest decisions confirmed this way were kept, up to three. GAO's search orders results by relevance, so they
+   were listed in full or narrowed by date, then sorted by decision date.
 
-What happened in this run: **no GAO page was read.** Every reader available
-here failed before it returned a page:
+GAO's web page for Radiance Technologies prints the clause number as "52.21928". The PDF of the decision,
+<https://www.gao.gov/assets/880/871459.pdf>, prints 52.219-28.
 
-| Reader                                                                              | Result                                                                                                                                                                                           |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The session's web reader, asked for <https://www.gao.gov/legal/bid-protests/search> | Refused before the request ran: `PERMISSION_CONFIRMATION_UNAVAILABLE: web_fetch requires the user's confirmation, but confirmation is not available right now.`                                  |
-| The workspace egress allowlist, asked for <https://www.gao.gov/>                    | HTTP 403 with the body `{"error": "refused by the workspace allowlist"}`. The same refusal for `gao.gov`, `www.usgao.gov` and `http://www.gao.gov/`.                                             |
-| The in-app Browser, asked for the same search page                                  | No browser to run: `Chrome executable not found: Chrome for Testing is unavailable (CHROME_FOR_TESTING_UNSUPPORTED: no Chrome for Testing build for linux-arm64) and no local Chrome was found`. |
+## Limits
 
-Pages read on gao.gov in this run: **0**.
+- A listed decision contains the clause number. That does not mean it interprets the clause or turns on it. Some only
+  mention the clause, and in Hatalom and Tryfacta the text says the solicitation did not include it.
+- Decisions can refer to different versions of a clause. Casey & Company (FAR 52.212-1) and LJR Solutions
+  (FAR 52.219-14) refer to the "RFO" version.
+- "Newest" means newest among what GAO's search returned on 2026-12-26. Other decisions may cite these clauses.
+- Nothing here says what a decision held or whether it is still good law.
 
-Pages that could not be read: the bid-protest search page, and for every
-candidate decision its product page and its decision PDF, for all ten clauses.
-No third-party or commercial copy of any decision was used, and no copy of a
-decision was used as proof of anything.
+## Removing an entry
 
-## The list is short and not complete
-
-This list is short and it is not complete. It holds at most three decisions
-per clause, the newest ones that could be confirmed, and it does not hold
-every GAO decision that cites the clause. In this run it holds no decisions at
-all, because no GAO page could be read. A run from an environment that can
-reach gao.gov should replace this list with confirmed entries and keep this
-paragraph.
-
-## Removing an entry when GAO corrects or withdraws a decision
-
-- Before a new version of this list is published, every recorded link is
-  re-opened.
-- If the decision behind a link was corrected or withdrawn, that entry is
-  removed from the next version of the list.
-- A link that does not open is removed, not left in the list.
-- The forum label and the notice stay on every entry that remains.
-
-These steps come from issue #442 and from the design note in draft pull
-request #473, "The smallest pilot after a yes". That design note recorded on
-2026-12-26 that no GAO page stating how a corrected or withdrawn bid-protest
-decision is published was found. That finding was not re-checked in this run,
-because no GAO page could be read.
+- Before a new version of this list is published, every link is opened again.
+- If GAO corrected or withdrew the decision, or the link does not open, the entry is removed.
 
 ## Link check
 
-No person has opened any link in this document. The "Link opened by a person"
-column is empty for every entry, and no link has been checked.
+A person has not opened these links yet.
 
-- Links listed in this document: 0
+- Rows: 27. Different links: 26.
 - Links opened by a person: 0
-- Error count (links that did not open): **0**, out of 0 links checked
-
-After a person opens every link, record the error count on this line and fill
-the "Link opened by a person" column.
-
-## Sources
-
-- [S1] Owner's approval of the pilot, comment on issue #138 of 2026-12-26 —
-  <https://github.com/SureForgeTech/sureforge-cfr/issues/138#issuecomment-8100615454>
-  (read in this run; it names the ten clauses, the forum label and the notice)
-- [S2] Issue #442, "Pilot: link a clause to the official decisions that cite it"
-  — <https://github.com/SureForgeTech/sureforge-cfr/issues/442> (read in this run)
-- [S3] Draft pull request #473, "Part of #442: the design note on decision
-  sources for the clause-to-decision pilot", design note
-  `docs/research/decision-sources-2026-12-26.md` —
-  <https://github.com/SureForgeTech/sureforge-cfr/pull/473> (read in this run)
-- [G1] GAO, Bid Protests: Search Decisions & Docket —
-  <https://www.gao.gov/legal/bid-protests/search> (**not read in this run**;
-  refused by the workspace allowlist)
-
-**Reachability.** `www.gao.gov` is outside this workspace's egress allowlist:
-the allowlist answered every gao.gov request with HTTP 403 and the body
-`{"error": "refused by the workspace allowlist"}`. `www.govinfo.gov` and
-`www.ecfr.gov` were reachable from the sandbox in this run; `www.gao.gov`
-was not. No GAO page was read, so nothing in this document rests on a GAO
-page.
+- Links that did not open or did not match: not known until a person has checked
