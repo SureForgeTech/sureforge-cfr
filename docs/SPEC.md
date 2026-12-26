@@ -120,6 +120,7 @@ src/
     clause-entry.ts   one line with clause numbers: its numbers, marks and words
     clause-list.ts    gives every line of a solicitation a place: with a clause, neutral, or not read
     clause-number.ts  finds clause numbers, and what only looks like one
+    clause-report.ts  compares a listed clause with the indexed one: one plain status each
     clause-table.ts   turns a table row into a line, by what its header says
     clause-words.ts   reads the dates, alternates and deviations out of a clause's words
     demo-data.ts      offline fixture store: core Title 38 provisions + contractor excerpts
