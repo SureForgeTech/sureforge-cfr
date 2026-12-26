@@ -171,7 +171,7 @@ export interface SearchResponse {
   readonly notice: string | null;
   /**
    * True when the text behind this response is DEMO material (`serve --demo`):
-   * abbreviated curated excerpts, not complete regulatory text. Always
+   * curated excerpts, some complete provisions and some abbreviated. Always
    * present — false on a live index — so a client never has to treat an
    * absent field as the signal.
    */
@@ -357,7 +357,7 @@ export interface SectionDetail {
   readonly notice: string | null;
   /**
    * True when this provision's text is DEMO material (`serve --demo`):
-   * an abbreviated curated excerpt, not the complete regulatory text.
+   * curated excerpts, some complete provisions and some abbreviated.
    * Always present — false on a live index — so a client never has to
    * treat an absent field as the signal.
    */
@@ -838,7 +838,7 @@ export class CFRService {
     this.expectedTitles = options.expectedTitles;
     // `serve --demo` (and `search --demo`) serve the curated demo store;
     // every response that returns text then carries `demo: true` so a
-    // client can tell an abbreviated excerpt from indexed source text.
+    // client can tell demo material from indexed source text.
     this.demo = options.demo === true;
   }
 

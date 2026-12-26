@@ -1315,6 +1315,59 @@ describe('Store search matches', () => {
   });
 });
 
+describe('Store: the contractor shorthand is read per title', () => {
+  // Two synthetic sections that spell the phrase out and neither writes the
+  // acronym: the Title 48 one (a FAR clause) and the Title 38 one. Only the
+  // Title 48 search expands "cmmc", so only it finds them.
+  const CMMC_SECTIONS = [
+    makeSection({
+      citation: '52.204-21',
+      title: 48,
+      part: '52',
+      heading: 'Safeguarding requirements for covered defense information.',
+      text: 'The contractor shall provide the cybersecurity maturity model certification results with the offer.',
+      markdown: '## Safeguarding requirements for covered defense information.',
+    }),
+    makeSection({
+      citation: '3.1',
+      title: 38,
+      heading: 'Definitions.',
+      text: 'A veteran may report that the agency held the cybersecurity maturity model certification records.',
+      markdown: '## Definitions.',
+    }),
+  ];
+
+  it('finds text that spells the phrase out, in the title that owns the acronym', () => {
+    const temp = openTempStore({ sections: CMMC_SECTIONS });
+    try {
+      const title48 = temp.store.search({ query: 'cmmc', page: 1, perPage: 10, title: 48 });
+      expect(title48.total).toBe(1);
+      expect(title48.hits.map((hit) => hit.citation)).toEqual(['52.204-21']);
+      // The hit answers the term through the phrase the acronym stands for.
+      expect(title48.hits[0]?.matches).toContain('cmmc');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('does not expand the acronym in Title 38, or in every title', () => {
+    const temp = openTempStore({ sections: CMMC_SECTIONS });
+    try {
+      // Title 38 spells the phrase out and never writes "cmmc": an
+      // unexpanded search finds nothing there.
+      const title38 = temp.store.search({ query: 'cmmc', page: 1, perPage: 10, title: 38 });
+      expect(title38.total).toBe(0);
+      expect(title38.hits).toHaveLength(0);
+      // "all" blends the authorities, so it reads the word as written too.
+      const all = temp.store.search({ query: 'cmmc', page: 1, perPage: 10, title: 'all' });
+      expect(all.total).toBe(0);
+      expect(all.hits).toHaveLength(0);
+    } finally {
+      temp.cleanup();
+    }
+  });
+});
+
 describe('Store ranking: exception demotion and citation tie-break', () => {
   // The corpus's real § 4.85/§ 4.86 shape: BOTH headings carry the query's
   // bridge phrase ("hearing impairment"), so the heading key ties and both
