@@ -712,12 +712,14 @@
 
   /**
    * Whether a citation field already carries its own title authority, in
-   * any form the core parser accepts (`38 CFR 4.130`, `38 C.F.R. § 4.130`;
+   * any form the core parser accepts (`38 CFR 4.130`, `38 C.F.R. § 4.130`,
+   * or an agency name that stands for Title 48, `FAR 52.204-21`;
    * manual scan mirroring src/core/citations.ts, since the browser file's
    * linter rejects the nested-quantifier regex). Used to decide whether a
    * preserved route title may ride along on submit.
    */
   function hasTitledCitationPrefix(citation) {
+    if (/^(?:FAR|DFARS)\s/i.test(citation)) return true;
     const head = /^(\d{1,2})\s+/.exec(citation);
     if (head === null) return false;
     let rest = citation.slice(head[0].length);
