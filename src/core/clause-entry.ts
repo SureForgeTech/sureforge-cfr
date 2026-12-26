@@ -23,6 +23,8 @@ export interface ListedClause {
   readonly header: string | null;
   /** True when the reader had to guess what a column holds to read this row. */
   readonly guessed: boolean;
+  /** What keeps this clause from being called a match, in the reader's words. */
+  readonly unclear: readonly string[];
 }
 
 /** The FAR and the names of its supplements. */
@@ -111,23 +113,23 @@ export function listClauses(
   { line, numbers, entry, mark, words }: NumberLine,
   tail: string,
   {
-    above,
     over,
     header,
     guessed,
+    unclear,
   }: {
-    readonly above: string;
     readonly over: readonly string[];
     readonly header: string | null;
     readonly guessed: boolean;
+    readonly unclear: readonly string[];
   },
 ): ListedClause[] {
   const single = numbers.length === 1;
   const read = readDetails(single ? `${words}\n${tail}` : '');
-  const others = [...(single ? [] : [words, tail]), read.words.length === 0 ? above : ''];
+  const others = [...(single ? [] : [words, tail])];
   const unread = new Set([...others, ...over].filter((text) => text.trim() !== ''));
   const details = { ...read, unread: [...read.unread, ...[...unread].map(shorten)] };
   return numbers.map(({ number, readable, conflict }) => {
-    return { number, readable, line, conflict, details, entry, mark, header, guessed };
+    return { number, readable, line, conflict, details, entry, mark, header, guessed, unclear };
   });
 }

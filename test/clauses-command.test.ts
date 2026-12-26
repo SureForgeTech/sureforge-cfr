@@ -139,7 +139,7 @@ describe('cfr-free clauses', () => {
     const list = `=Offer(1) due\n${'Offer due Friday\n'.repeat(120)}\n${LIST}`;
     const file = listFile('lines.txt', list);
     const { out } = await run([file]);
-    expect(out).toContain('0 needs a person to look; 121 line(s) not read');
+    expect(out).toContain('2 needs a person to look; 121 line(s) not read');
     expect(out).toContain('    line 1: =Offer(1) due\n    line 2: Offer due Friday');
     expect(out).toContain('    line 100: Offer due Friday\n    and 21 more lines\n');
     const csv = splitCsv((await run([file, '--format', 'csv'])).out).filter(

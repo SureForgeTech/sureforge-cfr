@@ -191,7 +191,12 @@ describe('match is said only when every word was read', () => {
   it('is never said for a clause that shares its line with another', () => {
     const list = `${FULL}; 52.204-7 System for Award Management (NOV 2024)`;
     expect(check(list).counts).toMatchObject({ match: 0, 'needs a person to look': 2 });
-    expect(check('52.204-21, 52.204-7').counts.match).toBe(2);
+    // Two clause numbers on one line: the reader cannot tell which words belong
+    // to which, so neither of them is a match.
+    expect(check('52.204-21, 52.204-7').counts).toMatchObject({
+      match: 0,
+      'needs a person to look': 2,
+    });
   });
 
   it('says so when a mark stands before the number, and does not call it a match', () => {
@@ -211,7 +216,9 @@ describe('match is said only when every word was read', () => {
     ];
     const words = ['(DEVIATION 2099-O0001)', 'Alternate IV', '(JAN 1999)', 'tailored', 'Rev. 2'];
     for (const layout of layouts) {
-      expect(check(layout).counts.match).toBe(2);
+      // A line that carries two clause numbers is left to a person; the other
+      // layouts are matched until a word is put into them.
+      expect(check(layout).counts.match).toBe(layout.includes('\n') ? 2 : 0);
       for (const word of words) {
         for (let at = 1; at <= layout.length; at += 1) {
           if (!/[\s,;|]/.test(layout.charAt(at)) && at !== layout.length) continue;

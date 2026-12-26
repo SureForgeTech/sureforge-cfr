@@ -1,5 +1,5 @@
 import { shorten, type ListedClause } from './clause-entry.js';
-import { saysChanged, type ClauseList, type UnreadLine } from './clause-list.js';
+import { type ClauseList, type UnreadLine } from './clause-list.js';
 import {
   findClauseDate,
   formatClauseDate,
@@ -23,6 +23,17 @@ import { sourceUrlFor } from './urls.js';
 
 /** The FAR and every agency supplement to it. */
 export const CLAUSE_TITLE = 48;
+
+/**
+ * Words that say a clause is not used as it stands. They are read as such, so
+ * that the words are never taken for a title.
+ */
+const CHANGES_RE =
+  /deviat|\b20\d\d-o\d{4}|\bdev\b|alternate|tailor|waive|delet|modified|amended|changed|remov|replac|revised|supersed|except|exempt|cancel|\bvoid|omit|in lieu|reserved|\bn[o']t (?:be )?(?:appl|us|incl|incorp)/i;
+
+function saysChanged(text: string): boolean {
+  return CHANGES_RE.test(text);
+}
 
 export type ClauseStatus =
   'match' | 'date differs' | 'title differs' | 'not found' | 'needs a person to look';
@@ -267,15 +278,22 @@ interface Verdict {
 }
 
 /**
- * What the reader did not understand: a sign beside the clause, or a table
- * whose columns it read by guesswork. Neither may be called a match.
+ * What the reader did not understand: a sign beside the clause, a table whose
+ * columns it read by guesswork, or a layout it does not know. None of these
+ * may be called a match.
  */
-function unclearNotes(mark: string | null, guessed: boolean, header: string | null): string[] {
+function unclearNotes(
+  mark: string | null,
+  guessed: boolean,
+  header: string | null,
+  unclear: readonly string[],
+): string[] {
   return [
     ...(mark === null ? [] : [`what the mark "${mark}" before it means was not read`]),
     ...(guessed && header !== null
       ? [`the columns of the table were read by guesswork: ${header}`]
       : []),
+    ...unclear,
   ];
 }
 
@@ -286,6 +304,7 @@ function judge(
   mark: string | null,
   guessed: boolean,
   header: string | null,
+  unclear: readonly string[],
 ): Verdict {
   const review = reviewNotes(reading, printed);
   const titles =
@@ -294,9 +313,9 @@ function judge(
       : ['the listed title is not the indexed heading'];
   const dates = dateNotes(reading.details, printed);
   const notes = [...review, ...titles, ...dates];
-  const unclear = unclearNotes(mark, guessed, header);
-  if (review.length > 0 || unclear.length > 0) {
-    return { status: 'needs a person to look', notes: [...notes, ...unclear] };
+  const unsure = unclearNotes(mark, guessed, header, unclear);
+  if (review.length > 0 || unsure.length > 0) {
+    return { status: 'needs a person to look', notes: [...notes, ...unsure] };
   }
   if (titles.length > 0) return { status: 'title differs', notes };
   if (dates.length > 0) {
@@ -337,7 +356,9 @@ function compareClause(listed: ListedClause, indexed: PrintedClause | null): Cla
 }
 
 function verdictOn(listed: ListedClause, reading: Reading, printed: PrintedClause | null): Verdict {
-  if (printed !== null) return judge(reading, printed, listed.mark, listed.guessed, listed.header);
+  if (printed !== null) {
+    return judge(reading, printed, listed.mark, listed.guessed, listed.header, listed.unclear);
+  }
   const unread = unreadNote(reading.unread);
   if (listed.conflict !== null || !listed.readable) {
     const reason = listed.conflict ?? UNREADABLE_NOTE;

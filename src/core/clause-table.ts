@@ -1,3 +1,4 @@
+import { harmlessHeader } from './clause-layout.js';
 import { findNumbers } from './clause-number.js';
 import { hasWords } from './clause-words.js';
 
@@ -31,17 +32,33 @@ function roleOf(cell: string): Role {
   return /title|name|description|subject|date|effective/i.test(cell) ? 'plain' : 'other';
 }
 
-/** Read a header row: its columns, and whether every cell of it was understood. */
+/**
+ * Read a header row: its columns, whether every cell of it was understood, and
+ * whether every column of the table is one the reader can read.
+ */
 export function readHeader(
   cells: readonly string[],
-): { readonly columns: Columns; readonly whole: boolean } | null {
+): { readonly columns: Columns; readonly whole: boolean; readonly harmless: boolean } | null {
   const filled = cells.filter((cell) => cell !== '');
   const columns = cells.map(roleOf);
   const named = cells.some(
     (cell, at) => columns[at] !== null && /clause|provision|title|number/i.test(cell),
   );
   if (filled.length < 2 || !named) return null;
-  return { columns, whole: columns.filter((role) => role !== null).length === filled.length };
+  return {
+    columns,
+    whole: columns.filter((role) => role !== null).length === filled.length,
+    harmless: filled.every((cell) => harmlessHeader(cell)),
+  };
+}
+
+/**
+ * The cells of a row of a table without a header row: each one must hold the
+ * number of the clause, its title or its date. A cell that holds nothing, or
+ * nothing but a mark, is a cell the reader cannot read.
+ */
+export function rowCellsUnderstood(cells: readonly string[]): boolean {
+  return cells.every((cell) => cell.trim() !== '' && hasWords(cell));
 }
 
 /**

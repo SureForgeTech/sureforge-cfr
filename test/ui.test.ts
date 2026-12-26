@@ -515,6 +515,69 @@ describe('UI search grounding', () => {
   });
 });
 
+describe('UI codified-text notice (#439)', () => {
+  const codifiedTextNotice = {
+    text: 'An agency deviation may apply.',
+    checkedOn: '2026-12-24',
+    links: [
+      { label: 'Deviation page', url: 'https://www.acquisition.gov/x' },
+      { label: 'Not a web link', url: 'javascript:alert(1)' },
+    ],
+  };
+  const SHOWN = 'An agency deviation may apply. Deviation page (checked on 2026-12-24)';
+
+  /** Every link under a node, in order. */
+  const linksUnder = (node: StubNode): string[] =>
+    node.childNodes.flatMap((child) => [
+      ...(child.tagName === 'A' ? [child.href] : []),
+      ...linksUnder(child),
+    ]);
+
+  it('shows the words, the link and the date on a hit that carries it, and only there', async () => {
+    const harness = makeHarness();
+    const body = searchBody('52.204-21', 'Safeguarding.');
+    const [hit] = body['hits'] as Record<string, unknown>[];
+    await harness.navigate('#/search?q=alpha');
+    harness.calls[0]?.respond(true, { ...body, hits: [{ ...hit, codifiedTextNotice }, hit] });
+    await harness.flush();
+
+    const [withNotice, without] = harness.element('search-hits').childNodes;
+    expect(withNotice?.allText).toContain(SHOWN);
+    expect(withNotice === undefined ? [] : linksUnder(withNotice)).toContain(
+      'https://www.acquisition.gov/x',
+    );
+    expect(without?.allText).not.toContain('deviation');
+  });
+
+  it('shows it in the reader and in the copied citation, and clears it on the next read', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/section/52.204-21');
+    harness.calls[0]?.respond(true, {
+      ...sectionBody('52.204-21', 'Safeguarding.'),
+      codifiedTextNotice,
+    });
+    await harness.flush();
+    const notice = harness.element('section-codified');
+    expect(notice.allText).toBe(SHOWN);
+    // A link that is not https is never made clickable.
+    expect(linksUnder(notice)).toEqual(['https://www.acquisition.gov/x']);
+    const copied = harness.element('citation-block').value.split('\n');
+    expect(copied).toContain('NOTE: An agency deviation may apply. (checked on 2026-12-24)');
+    expect(copied).toContain('Deviation page: https://www.acquisition.gov/x');
+
+    await harness.navigate('#/section/4.130');
+    expect(notice.allText).toBe('');
+    harness.calls[1]?.respond(true, sectionBody('4.130', 'Heading 4.130'));
+    await harness.flush();
+    expect(notice.allText).toBe('');
+    expect(harness.element('citation-block').value).not.toContain('deviation');
+  });
+
+  it('has a place for it in the served page', () => {
+    expect(shellElements().has('section-codified')).toBe(true);
+  });
+});
+
 describe('UI route ownership (P1-02)', () => {
   it('lets the newest route win when responses resolve out of order', async () => {
     const harness = makeHarness();
@@ -1388,6 +1451,16 @@ describe('UI redline view (M5 slice 2)', () => {
     const again = harness.calls[harness.calls.length - 1];
     expect(again?.url).toContain('C.F.R.');
     expect(again?.url).not.toContain('title=');
+  });
+
+  it('drops the preserved title when the citation is edited to a FAR name', async () => {
+    const harness = makeHarness();
+    await harness.navigate('#/redline?from=2026-01-01&to=2026-06-01&citation=4.130&title=38');
+    harness.element('redline-citation').value = 'FAR 52.204-21';
+    harness.element('redline-form').dispatch('submit', { preventDefault: () => undefined });
+    await harness.flush();
+    expect(harness.calls.at(-1)?.url).toContain('citation=FAR+52.204-21');
+    expect(harness.calls.at(-1)?.url).not.toContain('title=');
   });
 
   it('strips any part-scope token from dated links, not just numeric parts', async () => {
