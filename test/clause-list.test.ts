@@ -178,6 +178,11 @@ describe('a table of clauses', () => {
     expect(summary(parseClauseText(text))).toEqual([`52.204-21 | ${TITLE} | NOV 2021`]);
   });
 
+  it('reads a header row of a plain-text table', () => {
+    const text = ['Number   Title   Date', '52.204-21   Basic Safeguarding   NOV 2021'].join('\n');
+    expect(summary(parseClauseText(text))).toEqual(['52.204-21 | Basic Safeguarding | NOV 2021']);
+  });
+
   it('reads a table without a header row by the look of its cells', () => {
     const text = `| 52.204-21 | ${TITLE} | NOV 2021 |`;
     expect(summary(parseClauseText(text))).toEqual([`52.204-21 | ${TITLE} | NOV 2021`]);
