@@ -78,7 +78,8 @@ Usage:
                              --part P, --kind section|appendix, --chapter C,
                              --title N|all, --demo, --semantic
   cfr-free serve          Start the Titan HTTP API (default http://127.0.0.1:8787; --demo for sample data)
-  cfr-free demo           Instant offline demo server with core rating schedules
+  cfr-free demo           Instant offline demo server with sample VA, CMMC and
+                            contract clauses (Titles 38, 32 and 48)
   cfr-free export <path> [jsonl|md]  Snapshot the index (sqlite default;
                                      jsonl/md for pipeline ingestion)
                                      Filters (jsonl/md only): --title N, --part P,

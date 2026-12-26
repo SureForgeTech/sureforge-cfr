@@ -101,7 +101,7 @@ const searchOutputSchema = z.object({
   demo: z
     .boolean()
     .describe(
-      'true when the text behind this response is demo material (serve --demo): abbreviated curated excerpts, not complete regulatory text; always present, false on a live index',
+      'true when the text behind this response is demo material (serve --demo): curated excerpts, some complete provisions and some abbreviated; always present, false on a live index',
     ),
   matchedTerms: z.array(z.string()),
   unmatchedTerms: z.array(z.string()),
@@ -214,7 +214,7 @@ const sectionOutputSchema = z.object({
   demo: z
     .boolean()
     .describe(
-      'true when this provision text is demo material (serve --demo): an abbreviated curated excerpt, not the complete regulatory text; always present, false on a live index',
+      'true when this provision text is demo material (serve --demo): curated excerpts, some complete provisions and some abbreviated; always present, false on a live index',
     ),
   truncated: z
     .boolean()

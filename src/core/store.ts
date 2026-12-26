@@ -1230,7 +1230,7 @@ export class Store {
    *
    * @deprecated New write paths that serve a multi-title index should prefer
    * {@link replaceTitleWithBaseline}, which preserves the other titles' rows
-   * and meta. Retained for single-title fixture seeds and the demo store.
+   * and meta. Retained for single-title fixture seeds.
    */
   replaceAllWithBaseline<T>(
     sections: readonly RawSection[],
