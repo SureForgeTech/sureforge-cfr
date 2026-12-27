@@ -8,18 +8,28 @@ import { sourceUrlFor } from './urls.js';
  *
  * The index carries the current CFR text and nothing else, so a difference is
  * something to check and never a verdict. A clause is called `same_as_index`
- * only when its whole line is the index's own record of that clause; every
- * other clause goes to a person, with the whole line quoted.
+ * only when its whole line says so; a date or a title that differs is said in
+ * its own words; and every other clause goes to a person, with the whole line
+ * quoted.
  */
 
 /** The FAR and every agency supplement to it. */
 export const CLAUSE_TITLE = 48;
 
-export const CLAUSE_STATUSES: readonly ClauseStatus[] = ['same_as_index', 'needs a person to look'];
+export const CLAUSE_STATUSES: readonly ClauseStatus[] = [
+  'same_as_index',
+  'date differs',
+  'title differs',
+  'not found',
+  'needs a person to look',
+];
 
 /** What each status says, and says only what was compared. */
 export const CLAUSE_STATUS_TEXT: Readonly<Record<ClauseStatus, string>> = {
   same_as_index: 'same number, title and date as the index',
+  'date differs': 'the listed date and the indexed date differ: something to check, not an error',
+  'title differs': 'the listed title and the indexed title differ',
+  'not found': 'the number is not in the index',
   'needs a person to look': 'a person has to look at it',
 };
 
@@ -31,8 +41,18 @@ export interface ClauseRow {
   readonly status: ClauseStatus;
   /** The line or row as it was written, word for word. */
   readonly text: string;
+  /** The list mark of the line, or an empty string when it has none. */
+  readonly mark: string;
+  /** The name of the regulation the line gave, or an empty string. */
+  readonly regulation: string;
+  /** The title as the line wrote it. */
+  readonly listedTitle: string | null;
+  /** The date as the line wrote it. */
+  readonly listedDate: string | null;
   readonly indexedTitle: string | null;
   readonly indexedDate: string | null;
+  /** The alternate the line names, when it names one. */
+  readonly alternate: string | null;
   readonly link: string | null;
   /** Why a person has to look at it, when a person has to. */
   readonly note: string | null;
@@ -116,6 +136,9 @@ export function checkClauses(listed: ClauseList, indexDate: string | null): Clau
     total: clauses.length,
     counts: {
       same_as_index: count('same_as_index'),
+      'date differs': count('date differs'),
+      'title differs': count('title differs'),
+      'not found': count('not found'),
       'needs a person to look': count('needs a person to look'),
     },
     clauses,
@@ -138,26 +161,30 @@ function fold(listed: readonly ListedClause[]): ClauseRow[] {
     const home = entry.status === 'same_as_index' ? homes.get(key) : undefined;
     if (home === undefined) {
       if (entry.status === 'same_as_index') homes.set(key, built.length);
-      built.push({
-        row: {
-          line: entry.line,
-          otherLines: [],
-          clause: entry.number,
-          status: entry.status,
-          text: entry.text,
-          indexedTitle: entry.title,
-          indexedDate: entry.date === null ? null : formatClauseDate(entry.date),
-          link:
-            entry.status === 'same_as_index'
-              ? sourceUrlFor(entry.number, 'section', CLAUSE_TITLE)
-              : null,
-          note: entry.note,
-        },
-        lines: [],
-      });
+      built.push({ row: rowOf(entry), lines: [] });
       continue;
     }
     built[home]?.lines.push(entry.line);
   }
   return built.map(({ row, lines }) => ({ ...row, otherLines: lines }));
+}
+
+/** One row of the report, out of one entry of the list. */
+function rowOf(entry: ListedClause): ClauseRow {
+  return {
+    line: entry.line,
+    otherLines: [],
+    clause: entry.number,
+    status: entry.status,
+    text: entry.text,
+    mark: entry.mark,
+    regulation: entry.regulation,
+    listedTitle: entry.listedTitle,
+    listedDate: entry.listedDate === null ? null : formatClauseDate(entry.listedDate),
+    indexedTitle: entry.indexedTitle,
+    indexedDate: entry.indexedDate === null ? null : formatClauseDate(entry.indexedDate),
+    alternate: entry.alternate,
+    link: entry.readable ? sourceUrlFor(entry.number, 'section', CLAUSE_TITLE) : null,
+    note: entry.note,
+  };
 }

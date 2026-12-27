@@ -95,7 +95,8 @@ Usage:
                           Verify CFR citations in text or a file against the local index
   cfr-free clauses <file> [--format table|csv|json]
                           Check a solicitation's FAR/DFARS clause list against the local
-                          index: number, title, date and alternate. Reads text, Markdown
+                          index: number, listed title and date, indexed heading and date,
+                          any alternate named, and one plain status. Reads text, Markdown
                           and CSV, not PDF or Word. The file stays on this computer
   cfr-free doctor [--json]
                           Check Node version, index health, permissions, and MCP client config

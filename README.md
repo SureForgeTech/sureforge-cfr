@@ -413,39 +413,56 @@ cfr-free clauses clause-list.md --format json
 
 The file is read on your computer and goes nowhere: the command makes no network request, not even to refresh
 an old index. It reads plain text, Markdown and CSV. PDF and Word files are not supported, so save the list as
-text first. For each clause you get the clause number, the line it was read from word for word, the date
-printed in the indexed clause, a link, and one status: `same_as_index` or `needs a person to look`. The
-tool prefers to ask a person: it says `same_as_index` only when the whole line says so.
+text first. For each clause you get the clause number, the line it was read from word for word, the
+listed title and date, the indexed heading and the date printed in the indexed clause, any alternate named,
+a link, and one status. The tool prefers to ask a person: it says `same_as_index` only when the whole line
+says so.
 
-**Nothing is ever removed from a line.** A clause is called `same_as_index` only when its complete original
-line, or its complete original row, matches one fixed pattern built from the index's own record of that
-clause. Every other clause goes to a person, with the complete original line quoted. There is no list of
-harmless words.
+**Nothing is ever removed from a line.** A line is split into its parts by fixed patterns, written out as
+literals, and the parts are then compared with the index as plain text. Every row shows the complete
+original line or row, whatever its status. There is no list of harmless words.
 
-`same_as_index` means that the number, the title and the date of the clause are the same as the ones the
-index holds, and nothing more. The report says so at the top, once: it compares numbers, titles and dates,
-and it does not say whether a clause applies to you, or whether the document changes it.
+There are five statuses, one plain status for every row:
+
+- `same_as_index`: the number, the title and the date are the ones the index holds.
+- `date differs`: the number and the title are the index's, and the date is another well-formed date. The
+  row shows both dates. **A different date is something to check, not an error in the solicitation** —
+  older dates and deviations can be intentional.
+- `title differs`: the number is in the index and the date is well formed, and the title is other text.
+  The row shows the complete title text as written and the index's title; when the date differs as well,
+  the note says both.
+- `not found`: the number is not in the index. The row shows the complete line.
+- `needs a person to look`: everything else, with the note saying why.
+
+The report says at the top, once, what it compares: numbers, titles and dates, and it does not say whether
+a clause applies to you, or whether the document changes it.
 
 Two layouts can be read, and only these:
 
 - a **clause line**: the whole line must be, from the first character to the last: optional spaces;
   optionally ONE list mark (`-`, `*`, or digits with `.` or `)`); optionally `FAR` or `DFARS` when it
-  fits the number; the number; spaces; the index's title (its case and its runs of spaces do not matter, an
-  optional final full stop is allowed); spaces; the index's date in brackets; optional spaces. A line with
+  fits the number; the number; spaces; the title; spaces; the date in brackets; optional spaces. The title
+  is compared with the index's title as plain strings — the letter case and the runs of spaces do not
+  matter, and one optional final full stop is allowed — and the date as a month and a year. A line with
   more than one clause number goes to a person.
 - a **table row**: only with a header row whose column names are all from a short written list — number,
-  title, date and their close spellings. Each cell must match its own whole-cell pattern: the number cell
-  the number, the title cell the index's title, the date cell the index's date. Any other column, an extra
-  cell, a missing header, or a cell that holds anything else sends every row of that table to a person.
+  title, date and their close spellings — and the header must name all three. Each cell must hold its own
+  kind and nothing else: the number cell the number, the title cell a title, the date cell a date, in
+  brackets or out of them. Any other column, an extra cell, a missing header, or a cell that holds
+  anything else sends every row of that table to a person.
+
+An alternate (`Alternate I (NOV 2021)`) in a line, or in the line behind it, makes that line a line for a
+person, with the note that an alternate is named: the listed date may be the alternate's date, and not the
+clause's.
 
 There is no fuzzy reading: an address is not taken out of a line, HTML is not handled, no words are joined
 and no look-alike character is read. A line that holds any of these goes to a person, with the line quoted.
 
-Anything else is `needs a person to look`, and the note says why: a line that is not the clause the index
-holds, a table column the reader does not know, a cell that holds more than the number, the title or the
-date (a word beside the number, `by reference`, `(End of clause)`, a statute, `Alt I`), a number that
-cannot be read (`52.2O4-21`, `53.204-21`), a clause the index does not hold, or more than one clause on
-one line.
+Anything else is `needs a person to look`, and the note says why: a line that does not hold the
+number, the title and the date in one piece, a table column the reader does not know, a cell that holds more
+than the number, the title or the date (a word beside the number, `by reference`, `(End of clause)`, a
+statute, `Alt I`), a number that cannot be read (`52.2O4-21`, `53.204-21`), a line that names an
+alternate, or more than one clause on one line.
 
 Every non-empty line of the input is in the output, word for word. A line that holds no clause is listed at
 the end as a line that was not read, with its line number. The reader does not bind a sentence above or

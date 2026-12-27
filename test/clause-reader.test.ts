@@ -4,19 +4,23 @@ import { index } from './clause-fixture.js';
 
 /**
  * The reader reads a clause list out of a solicitation: plain text, Markdown
- * or CSV. Nothing is taken out of a line: a clause is the same as the index
- * only when its whole line is the index's own record of that clause.
+ * or CSV. Nothing is taken out of a line: a line is read only when it holds
+ * the number, the title and the date in one piece, and then the parts are
+ * compared with the index as plain text.
  *
  * Every example here comes from a review of this pull request, or from the
  * layout the pull request says it reads.
  */
 
 const SAME = 'same_as_index';
+const DATE = 'date differs';
+const TITLE = 'title differs';
+const NOT_FOUND = 'not found';
 const PERSON = 'needs a person to look';
 
 const CLAUSE = '52.204-21';
-const TITLE = 'Basic Safeguarding of Covered Contractor Information Systems';
-const LINE = `${CLAUSE} ${TITLE} (NOV 2021)`;
+const TITLE_TEXT = 'Basic Safeguarding of Covered Contractor Information Systems';
+const LINE = `${CLAUSE} ${TITLE_TEXT} (NOV 2021)`;
 
 const read = (text: string) => parseClauseText(text, index);
 const readCsv = (text: string) => parseClauseCsv(text, index);
@@ -39,8 +43,14 @@ describe('a plain line', () => {
       line: 1,
       text: LINE,
       status: SAME,
-      title: TITLE,
-      date: { month: 11, year: 2021 },
+      mark: '',
+      regulation: '',
+      listedTitle: TITLE_TEXT,
+      listedDate: { month: 11, year: 2021 },
+      indexedTitle: TITLE_TEXT,
+      indexedDate: { month: 11, year: 2021 },
+      alternate: null,
+      readable: true,
       note: null,
     });
   });
@@ -51,43 +61,61 @@ describe('a plain line', () => {
       'a run of spaces in the title does not matter',
       `${CLAUSE} Basic  Safeguarding of Covered Contractor Information Systems (NOV 2021)`,
     ],
-    ['a full stop at the end of the title is allowed', `${CLAUSE} ${TITLE}. (NOV 2021)`],
+    ['a full stop at the end of the title is allowed', `${CLAUSE} ${TITLE_TEXT}. (NOV 2021)`],
     ['spaces around the line are allowed', `   ${LINE}   `],
     ['one list mark is allowed', `- ${LINE}`],
     ['a star is a list mark', `* ${LINE}`],
     ['a numbered list mark is allowed', `1. ${LINE}`],
     ['a numbered list mark with a bracket is allowed', `12) ${LINE}`],
     ['the name of the regulation is allowed when it fits', `FAR ${LINE}`],
-    ['a lower case month is allowed', `${CLAUSE} ${TITLE} (Nov 2021)`],
+    ['a lower case month is allowed', `${CLAUSE} ${TITLE_TEXT} (Nov 2021)`],
+    ['a full month name is allowed', `${CLAUSE} ${TITLE_TEXT} (November 2021)`],
   ])('%s', (_name, line) => {
     expect(statuses(line)).toEqual([SAME]);
   });
 
+  it('shows the mark and the name of the regulation it read', () => {
+    const { clauses } = read(`1. FAR ${LINE}`);
+    expect(clauses[0]?.mark).toBe('1.');
+    expect(clauses[0]?.regulation).toBe('FAR');
+  });
+
+  it.each([
+    ['a word beside the number', `${CLAUSE} DELETED ${TITLE_TEXT} (NOV 2021)`],
+    ['a word that joins the title to the date', `${CLAUSE} ${TITLE_TEXT} with (NOV 2021)`],
+    ['a link in the title', `${CLAUSE} <a href="gate-access-page">${TITLE_TEXT}</a> (NOV 2021)`],
+    ['an ellipsis beside the number', `${CLAUSE} … ${TITLE_TEXT} (NOV 2021)`],
+    ['another title', `${CLAUSE} Another Title (NOV 2021)`],
+  ])('says the title differs when there is %s', (_name, line) => {
+    const { clauses } = read(line);
+    expect(clauses).toHaveLength(1);
+    expect(clauses[0]?.status).toBe(TITLE);
+    // The row shows the complete title text as written, and the index's title.
+    const written = line.replace(/^\S+\s*/, '').replace(/\s*\([^)]*\)\s*$/, '');
+    expect(clauses[0]?.listedTitle).toBe(written);
+    expect(clauses[0]?.indexedTitle).toBe(TITLE_TEXT);
+    expect(clauses[0]?.text).toBe(line);
+  });
+
   it.each([
     ['the name of the other regulation', `DFARS ${LINE}`],
-    ['a word beside the number', `${CLAUSE} DELETED ${TITLE} (NOV 2021)`],
-    ['a word beside the date', `${CLAUSE} ${TITLE} (NOV 2021) by reference`],
-    ['a mark beside the date', `${CLAUSE} ${TITLE} (NOV 2021) *`],
-    ['a footnote beside the date', `${CLAUSE} ${TITLE} (NOV 2021) ¹`],
-    ['the end of a clause', `${CLAUSE} ${TITLE} (NOV 2021) (End of clause)`],
-    ['an alternate', `${CLAUSE} ${TITLE} (NOV 2021) Alt I`],
-    ['a statute', `${CLAUSE} ${TITLE} (NOV 2021) (41 U.S.C. 4704)`],
-    ['an empty box', `${CLAUSE} ${TITLE} (NOV 2021) [ ]`],
-    ['a word that joins the title to the date', `${CLAUSE} ${TITLE} with (NOV 2021)`],
+    ['a word beside the date', `${CLAUSE} ${TITLE_TEXT} (NOV 2021) by reference`],
+    ['a mark beside the date', `${CLAUSE} ${TITLE_TEXT} (NOV 2021) *`],
+    ['a footnote beside the date', `${CLAUSE} ${TITLE_TEXT} (NOV 2021) ¹`],
+    ['the end of a clause', `${CLAUSE} ${TITLE_TEXT} (NOV 2021) (End of clause)`],
+    ['an alternate', `${CLAUSE} ${TITLE_TEXT} (NOV 2021) Alt I`],
+    ['a statute', `${CLAUSE} ${TITLE_TEXT} (NOV 2021) (41 U.S.C. 4704)`],
+    ['an empty box', `${CLAUSE} ${TITLE_TEXT} (NOV 2021) [ ]`],
     ['an address after the date', `${LINE} https://example.test/extra-information`],
-    ['a link in the title', `${CLAUSE} <a href="gate-access-page">${TITLE}</a> (NOV 2021)`],
     [
       'a link on the number',
-      `[${CLAUSE}](https://www.acquisition.gov/far/${CLAUSE}) ${TITLE} (NOV 2021)`,
+      `[${CLAUSE}](https://www.acquisition.gov/far/${CLAUSE}) ${TITLE_TEXT} (NOV 2021)`,
     ],
-    ['an ellipsis beside the number', `${CLAUSE} … ${TITLE} (NOV 2021)`],
     ['an ellipsis after the date', `${LINE}…`],
     ['a bracket that does not close', `[${LINE}`],
-    ['another title', `${CLAUSE} Another Title (NOV 2021)`],
-    ['another date', `${CLAUSE} ${TITLE} (OCT 2018)`],
     ['no title and no date', CLAUSE],
     ['a struck out line', `~~${LINE}~~`],
-    ['a tab where a space belongs', `${CLAUSE}\t${TITLE} (NOV 2021)`],
+    ['a tab where a space belongs', `${CLAUSE}\t${TITLE_TEXT} (NOV 2021)`],
     ['two clauses on one line', `${LINE} and ${LINE}`],
   ])('gives a person the whole line when there is %s', (_name, line) => {
     const { clauses } = read(line);
@@ -96,10 +124,28 @@ describe('a plain line', () => {
     expect(clauses[0]?.text).toBe(line);
   });
 
-  it('gives a person a clause the index does not hold', () => {
-    const { clauses } = read('52.204-9001 Gate Access (JAN 2020)');
-    expect(clauses[0]?.status).toBe(PERSON);
+  it('says the date differs, and it is not an error', () => {
+    const line = `${CLAUSE} ${TITLE_TEXT} (OCT 2018)`;
+    const { clauses } = read(line);
+    expect(clauses[0]?.status).toBe(DATE);
+    expect(clauses[0]?.listedDate).toEqual({ month: 10, year: 2018 });
+    expect(clauses[0]?.indexedDate).toEqual({ month: 11, year: 2021 });
+    expect(clauses[0]?.note).toContain('something to check');
+  });
+
+  it('says both differ when the title and the date differ', () => {
+    const { clauses } = read(`${CLAUSE} Another Title (OCT 2018)`);
+    expect(clauses[0]?.status).toBe(TITLE);
+    expect(clauses[0]?.note).toContain('the dates');
+  });
+
+  it('says the number is not in the index, and shows the whole line', () => {
+    const line = '52.204-9001 Gate Access (JAN 2020)';
+    const { clauses } = read(line);
+    expect(clauses[0]?.status).toBe(NOT_FOUND);
     expect(clauses[0]?.note).toContain('not in the indexed Title 48');
+    expect(clauses[0]?.text).toBe(line);
+    expect(clauses[0]?.listedTitle).toBe('Gate Access');
   });
 
   it('gives a person a number it cannot read', () => {
@@ -116,64 +162,86 @@ describe('a plain line', () => {
   });
 });
 
+describe('an alternate', () => {
+  it('is a line for a person when it is in the line', () => {
+    const line = `${LINE} Alternate I (NOV 2021)`;
+    const { clauses } = read(line);
+    expect(clauses[0]?.status).toBe(PERSON);
+    expect(clauses[0]?.note).toContain('an alternate is named');
+    expect(clauses[0]?.alternate).toBe('Alternate I (NOV 2021)');
+  });
+
+  it('is a line for a person when it is behind the line', () => {
+    const list = `${LINE}\nAlternate I (NOV 2021)`;
+    const { clauses, notRead } = read(list);
+    expect(clauses[0]?.status).toBe(PERSON);
+    expect(clauses[0]?.note).toContain('an alternate is named');
+    expect(clauses[0]?.alternate).toBe('Alternate I (NOV 2021)');
+    // The line of the alternate is in the output too, word for word.
+    expect(notRead.map((l) => l.text)).toEqual(['Alternate I (NOV 2021)']);
+  });
+});
+
 describe('a table', () => {
   const head = '| Clause | Title | Date |';
-  const row = `| ${CLAUSE} | ${TITLE} | NOV 2021 |`;
+  const row = `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`;
 
   it('reads a row whose header names the columns', () => {
     expect(statuses(`${head}\n${row}`)).toEqual([SAME]);
   });
 
   it('reads the columns in the order the header gives them', () => {
-    expect(statuses(`| Title | Clause | Date |\n| ${TITLE} | ${CLAUSE} | NOV 2021 |`)).toEqual([
-      SAME,
-    ]);
+    expect(statuses(`| Title | Clause | Date |\n| ${TITLE_TEXT} | ${CLAUSE} | NOV 2021 |`)).toEqual(
+      [SAME],
+    );
   });
 
   it('reads a header that names the columns in other words', () => {
-    expect(statuses(`| No | Name | Date |\n| ${CLAUSE} | ${TITLE} | NOV 2021 |`)).toEqual([SAME]);
+    expect(statuses(`| No | Name | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`)).toEqual([
+      SAME,
+    ]);
   });
 
   it.each([
     [
       'a column the reader does not know',
-      `| Clause | Title | Date | Applies if checked |\n| ${CLAUSE} | ${TITLE} | NOV 2021 | |`,
+      `| Clause | Title | Date | Applies if checked |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | |`,
     ],
     [
       'a mark in that column',
-      `| Clause | Title | Date | Applies if checked |\n| ${CLAUSE} | ${TITLE} | NOV 2021 | [X] |`,
+      `| Clause | Title | Date | Applies if checked |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | [X] |`,
     ],
     [
       'a word in that column',
-      `| Clause | Title | Date | Applies if checked |\n| ${CLAUSE} | ${TITLE} | NOV 2021 | Yes |`,
+      `| Clause | Title | Date | Applies if checked |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | Yes |`,
     ],
     [
       'another header the reader does not know',
-      `| Clause | Title | Date | Used in this RFP |\n| ${CLAUSE} | ${TITLE} | NOV 2021 | Yes |`,
+      `| Clause | Title | Date | Used in this RFP |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | Yes |`,
     ],
     [
       'a word beside the number',
-      `| Clause | Title | Date |\n| ${CLAUSE} DELETED | ${TITLE} | NOV 2021 |`,
+      `| Clause | Title | Date |\n| ${CLAUSE} DELETED | ${TITLE_TEXT} | NOV 2021 |`,
     ],
     [
       'a word beside the date',
-      `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE} | NOV 2021 by reference |`,
+      `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 by reference |`,
     ],
     [
       'the end of a clause in a cell',
-      `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE} | NOV 2021 | (End of clause) |`,
+      `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | (End of clause) |`,
     ],
     [
       'a statute in a cell',
-      `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE} | NOV 2021 | (41 U.S.C. 4704) |`,
+      `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | (41 U.S.C. 4704) |`,
     ],
     ['an empty title', `| Clause | Title | Date |\n| ${CLAUSE} |  | NOV 2021 |`],
-    ['a date that is not a date', `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE} | TBD |`],
+    ['a date that is not a date', `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | TBD |`],
     [
       'a number that is a link',
-      `| Clause | Title | Date |\n| [${CLAUSE}](https://www.acquisition.gov/far/${CLAUSE}) | ${TITLE} | NOV 2021 |`,
+      `| Clause | Title | Date |\n| [${CLAUSE}](https://www.acquisition.gov/far/${CLAUSE}) | ${TITLE_TEXT} | NOV 2021 |`,
     ],
-    ['no header at all', `| ${CLAUSE} | ${TITLE} | NOV 2021 |`],
+    ['no header at all', `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`],
   ])('gives a person every row when there is %s', (_name, table) => {
     const { clauses } = read(table);
     expect(clauses.length).toBeGreaterThan(0);
@@ -182,10 +250,24 @@ describe('a table', () => {
 
   it('gives a clause whose number is a link an entry', () => {
     const { clauses } = read(
-      `| Clause | Title | Date |\n| [${CLAUSE}](https://www.acquisition.gov/far/${CLAUSE}) | ${TITLE} | NOV 2021 |`,
+      `| Clause | Title | Date |\n| [${CLAUSE}](https://www.acquisition.gov/far/${CLAUSE}) | ${TITLE_TEXT} | NOV 2021 |`,
     );
     expect(clauses).toHaveLength(1);
     expect(clauses[0]?.status).toBe(PERSON);
+  });
+
+  it('says the title differs when the title cell holds another title', () => {
+    const { clauses } = read(`| Clause | Title | Date |\n| ${CLAUSE} | Another Title | NOV 2021 |`);
+    expect(clauses[0]?.status).toBe(TITLE);
+    expect(clauses[0]?.listedTitle).toBe('Another Title');
+    expect(clauses[0]?.indexedTitle).toBe(TITLE_TEXT);
+  });
+
+  it('says the date differs when the date cell holds another date', () => {
+    const { clauses } = read(`| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | OCT 2018 |`);
+    expect(clauses[0]?.status).toBe(DATE);
+    expect(clauses[0]?.listedDate).toEqual({ month: 10, year: 2018 });
+    expect(clauses[0]?.indexedDate).toEqual({ month: 11, year: 2021 });
   });
 
   it('counts the same line twice in one row', () => {
@@ -227,6 +309,12 @@ describe('a CSV file', () => {
     expect(clauses.length).toBeGreaterThan(0);
     for (const clause of clauses) expect(clause.status).toBe(PERSON);
   });
+
+  it('says the title differs and the date differs in a CSV row too', () => {
+    const { clauses } = readCsv('Clause,Title,Date\n52.204-21,Another Title,OCT 2018');
+    expect(clauses[0]?.status).toBe(TITLE);
+    expect(clauses[0]?.note).toContain('the dates');
+  });
 });
 
 describe('the examples of the reviews of this pull request', () => {
@@ -259,11 +347,11 @@ describe('the examples of the reviews of this pull request', () => {
 
 describe('a number and its title on two lines', () => {
   it('gives a person the number and shows the title as a line that was not read', () => {
-    const list = `${CLAUSE}\n${TITLE} (NOV 2021)`;
+    const list = `${CLAUSE}\n${TITLE_TEXT} (NOV 2021)`;
     const { clauses, notRead } = read(list);
     expect(clauses.map((c) => c.status)).toEqual([PERSON]);
     expect(notRead).toHaveLength(1);
-    expect(notRead[0]?.text).toBe(`${TITLE} (NOV 2021)`);
+    expect(notRead[0]?.text).toBe(`${TITLE_TEXT} (NOV 2021)`);
   });
 });
 
@@ -272,11 +360,12 @@ describe('every line of the input is in the output', () => {
     LINE,
     `SECTION I - CONTRACT CLAUSES\n${LINE}\n\n${LINE}`,
     'Clauses overridden by this solicitation:\n' + LINE,
-    `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE} | NOV 2021 |\n| 52.204-9001 | Gate Access | JAN 2020 |`,
-    `| Clause | Title | Date | Applies if checked |\n| ${CLAUSE} | ${TITLE} | NOV 2021 | [X] |`,
+    `| Clause | Title | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |\n| 52.204-9001 | Gate Access | JAN 2020 |`,
+    `| Clause | Title | Date | Applies if checked |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | [X] |`,
     '| 52.204-21 | Basic Safeguarding of Covered Contractor Information Systems | NOV 2021 |',
     '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021) https://example.test/x',
     'a line with nothing in it',
+    `${LINE}\nAlternate I (NOV 2021)`,
   ];
 
   it.each(lists)('holds every non-empty line of the list', (list) => {
@@ -291,5 +380,36 @@ describe('every line of the input is in the output', () => {
       ...readCsv(csv).notRead.map((l) => l.text),
     ];
     expect(found.sort()).toEqual([...lines(csv)].sort());
+  });
+});
+
+describe('a long line', () => {
+  const readTime = (line: string): number => {
+    const start = performance.now();
+    read(line);
+    return performance.now() - start;
+  };
+
+  it('is read in time that has nothing to do with its length', () => {
+    const short = '52.204-21 ' + 'a '.repeat(500) + '(NOV 2021)';
+    const long = '52.204-21 ' + 'a '.repeat(50_000) + '(NOV 2021)';
+    expect(long.length).toBeGreaterThan(100_000);
+    const small = readTime(short);
+    const big = readTime(long);
+    // A hundred thousand characters must stay well inside a second, and four
+    // times the length must not cost sixteen times the time.
+    expect(big).toBeLessThan(5_000);
+    expect(big).toBeLessThan(small * 16 + 100);
+  });
+
+  it.each([
+    ['letters', 'x'.repeat(100_000)],
+    ['brackets', '('.repeat(100_000)],
+    ['spaces', ' '.repeat(100_000)],
+    ['colons', ':'.repeat(100_000)],
+    ['a number and nothing else', '52.204-21 ' + ' '.repeat(99_990)],
+  ])('is read in time when it holds only %s', (_name, line) => {
+    expect(line.length).toBeGreaterThanOrEqual(100_000);
+    expect(readTime(line)).toBeLessThan(5_000);
   });
 });

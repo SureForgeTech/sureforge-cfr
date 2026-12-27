@@ -86,9 +86,11 @@ describe('cfr-free clauses', () => {
     const { out } = await run([listFile('list.txt', LIST)]);
     expect(out).toContain(
       'Checked 3 clause(s) against Title 48, index date 2026-12-01: 1 same_as_index, ' +
-        '2 needs a person to look; 2 line(s) not read',
+        '1 date differs, 0 title differs, 1 not found, 0 needs a person to look; 2 line(s) not read',
     );
-    expect(out).toMatch(/^same_as_index +52\.204-21 +NOV 2021 +2 +$/m);
+    expect(out).toMatch(/^same_as_index +52\.204-21 +NOV 2021 +NOV 2021 +2 +$/m);
+    expect(out).toMatch(/^date differs +52\.204-7 +OCT 2018 +NOV 2024 +3 +$/m);
+    expect(out).toMatch(/^not found +52\.204-9001 +JAN 2020 +- +5 +$/m);
     expect(out).toContain(
       '    list: 52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)',
     );
@@ -98,6 +100,11 @@ describe('cfr-free clauses', () => {
         'you, or whether the document changes it.',
     );
     expect(out).toContain('same_as_index: same number, title and date as the index');
+    expect(out).toContain(
+      'date differs: the listed date and the indexed date differ: something to check, not an error',
+    );
+    expect(out).toContain('not found: the number is not in the index');
+    expect(out).toContain('the listed date and the indexed date differ: a different date is');
     expect(out).toContain('line 1: Clauses');
     expect(out).toContain('line 4: Provisions');
   });
@@ -108,6 +115,9 @@ describe('cfr-free clauses', () => {
     expect(header?.slice(0, 3)).toEqual(['status', 'clause', 'text']);
     expect(header?.at(-1)).toBe('index_date');
     expect(header).toContain('other_lines');
+    expect(header).toContain('listed_title');
+    expect(header).toContain('listed_date');
+    expect(header).toContain('alternate');
     expect(rows.map((row) => row.at(-1))).toEqual([
       '2026-12-01',
       '2026-12-01',
@@ -127,7 +137,7 @@ describe('cfr-free clauses', () => {
       title: 48,
       indexDate: '2026-12-01',
       total: 3,
-      counts: { same_as_index: 1, 'needs a person to look': 2 },
+      counts: { same_as_index: 1, 'date differs': 1, 'not found': 1 },
     });
     expect(report.linesNotRead.total).toBe(2);
     expect(report.clauses[0].text).toBe(

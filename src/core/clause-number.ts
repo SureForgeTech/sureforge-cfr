@@ -7,6 +7,11 @@ import { normalizeTitledCitation } from './citations.js';
  * found so that the line it stands on goes to a person. It is never read.
  */
 
+/** The clause number a written number is, as the index spells it. */
+export function clauseNumberOf(written: string): string {
+  return normalizeTitledCitation(`48 CFR ${written}`)?.citation ?? written;
+}
+
 export interface FoundNumber {
   /** The number as the index spells it, or the characters as written when it cannot be read. */
   readonly number: string;

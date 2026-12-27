@@ -1,9 +1,11 @@
-import { findNumbers } from './clause-number.js';
+import { clauseNumberOf, findNumbers } from './clause-number.js';
 import {
-  dateCellPattern,
-  linePattern,
-  numberCellPattern,
-  titleCellPattern,
+  readDateCell,
+  readNumberCell,
+  regulationFits,
+  sameDate,
+  sameTitle,
+  splitClauseLine,
   type ClauseDate,
   type ClauseRecord,
 } from './clause-pattern.js';
@@ -14,9 +16,8 @@ import { splitCsvRows } from './csv.js';
  *
  * Every non-empty line of the file gets a place: it is a clause, it is a row
  * of a table, or it is a line that was not read. Nothing is taken out of a
- * line: a clause is `same_as_index` only when its whole line is the index's
- * own record of that clause, and every other clause goes to a person with the
- * whole line quoted.
+ * line: a line is read only when it holds the number, the title and the date
+ * in one piece, and then the parts are compared with the index as plain text.
  */
 
 /** The index the reader reads from. */
@@ -25,7 +26,9 @@ export interface ClauseIndex {
   record(number: string): ClauseRecord | null;
 }
 
-export type ClauseStatus = 'same_as_index' | 'needs a person to look';
+/** One plain status for every row of the list. */
+export type ClauseStatus =
+  'same_as_index' | 'date differs' | 'title differs' | 'not found' | 'needs a person to look';
 
 /** One listed clause, with the line it was read from. */
 export interface ListedClause {
@@ -36,11 +39,23 @@ export interface ListedClause {
   /** The line or row as it was written, word for word. */
   readonly text: string;
   readonly status: ClauseStatus;
+  /** The list mark of the line, or an empty string when it has none. */
+  readonly mark: string;
+  /** The name of the regulation the line gave, or an empty string. */
+  readonly regulation: string;
+  /** The title as the line wrote it, when the line holds one. */
+  readonly listedTitle: string | null;
+  /** The date as the line wrote it, when the line holds one. */
+  readonly listedDate: ClauseDate | null;
   /** The index's title of the clause, when the index holds it. */
-  readonly title: string | null;
+  readonly indexedTitle: string | null;
   /** The index's date of the clause, when the index holds it. */
-  readonly date: ClauseDate | null;
-  /** Why a person has to look at it; null when the clause is the same as the index. */
+  readonly indexedDate: ClauseDate | null;
+  /** The alternate the line names, when it names one. */
+  readonly alternate: string | null;
+  /** True when the number was read as a clause number. */
+  readonly readable: boolean;
+  /** Why a person has to look at it; null when the row says what it says. */
   readonly note: string | null;
 }
 
@@ -94,26 +109,53 @@ export function headerRole(cell: string): HeaderRole | null {
   return HEADER_ROLES[whole] ?? null;
 }
 
-/** The columns of a header row, or null when one of them is not known. */
+/**
+ * The columns of a header row, or null when one of them is not known. A table
+ * that names no number, no title or no date is not read.
+ */
 function readHeader(cells: readonly string[]): readonly HeaderRole[] | null {
   if (cells.length < 2) return null;
   const roles = cells.map((cell) => headerRole(cell));
   if (roles.some((role) => role === null)) return null;
   const columns = roles as readonly HeaderRole[];
-  // A table without a column of numbers names no clause.
   if (!columns.includes('number')) return null;
+  if (!columns.includes('title')) return null;
+  if (!columns.includes('date')) return null;
   return columns;
 }
 
-const NOT_IN_INDEX =
-  'not in the indexed Title 48: it may be a local clause, or a clause since removed or renumbered';
 const MORE_THAN_ONE = 'more than one clause number on this line';
 const UNREADABLE = 'looks like a clause number, but cannot be read as one';
+const NOT_IN_INDEX =
+  'not in the indexed Title 48: it may be a local clause, or a clause since removed or renumbered';
 const NO_TITLE = 'the indexed clause has no title';
 const NO_DATE = 'the indexed clause prints no date';
-const DOES_NOT_MATCH = 'the line is not the clause as the index holds it';
+const DOES_NOT_SPLIT = 'the line does not hold the number, the title and the date in one piece';
 const NO_HEADER = 'the table has no header row the reader knows';
 const CELL_MISMATCH = 'a cell of the row is not what the index holds';
+const REGULATION = 'the name of the regulation does not fit the number';
+const ALTERNATE = 'an alternate is named here';
+const DATE_DIFFERS =
+  'the listed date and the indexed date differ: a different date is something to check, not an error';
+const TITLE_DIFFERS = 'the listed title and the indexed title differ';
+const TITLE_AND_DATE = 'the listed title and the indexed title differ, and so do the dates';
+
+/** An alternate, as a list writes it. */
+const ALTERNATE_RE = /(?:\balternates?\b|\balt\b)/i;
+
+/**
+ * The alternate a line names, in the line itself or in the line behind it, or
+ * null when no alternate is named.
+ */
+function alternateNamed(text: string, next: Row | undefined): string | null {
+  const here = ALTERNATE_RE.exec(text);
+  if (here !== null) return text.slice(here.index).trim();
+  if (next !== undefined) {
+    const behind = ALTERNATE_RE.exec(next.text);
+    if (behind !== null) return next.text.trim();
+  }
+  return null;
+}
 
 /** A line of a table has one cell for every column; a line of text has one cell. */
 interface Row {
@@ -124,9 +166,17 @@ interface Row {
   readonly text: string;
 }
 
+/** The cells of a row, by the column they are in. */
+interface RowCells {
+  readonly number: { readonly regulation: string; readonly number: string };
+  readonly title: string;
+  readonly date: ClauseDate;
+}
+
 /**
  * Give every row of the list its place. Each row is read on its own: nothing
- * above it and nothing below it can change what it says.
+ * above it and nothing below it can change what it says, except an alternate,
+ * which travels with the line it stands behind.
  */
 class ListReader {
   private readonly clauses: ListedClause[] = [];
@@ -138,13 +188,16 @@ class ListReader {
 
   constructor(private readonly index: ClauseIndex) {}
 
-  read(row: Row): void {
-    if (row.text.trim() === '') return;
-    if (row.table) {
-      this.readRow(row);
-      return;
+  read(rows: readonly Row[]): void {
+    for (const [at, row] of rows.entries()) {
+      if (row.text.trim() === '') continue;
+      const next = nextRowWithText(rows, at + 1);
+      if (row.table) {
+        this.readRow(row, next);
+        continue;
+      }
+      this.readLine(row, next);
     }
-    this.readLine(row);
   }
 
   finish(): ClauseList {
@@ -152,40 +205,40 @@ class ListReader {
   }
 
   /** A line with one clause number in it. */
-  private readLine(row: Row): void {
+  private readLine(row: Row, next: Row | undefined): void {
     const found = findNumbers(row.text);
     if (found.length === 0) {
       this.notRead.push({ line: row.line, text: row.text });
       return;
     }
     if (found.length > 1) {
-      this.person(row, found[0]?.number ?? '', MORE_THAN_ONE);
+      this.person(row, found[0]?.number ?? '', MORE_THAN_ONE, false, null);
       return;
     }
     const number = found[0];
     if (number === undefined || !number.readable) {
-      this.person(row, number?.number ?? '', UNREADABLE);
+      this.person(row, number?.number ?? '', UNREADABLE, false, null);
       return;
     }
-    const record = this.index.record(number.number);
-    if (record === null) {
-      this.person(row, number.number, NOT_IN_INDEX);
+    const alternate = alternateNamed(row.text, next);
+    const parts = splitClauseLine(row.text);
+    if (parts === null || clauseNumberOf(parts.number) !== number.number) {
+      this.person(row, number.number, DOES_NOT_SPLIT, true, alternate);
       return;
     }
-    const pattern = linePattern(record);
-    if (pattern === null) {
-      this.person(row, number.number, record.title === '' ? NO_TITLE : NO_DATE);
+    if (!regulationFits(parts.regulation, parts.number)) {
+      this.person(row, number.number, REGULATION, true, alternate);
       return;
     }
-    if (pattern.test(row.text)) {
-      this.sameAsIndex(row, number.number, record);
+    if (alternate !== null) {
+      this.person(row, number.number, ALTERNATE, true, alternate);
       return;
     }
-    this.person(row, number.number, DOES_NOT_MATCH);
+    this.compare(row, number.number, parts.mark, parts.regulation, parts.title, parts.date);
   }
 
   /** A row of a table. */
-  private readRow(row: Row): void {
+  private readRow(row: Row, next: Row | undefined): void {
     if (!this.headerSeen) {
       this.headerSeen = true;
       const header = readHeader(row.cells);
@@ -202,78 +255,175 @@ class ListReader {
       return;
     }
     if (found.length > 1) {
-      this.person(row, found[0]?.number ?? '', MORE_THAN_ONE);
+      this.person(row, found[0]?.number ?? '', MORE_THAN_ONE, false, null);
       return;
     }
     const number = found[0];
     if (number === undefined || !number.readable) {
-      this.person(row, number?.number ?? '', UNREADABLE);
+      this.person(row, number?.number ?? '', UNREADABLE, false, null);
       return;
     }
-    const record = this.index.record(number.number);
-    if (record === null) {
-      this.person(row, number.number, NOT_IN_INDEX);
-      return;
-    }
+    const alternate = alternateNamed(row.text, next);
     if (this.header === null) {
-      this.person(row, number.number, NO_HEADER);
+      this.person(row, number.number, NO_HEADER, true, alternate);
       return;
     }
-    if (!this.cellsMatch(row, record)) {
-      this.person(row, number.number, CELL_MISMATCH);
+    const cells = this.cellsOf(row);
+    if (cells === null) {
+      this.person(row, number.number, CELL_MISMATCH, true, alternate);
       return;
     }
-    this.sameAsIndex(row, number.number, record);
+    this.readCells(row, number.number, cells, alternate);
   }
 
-  /** Whether every cell of the row is what the index holds. */
-  private cellsMatch(row: Row, record: ClauseRecord): boolean {
+  /** A row whose cells are read: the number, the title and the date. */
+  private readCells(row: Row, number: string, cells: RowCells, alternate: string | null): void {
+    if (clauseNumberOf(cells.number.number) !== number) {
+      this.person(row, number, CELL_MISMATCH, true, alternate);
+      return;
+    }
+    if (!regulationFits(cells.number.regulation, cells.number.number)) {
+      this.person(row, number, REGULATION, true, alternate);
+      return;
+    }
+    if (alternate !== null) {
+      this.person(row, number, ALTERNATE, true, alternate);
+      return;
+    }
+    this.compare(row, number, '', cells.number.regulation, cells.title, cells.date);
+  }
+
+  /** The cells of the row, read as the columns the header names. */
+  private cellsOf(row: Row): RowCells | null {
     const header = this.header;
-    if (header === null || row.cells.length !== header.length) return false;
+    if (header === null || row.cells.length !== header.length) return null;
+    let numberCell: string | null = null;
+    let titleCell: string | null = null;
+    let dateCell: string | null = null;
     for (const [at, cell] of row.cells.entries()) {
       const role = header[at];
-      const pattern =
-        role === 'number'
-          ? numberCellPattern(record)
-          : role === 'title'
-            ? titleCellPattern(record)
-            : dateCellPattern(record);
-      if (pattern === null || !pattern.test(cell)) return false;
+      if (role === 'number') numberCell = cell;
+      else if (role === 'title') titleCell = cell;
+      else dateCell = cell;
     }
-    return true;
+    if (numberCell === null || titleCell === null || dateCell === null) return null;
+    const number = readNumberCell(numberCell);
+    if (number === null) return null;
+    const title = titleCell.trim();
+    if (title === '') return null;
+    const date = readDateCell(dateCell);
+    if (date === null) return null;
+    return { number, title, date };
   }
 
-  /** The clause is the one the index holds. */
-  private sameAsIndex(row: Row, number: string, record: ClauseRecord): void {
+  /** The clause against the one the index holds. */
+  private compare(
+    row: Row,
+    number: string,
+    mark: string,
+    regulation: string,
+    title: string,
+    date: ClauseDate,
+  ): void {
+    const record = this.index.record(number);
+    if (record === null) {
+      this.clauses.push({
+        number,
+        line: row.line,
+        text: row.text,
+        status: 'not found',
+        mark,
+        regulation,
+        listedTitle: title,
+        listedDate: date,
+        indexedTitle: null,
+        indexedDate: null,
+        alternate: null,
+        readable: true,
+        note: NOT_IN_INDEX,
+      });
+      return;
+    }
+    if (record.title === '') {
+      this.person(row, number, NO_TITLE, true, null, title, date);
+      return;
+    }
+    if (record.date === null) {
+      this.person(row, number, NO_DATE, true, null, title, date);
+      return;
+    }
+    const titleSame = sameTitle(title, record.title);
+    const dateSame = sameDate(date, record.date);
+    const status: ClauseStatus = titleSame
+      ? dateSame
+        ? 'same_as_index'
+        : 'date differs'
+      : 'title differs';
+    const note = titleSame
+      ? dateSame
+        ? null
+        : DATE_DIFFERS
+      : dateSame
+        ? TITLE_DIFFERS
+        : TITLE_AND_DATE;
     this.clauses.push({
       number,
       line: row.line,
       text: row.text,
-      status: 'same_as_index',
-      title: record.title,
-      date: record.date,
-      note: null,
+      status,
+      mark,
+      regulation,
+      listedTitle: title,
+      listedDate: date,
+      indexedTitle: record.title,
+      indexedDate: record.date,
+      alternate: null,
+      readable: true,
+      note,
     });
   }
 
   /** The clause goes to a person, with the whole line quoted. */
-  private person(row: Row, number: string, note: string): void {
+  private person(
+    row: Row,
+    number: string,
+    note: string,
+    readable: boolean,
+    alternate: string | null,
+    title: string | null = null,
+    date: ClauseDate | null = null,
+  ): void {
     this.clauses.push({
       number,
       line: row.line,
       text: row.text,
       status: 'needs a person to look',
-      title: null,
-      date: null,
+      mark: '',
+      regulation: '',
+      listedTitle: title,
+      listedDate: date,
+      indexedTitle: null,
+      indexedDate: null,
+      alternate,
+      readable,
       note,
     });
   }
 }
 
+/** The next row of the list that holds something. */
+function nextRowWithText(rows: readonly Row[], from: number): Row | undefined {
+  for (let at = from; at < rows.length; at += 1) {
+    const row = rows[at];
+    if (row !== undefined && row.text.trim() !== '') return row;
+  }
+  return undefined;
+}
+
 /** Read rows in order. */
-export function readRows(rows: Iterable<Row>, index: ClauseIndex): ClauseList {
+export function readRows(rows: readonly Row[], index: ClauseIndex): ClauseList {
   const reader = new ListReader(index);
-  for (const row of rows) reader.read(row);
+  reader.read(rows);
   return reader.finish();
 }
 
@@ -290,10 +440,10 @@ function markdownCells(line: string): readonly string[] {
 export function parseClauseText(text: string, index: ClauseIndex): ClauseList {
   const lines = text.split(/\r\n|\r|\n/);
   return readRows(
-    lines.map((line, index_): Row => {
+    lines.map((line, at): Row => {
       const table = line.indexOf('|') !== line.lastIndexOf('|');
       return {
-        line: index_ + 1,
+        line: at + 1,
         cells: table ? markdownCells(line) : [line.trim()],
         table,
         text: line,

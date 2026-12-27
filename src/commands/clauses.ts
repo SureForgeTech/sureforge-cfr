@@ -115,8 +115,13 @@ const CSV_COLUMNS: readonly (readonly [string, (row: ClauseRow) => string | numb
   ['status', (row) => row.status],
   ['clause', (row) => row.clause],
   ['text', (row) => row.text],
+  ['listed_title', (row) => row.listedTitle],
+  ['listed_date', (row) => row.listedDate],
   ['indexed_title', (row) => row.indexedTitle],
   ['indexed_date', (row) => row.indexedDate],
+  ['alternate', (row) => row.alternate],
+  ['mark', (row) => row.mark],
+  ['regulation', (row) => row.regulation],
   ['link', (row) => row.link],
   ['note', (row) => row.note],
   ['line', (row) => row.line],
@@ -148,16 +153,32 @@ function formatCsv(report: ClauseReport): string {
 }
 
 function tableCells(row: readonly string[]): string {
-  const columns = [22, 14, 10, 6].map((width, index) => (row[index] ?? '').padEnd(width));
-  return `${columns.join('  ')}  ${row[4] ?? ''}`;
+  const columns = [22, 14, 10, 10, 6].map((width, index) => (row[index] ?? '').padEnd(width));
+  return `${columns.join('  ')}  ${row[5] ?? ''}`;
 }
 
 /** One clause of the table: its row, and under it the line it was read from. */
 function tableRow(row: ClauseRow): string[] {
   const lines = [
-    tableCells([row.status, row.clause, row.indexedDate ?? '-', String(row.line), '']),
+    tableCells([
+      row.status,
+      row.clause,
+      row.listedDate ?? '-',
+      row.indexedDate ?? '-',
+      String(row.line),
+      '',
+    ]),
     `    list: ${row.text}`,
   ];
+  if (row.listedTitle !== null && row.listedTitle !== row.indexedTitle) {
+    lines.push(`    listed title: ${row.listedTitle}`);
+    if (row.indexedTitle !== null) lines.push(`    indexed title: ${row.indexedTitle}`);
+  }
+  if (row.listedDate !== null && row.listedDate !== row.indexedDate) {
+    lines.push(`    listed date: ${row.listedDate}`);
+    if (row.indexedDate !== null) lines.push(`    indexed date: ${row.indexedDate}`);
+  }
+  if (row.alternate !== null) lines.push(`    alternate: ${row.alternate}`);
   if (row.note !== null) lines.push(`    ${row.note}`);
   if (row.otherLines.length > 0) lines.push(`    also on line ${row.otherLines.join(', ')}`);
   if (row.link !== null) lines.push(`    ${row.link}`);
@@ -178,7 +199,7 @@ function formatTable(report: ClauseReport): string {
     '',
     `Checked ${report.total} clause(s) against Title ${report.title}, index date ${report.indexDate ?? 'unknown'}: ${counts}; ${total} line(s) not read`,
     '',
-    tableCells(['STATUS', 'CLAUSE', 'INDEXED', 'LINE']),
+    tableCells(['STATUS', 'CLAUSE', 'LISTED', 'INDEXED', 'LINE']),
     ...report.clauses.flatMap(tableRow),
   ];
   if (total > 0) {

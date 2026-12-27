@@ -1,14 +1,17 @@
 /**
- * The patterns a clause may have, built from the index's own record.
+ * The parts a clause line may have, and the index's own record of one clause.
  *
- * Nothing is taken out of a line. A line matches when it is, from the first
- * character to the last, the number, the title and the date the index holds.
- * There is no list of harmless words: the pattern is the index's own record
- * and nothing else.
+ * Nothing is taken out of a line. A line is split by fixed patterns, written
+ * out as literals, into the list mark, the name of the regulation, the
+ * number, the title and the date; what is left over is nothing. The parts are
+ * then compared with the index as plain text: the title as plain strings (the
+ * letter case and the runs of spaces do not matter, one final full stop is
+ * allowed), and the date as a month and a year.
  *
- * A pattern is put together from its parts and joined, the way the FAR's own
- * patterns are written: a pattern written out in one piece is easy to misread,
- * and a repetition inside a repetition is the shape a scanner calls unsafe.
+ * Every pattern here is a literal, and no pattern holds a repetition inside a
+ * repetition: a pattern built at run time is the shape a scanner calls unsafe,
+ * and a repetition inside a repetition is the shape that is slow on a long
+ * line.
  */
 
 /** A month and a year: the only date a clause carries. */
@@ -27,47 +30,69 @@ export interface ClauseRecord {
   readonly date: ClauseDate | null;
 }
 
+/** The months the FAR prints, and the way a list may spell them. */
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const MONTH_NAMES = [
-  'jan(?:uary)?',
-  'feb(?:ruary)?',
-  'mar(?:ch)?',
-  'apr(?:il)?',
-  'may',
-  'jun(?:e)?',
-  'jul(?:y)?',
-  'aug(?:ust)?',
-  'sep(?:t(?:ember)?)?',
-  'oct(?:ober)?',
-  'nov(?:ember)?',
-  'dec(?:ember)?',
-];
 
-/** The date an indexed clause prints after its title: `(NOV 2021)`. */
-const PRINTED_DATE_RE = new RegExp(
-  [
-    '\\(',
-    '\\s*',
-    '(',
-    MONTH_NAMES.join('|'),
-    ')',
-    '\\.?',
-    '\\s+',
-    '((?:19|20)\\d\\d)',
-    '\\)',
-    '\\s*',
-    '$',
-  ].join(''),
-  'i',
-);
+/**
+ * The date a clause prints at the end of its title: `(NOV 2021)`.
+ * The month is a word here; whether it is a month is said in the code.
+ */
+const PRINTED_DATE_RE =
+  /\( *(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\.? +((?:19|20)\d{2}) *\)[ \t]*$/i;
+
+/** The date of a cell of a date column: `NOV 2021`, in brackets or out of them. */
+const CELL_DATE_RE =
+  /^(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\.? +((?:19|20)\d{2})$/i;
+
+/** The date between two brackets, with the brackets taken off. */
+const DATE_WORDS_RE =
+  /^ *(january|jan|february|feb|march|mar|april|apr|may|june|jun|july|jul|august|aug|september|sept|sep|october|oct|november|nov|december|dec)\.? +((?:19|20)\d{2}) *$/i;
+
+/** A list mark at the head of a line: `-`, `*`, or digits with `.` or `)`. */
+const MARK_RE = /^ *([-*]|\d{1,3}[.)]) +/;
+
+/** The name of the regulation at the head of a line. */
+const REGULATION_RE = /^(FAR|DFARS) +/i;
+
+/** The number and the title of a line, with the spaces between them. */
+const NUMBER_TITLE_RE = /^ *(\d{1,3}\.\d{2,4}(?:-\d{1,5}|)) +([^\t]+)$/;
+
+/** A cell of a number column: the number, and the name of the regulation. */
+const NUMBER_CELL_RE = /^ *(FAR |DFARS )?(\d{1,3}\.\d{2,4}(?:-\d{1,5}|)) *$/i;
+
+/** The parts a clause line is made of, when it is made of them in one piece. */
+export interface ClauseParts {
+  /** The list mark, or an empty string when the line has none. */
+  readonly mark: string;
+  /** The name of the regulation, or an empty string when the line has none. */
+  readonly regulation: string;
+  /** The number, as the line wrote it. */
+  readonly number: string;
+  /** The title, as the line wrote it. */
+  readonly title: string;
+  /** The date, as the line wrote it. */
+  readonly date: ClauseDate;
+}
+
+/** The month a word names, or zero when it names none. */
+function monthOf(word: string): number {
+  return MONTHS.indexOf(word.slice(0, 3).toLowerCase()) + 1;
+}
+
+/** A month and a year out of a word and a year, or null when it is not one. */
+function dateOf(word: string, year: string): ClauseDate | null {
+  const month = monthOf(word);
+  if (month === 0) return null;
+  return { month, year: Number(year) };
+}
 
 /** The date the indexed clause prints, or null when it prints none. */
 export function readPrintedDate(text: string): ClauseDate | null {
   for (const line of text.split('\n', 6)) {
     const match = PRINTED_DATE_RE.exec(line);
     if (match === null) continue;
-    const month = MONTHS.indexOf((match[1] ?? '').slice(0, 3).toLowerCase()) + 1;
-    return { month, year: Number(match[2]) };
+    const date = dateOf(match[1] ?? '', match[2] ?? '');
+    if (date !== null) return date;
   }
   return null;
 }
@@ -77,25 +102,11 @@ export function formatClauseDate(date: ClauseDate): string {
   return `${(MONTHS[date.month - 1] ?? '').toUpperCase()} ${date.year}`;
 }
 
-/** Every character of the text stands for itself. */
-function literal(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/** The index's title as a pattern: the case and the runs of spaces do not matter. */
-function titlePattern(title: string): string {
-  return title
-    .split(/ +/)
-    .filter((part) => part !== '')
-    .map((part) => literal(part))
-    .join(' +');
-}
-
 /**
  * The name of the regulation the number belongs to, when the number says so:
  * FAR is Title 48 chapter 1 (parts 1-99), DFARS is chapter 2 (parts 200-299).
  */
-function regulationOf(number: string): string | null {
+export function regulationOf(number: string): string | null {
   const part = Number(number.split('.')[0] ?? '');
   if (!Number.isInteger(part)) return null;
   if (part >= 1 && part <= 99) return 'FAR';
@@ -103,58 +114,99 @@ function regulationOf(number: string): string | null {
   return null;
 }
 
-/** The name of the regulation, when the number belongs to it. */
-function regulationPattern(number: string): string {
-  const name = regulationOf(number);
-  return name === null ? '' : `(?:${name} +|)`;
-}
-
-/** The date as the index prints it, in brackets. */
-function datePattern(date: ClauseDate): string {
-  const name = MONTH_NAMES[date.month - 1] ?? '';
-  return ['\\(', ' *', name, '\\.?', ' *', String(date.year), ' *', '\\)'].join('');
+/** Whether the name of the regulation is the one the number belongs to. */
+export function regulationFits(regulation: string, number: string): boolean {
+  return regulation === '' || regulationOf(number) === regulation;
 }
 
 /**
- * The pattern of a whole line: optional spaces, one list mark, the name of the
- * regulation, the number, the index's title, the index's date in brackets, and
- * optional spaces. Nothing else is allowed anywhere.
+ * Split a whole line into its parts, or null when it does not hold them in
+ * one piece. The date must close the line, in brackets; nothing may be left
+ * over, and nothing may be taken out.
  */
-export function linePattern(record: ClauseRecord): RegExp | null {
-  if (record.title === '' || record.date === null) return null;
-  const parts = [
-    '^ *',
-    '(?:(?:[-*]|\\d{1,3}[.)]) +|)',
-    regulationPattern(record.number),
-    literal(record.number),
-    ' +',
-    titlePattern(record.title),
-    '\\.?',
-    ' +',
-    datePattern(record.date),
-    ' *$',
-  ];
-  return new RegExp(parts.join(''), 'i');
+export function splitClauseLine(text: string): ClauseParts | null {
+  const trimmed = text.replace(/ +$/, '');
+  if (!trimmed.endsWith(')')) return null;
+  const open = trimmed.lastIndexOf('(');
+  if (open <= 0) return null;
+  const words = DATE_WORDS_RE.exec(trimmed.slice(open + 1, trimmed.length - 1));
+  if (words === null) return null;
+  const date = dateOf(words[1] ?? '', words[2] ?? '');
+  if (date === null) return null;
+  const head = text.slice(0, open);
+  // The title and the date are separated by spaces, as the layout says.
+  if (!head.endsWith(' ')) return null;
+  const parts = readHead(head);
+  if (parts === null) return null;
+  return { ...parts, date };
 }
 
-/** The pattern of a cell of a number column. */
-export function numberCellPattern(record: ClauseRecord): RegExp {
-  const parts = ['^ *', regulationPattern(record.number), literal(record.number), ' *$'];
-  return new RegExp(parts.join(''), 'i');
+/** The mark, the name of the regulation, the number and the title of a line. */
+function readHead(head: string): {
+  readonly mark: string;
+  readonly regulation: string;
+  readonly number: string;
+  readonly title: string;
+} | null {
+  let rest = head;
+  let mark = '';
+  const marked = MARK_RE.exec(rest);
+  if (marked !== null) {
+    mark = marked[1] ?? '';
+    rest = rest.slice(marked[0].length);
+  }
+  let regulation = '';
+  const named = REGULATION_RE.exec(rest);
+  if (named !== null) {
+    regulation = (named[1] ?? '').toUpperCase();
+    rest = rest.slice(named[0].length);
+  }
+  const numbered = NUMBER_TITLE_RE.exec(rest);
+  if (numbered === null) return null;
+  return {
+    mark,
+    regulation,
+    number: numbered[1] ?? '',
+    title: (numbered[2] ?? '').trim(),
+  };
 }
 
-/** The pattern of a cell of a title column. */
-export function titleCellPattern(record: ClauseRecord): RegExp {
-  const parts = ['^ *', titlePattern(record.title), '\\.?', ' *$'];
-  return new RegExp(parts.join(''), 'i');
+/** The number of a cell of a number column, or null when it holds none. */
+export function readNumberCell(
+  cell: string,
+): { readonly regulation: string; readonly number: string } | null {
+  const match = NUMBER_CELL_RE.exec(cell);
+  if (match === null) return null;
+  return { regulation: (match[1] ?? '').trim().toUpperCase(), number: match[2] ?? '' };
 }
 
-/** The pattern of a cell of a date column: the index's date, in brackets or out of them. */
-export function dateCellPattern(record: ClauseRecord): RegExp | null {
-  if (record.date === null) return null;
-  const name = MONTH_NAMES[record.date.month - 1] ?? '';
-  const year = String(record.date.year);
-  const written = [name, '\\.?', ' *', year].join('');
-  const parts = ['^ *', '(?:', '\\(', ' *', written, ' *', '\\)', '|', written, ')', ' *$'];
-  return new RegExp(parts.join(''), 'i');
+/** The date of a cell of a date column, in brackets or out of them. */
+export function readDateCell(cell: string): ClauseDate | null {
+  const trimmed = cell.trim();
+  let bare = trimmed;
+  if (trimmed.startsWith('(') || trimmed.endsWith(')')) {
+    if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
+    bare = trimmed.slice(1, -1).trim();
+  }
+  const match = CELL_DATE_RE.exec(bare);
+  if (match === null) return null;
+  return dateOf(match[1] ?? '', match[2] ?? '');
+}
+
+/**
+ * The title as plain text: the letter case and the runs of spaces do not
+ * matter, and one final full stop is allowed.
+ */
+export function plainTitle(text: string): string {
+  return text.replace(/ +/g, ' ').trim().replace(/\.$/, '').trim().toLowerCase();
+}
+
+/** Whether the listed title is the index's title. */
+export function sameTitle(listed: string, indexed: string): boolean {
+  return plainTitle(listed) === plainTitle(indexed);
+}
+
+/** Whether the listed date is the index's date: a month and a year. */
+export function sameDate(listed: ClauseDate, indexed: ClauseDate): boolean {
+  return listed.month === indexed.month && listed.year === indexed.year;
 }

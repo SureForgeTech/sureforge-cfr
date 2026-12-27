@@ -96,28 +96,46 @@ makes no network request; the report carries the index date. A clause number is 
 `970.52nn-n`; spaces inside one are read through, and what only
 looks like one is reported as unreadable.
 
-**Nothing is ever removed from a line.** A clause is called `same_as_index` only when its
-complete original line, or its complete original row, matches one fixed pattern built from
-the index's own record of that clause. Every other clause goes to a person, with the
-complete original line quoted. There is no list of harmless words.
+**Nothing is ever removed from a line.** A line is split into its parts by fixed patterns,
+written out as literals, and the parts are then compared with the index as plain text. Nothing is taken
+out of a line: the complete original line, or the complete original row, is quoted in the report whatever
+the status is. There is no list of harmless words.
 
-There are two statuses: `same_as_index` (the same number, title and date as the index) and
-`needs a person to look`. The tool prefers to ask a person: it says `same_as_index` only
-when the whole line says so, and the report says once at the top that it compares numbers,
-titles and dates and that it does not say whether a clause applies to you, or whether the
-document changes it.
+There are five statuses, one plain status for every row of the list:
 
-The pattern of a plain line is exactly this, and nothing else is allowed anywhere in it: optional spaces;
+- `same_as_index` — the number, the title and the date are the ones the index holds.
+- `date differs` — the number and the title are the index's, and the date is another well-formed date.
+  The row shows both dates. A different date is something to check, not an error in the solicitation:
+  older dates and deviations can be intentional.
+- `title differs` — the number is in the index and the date is well formed, and the title is other text.
+  The row shows the complete title text as written and the index's title; when the date differs as well,
+  the note says both.
+- `not found` — the number is not in the index. The row shows the complete line.
+- `needs a person to look` — everything else: the line does not split in one piece, it holds more than one
+  clause number, it names an alternate, or the indexed clause prints no title or no date. The note says why.
+
+The tool prefers to ask a person: it says `same_as_index` only when the whole line says so, and the report
+says once at the top that it compares numbers, titles and dates and that it does not say whether a clause
+applies to you, or whether the document changes it.
+
+The parts of a plain line are exactly this, and nothing else is allowed anywhere in it: optional spaces;
 optionally ONE list mark (`-`, `*`, or digits with `.` or `)`); optionally `FAR` or `DFARS` when it fits
-the number (FAR is parts 1-99, DFARS parts 200-299); the number; spaces; the index's title (its case and
-its runs of spaces do not matter, an optional final full stop is allowed); spaces; the index's date in
-brackets; optional spaces. A line that holds more than one clause number goes to a person.
+the number (FAR is parts 1-99, DFARS parts 200-299); the number; spaces; the title; spaces; the date in
+brackets; optional spaces. The title is compared with the index's title as plain strings: the letter case
+and the runs of spaces do not matter, and one optional final full stop is allowed. The date is compared as
+a month and a year. A line that holds more than one clause number goes to a person, and so does a line
+whose number is not the one the index holds.
 
-A table or a CSV file is read only with a header row whose column names are all from the short list below.
-Each cell must match its own whole-cell pattern: the number cell the number, the title cell the index's
-title, the date cell the index's date, in brackets or out of them. Any other column, an extra cell, a
-missing header, or a cell that holds anything else sends every row of that table to a person, with the row
-as it was written.
+An alternate (`Alternate I (NOV 2021)`) in a line, or in the line behind it, makes that line a line for a
+person, with the note that an alternate is named: the listed date may be the alternate's date, and not the
+clause's.
+
+A table or a CSV file is read only with a header row whose column names are all from the short list below,
+and the header must name a column of numbers, a column of titles and a column of dates. Each cell must
+hold its own kind and nothing else: the number cell the number, the title cell a title, the date cell a
+date, in brackets or out of them. Any other column, an extra cell, a missing header, or a cell that holds
+anything else sends every row of that table to a person, with the row as it was written. A row whose cells
+are read is compared with the index in the same words as a plain line.
 
 The reader does not look for words that signal trouble, and it knows one short list:
 
@@ -168,7 +186,7 @@ src/
     cite-check.ts     offline CFR citation scanner (explicit, bare § and FAR/DFARS-named citations)
     clause-list.ts    gives every line of a solicitation a place: with a clause, or not read
     clause-number.ts  finds clause numbers, and what only looks like one
-    clause-pattern.ts the pattern of a clause, built from the index's own record of it
+    clause-pattern.ts the fixed patterns a clause line is split by, and the index's record of it
     clause-report.ts  compares a listed clause with the indexed one: one plain status each
     codified-text.ts  the "an agency deviation may apply" notice on FAR and DFARS text
     codified-text-notices.json  its words, links and checked-on date (data, read at startup)
