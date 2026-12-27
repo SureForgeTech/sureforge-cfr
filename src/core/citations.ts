@@ -155,6 +155,15 @@ export function normalizeTitledCitation(
 }
 
 /**
+ * The title a dated read's citation names. The one place that decides it, for the
+ * service, the MCP tools and the commands: the dated reads take the extended grammar
+ * (`DFARS 215.404-71-1`), so their title is read with it too.
+ */
+export function datedReadTitle(citation: string): number | undefined {
+  return normalizeTitledCitation(citation, EXTENDED_GRAMMAR)?.title;
+}
+
+/**
  * A citation that names an agency acquisition regulation the way a
  * contractor writes it (`FAR 52.204-21`, `DFARS clause 252.204-7012`); a
  * MISMATCH IS AN ANSWER — the reader cannot know which the caller meant, so

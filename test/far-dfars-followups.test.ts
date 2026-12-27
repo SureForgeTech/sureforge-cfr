@@ -1,5 +1,7 @@
-import { afterAll, describe, expect, it } from 'vitest';
-import type { EcfrApi } from '../src/core/ecfr.js';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { runHistoricalCommand } from '../src/commands/historical.js';
+import { runRedlineCommand } from '../src/commands/redline.js';
+import { EcfrApi } from '../src/core/ecfr.js';
 import { historicalSection } from '../src/core/historical.js';
 import { redlineSection } from '../src/core/redline.js';
 import { CFRService } from '../src/core/service.js';
@@ -290,6 +292,25 @@ describe('a section number with two hyphens', () => {
         const redline = await service.redlineBetween(FROM_DATE, TO_DATE, input);
         expect(redline).toMatchObject({ title: 48, citation: '215.404-71-1' });
         expect(redline.notice).not.toContain('names no title');
+      },
+    );
+  });
+
+  describe('through the commands', () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    it.each(['DFARS 215.404-71-1', '48 CFR 215.404-71-1', 'DFARS 215.404-71-1(aa)'])(
+      'reads and redlines %s without --title',
+      async (input) => {
+        const fetched = vi
+          .spyOn(EcfrApi.prototype, 'getFullTitleXml')
+          .mockResolvedValue(TITLE_48_XML);
+        const logger = createTestLogger();
+        const section = await runHistoricalCommand(logger, AT_DATE, input);
+        expect(section).toMatchObject({ title: 48, citation: '215.404-71-1' });
+        const redline = await runRedlineCommand(logger, FROM_DATE, TO_DATE, input);
+        expect(redline).toMatchObject({ title: 48, citation: '215.404-71-1' });
+        expect(fetched).toHaveBeenCalled();
       },
     );
   });

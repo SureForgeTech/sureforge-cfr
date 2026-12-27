@@ -1,10 +1,10 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import {
-  EXTENDED_GRAMMAR,
   agencyClauseNumber,
   agencyProblem,
   agencyReadProblem,
+  datedReadTitle,
   normalizeCitation,
   normalizeTitledCitation,
   parseAgencyCitation,
@@ -792,16 +792,6 @@ function unheldTitlesNote(store: Store, titles: readonly number[]): string | und
   const notes = unreal.length === 0 ? [] : [noSuchTitle(unreal)];
   if (unheld.length > 0) notes.push(`CFR Title ${unheld.join(', ')} is not in this index`);
   return notes.join('. ') || undefined;
-}
-
-/**
- * The title a dated read's citation names. The dated reads take the extended grammar
- * (`DFARS 215.404-71-1`), so their title is read with it too.
- */
-function datedReadTitle(citation: string): number | undefined {
-  return (
-    parseCitation(citation)?.title ?? normalizeTitledCitation(citation, EXTENDED_GRAMMAR)?.title
-  );
 }
 
 /** Said when a dated read took its title from the index, because the request named none. */

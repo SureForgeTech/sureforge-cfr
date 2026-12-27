@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Logger } from '../logger.js';
 import { CHANGE_LIST_CAP, CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
 import { diffIssues } from '../core/diff.js';
-import { agencyReadProblem, normalizeTitledCitation } from '../core/citations.js';
+import { agencyReadProblem, datedReadTitle } from '../core/citations.js';
 import type { EcfrApi } from '../core/ecfr.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection } from '../core/redline.js';
@@ -569,7 +569,7 @@ export function registerTools(
   ): Promise<ToolResult> =>
     runTool(logger, name, async () => {
       const complete = (deps?.availability?.().kind ?? 'ready') === 'ready';
-      const title = named.title ?? normalizeTitledCitation(named.citation ?? '')?.title;
+      const title = named.title ?? datedReadTitle(named.citation ?? '');
       if (!complete && title === undefined) {
         throw new ServiceError(
           agencyReadProblem(named.citation ?? '') ??
