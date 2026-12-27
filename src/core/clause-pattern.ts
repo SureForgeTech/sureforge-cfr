@@ -90,7 +90,9 @@ function regulationOf(number: string): string | null {
 /** The name of the regulation, when the number belongs to it. */
 function regulationPattern(number: string): string {
   const name = regulationOf(number);
-  return name === null ? '' : `(?:(?:${name} +)?)`;
+  // The name and the spaces behind it, or nothing: no repetition inside a
+  // repetition, so that no line can make the pattern work hard.
+  return name === null ? '' : `(?:${name} +|)`;
 }
 
 /** The date as the index prints it, in brackets. */
