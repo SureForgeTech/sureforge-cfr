@@ -2,6 +2,7 @@ import { fetchFullTitleXml } from './archive.js';
 import { assertIssueDate } from './diff.js';
 import {
   agencyReadProblem,
+  EXTENDED_GRAMMAR,
   normalizeCitation,
   normalizeTitledCitation,
   findProvision,
@@ -136,14 +137,14 @@ export async function historicalSection(
       'invalid_input',
     );
   }
-  const titled = normalizeTitledCitation(rawCitation);
+  const titled = normalizeTitledCitation(rawCitation, EXTENDED_GRAMMAR);
   if (titled !== null && title !== undefined && titled.title !== title) {
     throw new ServiceError(
       `citation names Title ${titled.title} but title=${title} was requested — pass one title`,
       'invalid_input',
     );
   }
-  const parsed = titled ?? normalizeCitation(rawCitation);
+  const parsed = titled ?? normalizeCitation(rawCitation, EXTENDED_GRAMMAR);
   if (parsed === null) {
     throw new ServiceError(
       agencyReadProblem(rawCitation) ??

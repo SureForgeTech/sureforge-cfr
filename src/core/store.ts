@@ -1535,6 +1535,31 @@ export class Store {
   }
 
   /**
+   * Whether ANY indexed SECTION carries this number — in any letter case, in
+   * any title, in any part.
+   *
+   * The search matches a number loosely (the corpus stores `205.192A`, and a
+   * range is stored as `3.18-3.19`), so the hold check is loose too: a
+   * section stored under another spelling, in another title, or inside a
+   * part scope is held all the same. A filter is NOT applied: the question
+   * is what the INDEX holds, not what this search was told to show.
+   *
+   * @param citation The section number, as the citation grammar writes it.
+   */
+  holdsSectionNumber(citation: string): boolean {
+    const escaped = citation.replace(/[\\%_]/g, (char) => `\\${char}`);
+    const row = this.stmt(
+      `SELECT 1 FROM sections
+        WHERE kind = 'section'
+          AND (citation = ? COLLATE NOCASE
+               OR citation LIKE ? ESCAPE '\\'
+               OR citation LIKE ? ESCAPE '\\')
+        LIMIT 1`,
+    ).get(citation, `${escaped} (part %`, `${escaped}-%.%`);
+    return row !== undefined;
+  }
+
+  /**
    * Every stored row carrying this citation, either kind, case-insensitive
    * — the read fallback for citation shapes the strict grammar does not
    * model (part-scoped disambiguation keys, free-form appendix names). The

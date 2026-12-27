@@ -1,4 +1,4 @@
-import { agencyReadProblem, normalizeTitledCitation } from '../core/citations.js';
+import { agencyReadProblem, datedReadTitle } from '../core/citations.js';
 import { ServiceError } from '../core/errors.js';
 import { historicalSection, type HistoricalSection } from '../core/historical.js';
 import { POINT_IN_TIME_NOTICE_SECTION } from '../core/point-in-time.js';
@@ -25,7 +25,7 @@ export async function runHistoricalCommand(
   citation: string,
   title?: number,
 ): Promise<HistoricalSection> {
-  const selected = title ?? normalizeTitledCitation(citation)?.title;
+  const selected = title ?? datedReadTitle(citation);
   if (selected === undefined) {
     throw new ServiceError(
       agencyReadProblem(citation) ?? 'include the title in the citation or pass --title',

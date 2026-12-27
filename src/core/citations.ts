@@ -32,12 +32,37 @@ function collapseWhitespace(value: string): string {
 }
 
 /**
+ * The citation grammar a reader uses.
+ *
+ * The DEFAULT grammar is the strict one the search and the section reads
+ * use: ONE hyphen group, and a paragraph designator of ONE letter. The dated
+ * reads (`historical`, `redline`) read eCFR's Title 48 with the EXTENDED
+ * grammar ({@link EXTENDED_GRAMMAR}): TWO hyphen groups (`215.404-71-1`)
+ * and a paragraph designator of TWO letters (`(aa)`).
+ *
+ * The search keeps the strict grammar. A citation it reads is a citation it
+ * pins, so a wider grammar there changes what a search returns.
+ */
+export interface CitationGrammar {
+  /** A section number may carry TWO hyphen groups (`215.404-71-1`). */
+  readonly twoHyphenGroups?: boolean;
+  /** A paragraph designator may be TWO letters (`(aa)`). */
+  readonly twoLetterParagraph?: boolean;
+}
+
+/** The extended Title 48 grammar the dated reads use. */
+export const EXTENDED_GRAMMAR: CitationGrammar = {
+  twoHyphenGroups: true,
+  twoLetterParagraph: true,
+};
+
+/**
  * The citation BODY: the provision a citation names, with no title prefix.
  *
  * One implementation, shared by both parsers below, so the two can never
  * disagree about what a citation body is.
  */
-function parseCitationBody(text: string): ParsedCitation | null {
+function parseCitationBody(text: string, grammar: CitationGrammar = {}): ParsedCitation | null {
   if (/^appendix\b/i.test(text)) return { kind: 'appendix', citation: text };
 
   // The dotted form matters: `displayCitation` emits `38 C.F.R. § 4.130`
@@ -47,9 +72,15 @@ function parseCitationBody(text: string): ParsedCitation | null {
   // P1-03). The optional dots are per letter and flat, so no ReDoS shape.
   const withoutSection = text.replace(/^§\s*/, '');
   const candidate = withoutSection.replace(/\.$/, '').trim();
-  const [base = '', suffix, ...extra] = candidate.split('-');
-  if (!SECTION_RE.test(base) || extra.length > 0) return null;
-  if (suffix !== undefined && !HYPHEN_SUFFIX_RE.test(suffix)) return null;
+  const [base = '', ...groups] = candidate.split('-');
+  if (!SECTION_RE.test(base)) return null;
+  // ONE hyphen group is the strict grammar. The extended grammar reads the
+  // TWO groups eCFR's own Title 48 names (37 sections, read from eCFR's
+  // structure on 2026-12-22, e.g. `215.404-71-1`, `215.407-5-70`). THREE
+  // groups name a RANGE of sections (`52.208-1-52.208-3`), which is not one
+  // provision, and a group that is not a number is not a group.
+  if (groups.length > (grammar.twoHyphenGroups === true ? 2 : 1)) return null;
+  if (groups.some((group) => !HYPHEN_SUFFIX_RE.test(group))) return null;
   return { kind: 'section', citation: candidate.toLowerCase() };
 }
 
@@ -67,14 +98,17 @@ function parseCitationBody(text: string): ParsedCitation | null {
  *
  * @returns `null` when the input is not a recognizable citation.
  */
-export function normalizeCitation(input: string): ParsedCitation | null {
+export function normalizeCitation(
+  input: string,
+  grammar: CitationGrammar = {},
+): ParsedCitation | null {
   const trimmed = collapseWhitespace(input);
   if (trimmed.length === 0 || trimmed.length > MAX_CITATION_LENGTH) return null;
   if (/^appendix\b/i.test(trimmed)) return { kind: 'appendix', citation: trimmed };
   const withoutTitle = trimmed
     .replace(/^38\s+c\.?f\.?r\.?\s*/i, '')
     .replace(/^c\.?f\.?r\.?\s*/i, '');
-  return parseCitationBody(withoutTitle);
+  return parseCitationBody(withoutTitle, grammar);
 }
 
 /**
@@ -102,19 +136,31 @@ export function normalizeCitation(input: string): ParsedCitation | null {
  * @returns `null` when the input names no title, or names one that is not
  *   a CFR title.
  */
-export function normalizeTitledCitation(input: string): TitledCitation | null {
+export function normalizeTitledCitation(
+  input: string,
+  grammar: CitationGrammar = {},
+): TitledCitation | null {
   const trimmed = collapseWhitespace(input);
   if (trimmed.length === 0 || trimmed.length > MAX_CITATION_LENGTH) return null;
   const match = /^(\d{1,2})\s+c\.?f\.?r\.?\.?\s*(.*)$/i.exec(trimmed);
   if (match === null) {
-    const agency = parseAgencyCitation(trimmed);
+    const agency = parseAgencyCitation(trimmed, grammar);
     return agency?.kind === 'section' ? agency : null;
   }
   const title = Number(match[1]);
   if (!Number.isInteger(title) || title < MIN_TITLE || title > MAX_TITLE) return null;
-  const body = parseCitationBody(match[2] ?? '');
+  const body = parseCitationBody(match[2] ?? '', grammar);
   if (body === null) return null;
   return { kind: body.kind, citation: body.citation, title };
+}
+
+/**
+ * The title a dated read's citation names. The one place that decides it, for the
+ * service, the MCP tools and the commands: the dated reads take the extended grammar
+ * (`DFARS 215.404-71-1`), so their title is read with it too.
+ */
+export function datedReadTitle(citation: string): number | undefined {
+  return normalizeTitledCitation(citation, EXTENDED_GRAMMAR)?.title;
 }
 
 /**
@@ -169,10 +215,21 @@ const CLAUSE_WORD_RE = /^clause\s+/i;
 const TRAILING_QUALIFIER_RE =
   /\s*\((?:[a-z]|\d+|[ivxlcdm]+|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4})\)$/i;
 
-function stripTrailingQualifiers(text: string): string {
+/**
+ * The same rule with a paragraph designator of TWO letters: the CFR's own
+ * order runs `(a)`..`(z)` and then `(aa)`, `(bb)`, `(cc)` (1 CFR 21.11), so
+ * `(aa)` is a paragraph like `(a)`. A WORD in parentheses (`(note)`,
+ * `(see)`) stays prose.
+ */
+const TRAILING_QUALIFIER_TWO_LETTERS_RE =
+  /\s*\((?:[a-z]{1,2}|\d+|[ivxlcdm]+|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4})\)$/i;
+
+function stripTrailingQualifiers(text: string, grammar: CitationGrammar = {}): string {
+  const pattern =
+    grammar.twoLetterParagraph === true ? TRAILING_QUALIFIER_TWO_LETTERS_RE : TRAILING_QUALIFIER_RE;
   let stripped = text;
   for (;;) {
-    const next = stripped.replace(TRAILING_QUALIFIER_RE, '');
+    const next = stripped.replace(pattern, '');
     if (next === stripped) return stripped;
     stripped = next;
   }
@@ -238,12 +295,17 @@ export function agencyReadProblem(input: string): string | undefined {
  * provision it means. The name stands for a title, so it DECIDES the title;
  * the part it carries must fall in that title's range, or be reported.
  *
- * A body the strict grammar does not model (`215.404-71-1`) comes back
- * LOOSE: the caller reads it through the same lookup the `48 CFR` form uses.
+ * A body the grammar does not model comes back LOOSE: the caller reads
+ * it through the same lookup the `48 CFR` form uses. The strict grammar
+ * does not model a number with two hyphen groups (`215.404-71-1`); the
+ * extended grammar the dated reads use does.
  *
  * @returns The provision and its title, a loose body, a mismatch to REPORT, or `null`.
  */
-export function parseAgencyCitation(input: string): AgencyCitation | null {
+export function parseAgencyCitation(
+  input: string,
+  grammar: CitationGrammar = {},
+): AgencyCitation | null {
   const trimmed = collapseWhitespace(input);
   if (trimmed.length === 0 || trimmed.length > MAX_CITATION_LENGTH) return null;
   const match = AGENCY_PREFIX_RE.exec(trimmed);
@@ -251,8 +313,8 @@ export function parseAgencyCitation(input: string): AgencyCitation | null {
   const name = (match[1] ?? '').toUpperCase();
   const range = AGENCY_RANGES.get(name);
   if (range === undefined) return null;
-  const stripped = stripTrailingQualifiers((match[2] ?? '').replace(CLAUSE_WORD_RE, ''));
-  const body = parseCitationBody(stripped);
+  const stripped = stripTrailingQualifiers((match[2] ?? '').replace(CLAUSE_WORD_RE, ''), grammar);
+  const body = parseCitationBody(stripped, grammar);
   // An appendix name is not a section number: the loose lookup is for sections.
   if (body !== null && body.kind !== 'section') return null;
   // The part the name claims: the leading digits are the part; a bare fragment claims none.
@@ -262,6 +324,66 @@ export function parseAgencyCitation(input: string): AgencyCitation | null {
   if (citation.includes('.') && message !== undefined) return { kind: 'mismatch', message };
   if (body === null) return { kind: 'loose', body: stripped, title: range.title };
   return { kind: 'section', citation: body.citation, title: range.title };
+}
+
+/**
+ * A paragraph designator the CFR itself uses: ONE letter (`a`), a DOUBLED
+ * letter (`aa`, 1 CFR 21.11), digits (`1`) or a roman numeral (`iv`). A
+ * WORD in parentheses (`note`, `is`, `or`) is prose, and prose is not a
+ * clause name.
+ */
+function isParagraphDesignator(text: string): boolean {
+  if (/^[a-z]$/i.test(text)) return true;
+  if (/^\d+$/.test(text)) return true;
+  if (/^[ivxlcdm]+$/.test(text)) return true;
+  // The CFR's own order runs `(a)`..`(z)` and then `(aa)`, `(bb)`, `(cc)`:
+  // a two-letter designator is a DOUBLED letter.
+  return /^[a-z]{2}$/i.test(text) && text[0]?.toLowerCase() === text[1]?.toLowerCase();
+}
+
+/**
+ * The FAR or DFARS clause the WHOLE query names, when the query IS one.
+ *
+ * The name must be WRITTEN (`FAR 52.204-21`, `DFARS 252.204-7012`,
+ * `DFARS clause 252.204-7012`) and the query must be nothing else: a bare
+ * number, an appendix name, another agency's name and a `48 CFR …` form
+ * name no clause, and neither does a query with words around the name
+ * (`FAR 52.204-21 safeguarding`).
+ *
+ * The trailing paragraph is a designator the CFR itself uses. A date
+ * (`(NOV 2024)`) is not one: the query then is not the clause name.
+ *
+ * @returns The section number the name carries, or `null` when the query
+ *   names no FAR or DFARS clause.
+ */
+export function agencyClauseNumber(query: string): string | null {
+  // The wrapping a typist puts around a name (a trailing comma, full stop
+  // or semicolon) says nothing about the provision.
+  const trimmed = collapseWhitespace(query)
+    .replace(/[,.;]+$/, '')
+    .trim();
+  if (trimmed.length === 0 || trimmed.length > MAX_CITATION_LENGTH) return null;
+  const match = /^(FAR|DFARS)\s+(.*)$/i.exec(trimmed);
+  if (match === null) return null;
+  const name = (match[1] ?? '').toUpperCase();
+  const range = AGENCY_RANGES.get(name);
+  if (range === undefined) return null;
+  const rest = (match[2] ?? '').replace(CLAUSE_WORD_RE, '').replace(/^§\s*/, '').trim();
+  let body = rest;
+  for (;;) {
+    const paragraph = /\s*\(([^()]*)\)$/.exec(body);
+    if (paragraph === null) break;
+    if (!isParagraphDesignator(paragraph[1] ?? '')) return null;
+    body = body.slice(0, paragraph.index).trim();
+  }
+  const parsed = parseCitationBody(body, EXTENDED_GRAMMAR);
+  if (parsed === null || parsed.kind !== 'section') return null;
+  // The name must cover the part the number carries: `FAR 252.204-7012`
+  // names a part FAR does not hold, and that is a disagreement to report,
+  // not a clause to look for.
+  const part = Number.parseInt(parsed.citation, 10);
+  if (part < range.firstPart || part > range.lastPart) return null;
+  return parsed.citation;
 }
 
 /**

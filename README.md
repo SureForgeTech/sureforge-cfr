@@ -699,7 +699,9 @@ readers of the same date share one upstream fetch. When eCFR does not
 answer, those three say so instead of failing with a generic error, and the
 HTTP API answers `504 upstream_unreachable`. That normally takes under 25
 seconds, but only four documents are fetched at a time, so a request that has
-to wait its turn on a busy server takes longer. Search and section
+to wait its turn on a busy server takes longer; a dated read that joins a
+download already under way waits for that download, not for its own 15
+seconds. Search and section
 responses carry a freshness envelope (`indexStale` + a `notice` when the local
 index has aged out) so a client can never unknowingly quote a lapsed version.
 

@@ -1,4 +1,4 @@
-import { agencyReadProblem, normalizeTitledCitation } from '../core/citations.js';
+import { agencyReadProblem, datedReadTitle } from '../core/citations.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection, type SectionRedline } from '../core/redline.js';
 import type { Logger } from '../logger.js';
@@ -26,7 +26,7 @@ export async function runRedlineCommand(
   citation: string,
   title?: number,
 ): Promise<SectionRedline> {
-  const selected = title ?? normalizeTitledCitation(citation)?.title;
+  const selected = title ?? datedReadTitle(citation);
   if (selected === undefined) {
     throw new ServiceError(
       agencyReadProblem(citation) ?? 'include the title in the citation or pass --title',

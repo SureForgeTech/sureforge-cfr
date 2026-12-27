@@ -1,4 +1,4 @@
-import { normalizeCitation, normalizeTitledCitation } from './citations.js';
+import { EXTENDED_GRAMMAR, normalizeCitation, normalizeTitledCitation } from './citations.js';
 import { UpstreamFormatError } from './errors.js';
 import type { EcfrApi } from './ecfr.js';
 import { HttpError } from './http-client.js';
@@ -214,9 +214,10 @@ function assertRendererCitation(
 ): { citation: string; kind: 'section' | 'appendix'; title?: number } {
   const named =
     typeof metadata.citation === 'string'
-      ? (normalizeTitledCitation(metadata.citation) ?? normalizeCitation(metadata.citation))
+      ? (normalizeTitledCitation(metadata.citation, EXTENDED_GRAMMAR) ??
+        normalizeCitation(metadata.citation, EXTENDED_GRAMMAR))
       : null;
-  const wanted = normalizeCitation(expected);
+  const wanted = normalizeCitation(expected, EXTENDED_GRAMMAR);
   if (
     named === null ||
     wanted === null ||
