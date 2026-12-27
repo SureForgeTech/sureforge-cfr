@@ -29,7 +29,7 @@ function openFile<T>(filePath: string, step: () => T): T {
     const code = (error as NodeJS.ErrnoException).code ?? 'unknown error';
     const denied = code === 'EACCES' || code === 'EPERM';
     const reason = denied ? 'you do not have permission to read it' : code;
-    throw new ServiceError(`cannot read ${filePath}: ${reason}`, 'invalid_input');
+    throw new ServiceError(visible(`cannot read ${filePath}: ${reason}`), 'invalid_input');
   }
 }
 
@@ -48,11 +48,11 @@ function decode(bytes: Buffer): string {
 function readListFile(filePath: string): string {
   const stat = openFile(filePath, () => statSync(filePath, { throwIfNoEntry: false }));
   if (stat === undefined || !stat.isFile()) {
-    throw new ServiceError(`${filePath} is not a file`, 'invalid_input');
+    throw new ServiceError(visible(`${filePath} is not a file`), 'invalid_input');
   }
   if (stat.size > MAX_FILE_BYTES) {
     throw new ServiceError(
-      `${filePath} is over 5 MB — save only the clause list to a file`,
+      visible(`${filePath} is over 5 MB — save only the clause list to a file`),
       'invalid_input',
     );
   }
@@ -60,8 +60,10 @@ function readListFile(filePath: string): string {
   // A PDF announces itself; Word, Excel and other binary files hold NUL characters.
   if (text.startsWith('%PDF-') || text.includes('\0')) {
     throw new ServiceError(
-      `${filePath} is not a text file — PDF and Word files are not supported, ` +
-        'so save the clause list as text, Markdown or CSV',
+      visible(
+        `${filePath} is not a text file — PDF and Word files are not supported, ` +
+          'so save the clause list as text, Markdown or CSV',
+      ),
       'invalid_input',
     );
   }
@@ -87,7 +89,7 @@ export function runClausesCommand(config: AppConfig, filePath: string): ClauseRe
       EXIT.INDEX_UNAVAILABLE,
     );
   // Opening creates a missing file, so the check comes first (as in `diff`).
-  if (!existsSync(config.indexPath)) throw missing(`no index at ${config.indexPath}`);
+  if (!existsSync(config.indexPath)) throw missing(visible(`no index at ${config.indexPath}`));
   const store = Store.open(config.indexPath);
   try {
     if (!store.holdsTitle(CLAUSE_TITLE)) {
@@ -100,7 +102,7 @@ export function runClausesCommand(config: AppConfig, filePath: string): ClauseRe
         : parseClauseText(text, index);
     if (listed.clauses.length === 0) {
       throw new ServiceError(
-        `no clause number such as 52.204-21 or 252.204-7012 found in ${filePath}`,
+        visible(`no clause number such as 52.204-21 or 252.204-7012 found in ${filePath}`),
         'invalid_input',
       );
     }
@@ -140,6 +142,9 @@ const MAX_LINES_SHOWN = 100;
  * must not be able to write on the terminal: the escape, the carriage return
  * and the bidirectional override are shown, not obeyed. The JSON report
  * escapes them already, and the CSV report writes them as the file holds them.
+ *
+ * The name of the file and the error texts that name it go through this as
+ * well: a name that carries an escape must not write on the terminal either.
  */
 function visible(text: string): string {
   let out = '';
@@ -228,7 +233,7 @@ function tableRow(row: ClauseRow): string[] {
   ];
   if (row.listedTitle !== null && row.listedTitle !== row.indexedTitle) {
     lines.push(`    listed title: ${visible(row.listedTitle)}`);
-    if (row.indexedTitle !== null) lines.push(`    indexed title: ${row.indexedTitle}`);
+    if (row.indexedTitle !== null) lines.push(`    indexed title: ${visible(row.indexedTitle)}`);
   }
   if (row.listedDate !== null && row.listedDate !== row.indexedDate) {
     lines.push(`    listed date: ${row.listedDate}`);

@@ -441,7 +441,8 @@ Two layouts can be read, and only these:
 
 - a **clause line**: the whole line must be, from the first character to the last: optional spaces;
   optionally ONE list mark (`-`, `*`, or digits with `.` or `)`); optionally `FAR` or `DFARS` when it
-  fits the number; the number; spaces; the title; spaces; the date in brackets; optional spaces. The title
+  fits the number; the number; spaces; the title; spaces; the date in brackets; optional spaces. The
+  part of the number may run to four digits, so a supplement of the FAR is read too (`5352.204-9000`). The title
   is compared with the index's title as plain strings — the letter case and the runs of spaces do not
   matter, and one optional final full stop is allowed — and the date as a month and a year. A line with
   more than one clause number goes to a person.
@@ -449,7 +450,12 @@ Two layouts can be read, and only these:
   title, date and their close spellings — and the header must name all three. Each cell must hold its own
   kind and nothing else: the number cell the number, the title cell a title, the date cell a date, in
   brackets or out of them. Any other column, an extra cell, a missing header, or a cell that holds
-  anything else sends every row of that table to a person.
+  anything else sends every row of that table to a person. A header belongs to one table: a blank line, a
+  line that is not a table row, or another header line ends a Markdown table, and the table that follows
+  needs a header of its own. A CSV file is the same: a header line further down it is the header of the
+  table that follows it. A header that names the same column twice — two titles, two dates, two numbers —
+  sends every row of that table to a person. A row is compared only when every cell of it was compared: a
+  cell the reader did not compare sends the row to a person.
 
 An alternate (`Alternate I (NOV 2021)`) in a line, or in the line behind it, makes that line a line for a
 person, with the note that an alternate is named: the listed date may be the alternate's date, and not the
@@ -477,8 +483,9 @@ spreadsheet does not run it as a formula. The JSON report is exact: nothing is a
 line.
 
 Text that comes from the list file is shown in the table with its control characters made visible
-(`\x1b`, `\r`, `\u202e`), so that a list cannot write on the terminal. The JSON report escapes them,
-and the CSV report writes the text as the file holds it.
+(`\x1b`, `\r`, `\u202e`), so that a list cannot write on the terminal. The name of the file and the
+error texts that name it are shown the same way, and so is the heading the index holds. The JSON report
+escapes them, and the CSV report writes the text as the file holds it.
 
 Every report carries the index date, and the JSON and the CSV report never cut a list short (a file
 over 5 MB is refused); the table shows the first 100 lines that were not read and says how many it did not

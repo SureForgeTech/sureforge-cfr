@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseClauseCsv, parseClauseText } from '../src/core/clause-list.js';
+import { parseClauseCsv, parseClauseText, type ClauseIndex } from '../src/core/clause-list.js';
 import { index } from './clause-fixture.js';
 
 /**
@@ -428,5 +428,176 @@ describe('a long line', () => {
   ])('is read in time when it holds only %s', (_name, line) => {
     expect(line.length).toBeGreaterThanOrEqual(100_000);
     expect(readTime(line)).toBeLessThan(5_000);
+  });
+});
+
+describe('a header that names the same column twice', () => {
+  it.each([
+    [
+      'two titles',
+      `| Clause | Title | Title | Date |\n| ${CLAUSE} | DELETED | ${TITLE_TEXT} | NOV 2021 |`,
+    ],
+    [
+      'two dates',
+      `| Clause | Title | Date | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | TBD | NOV 2021 |`,
+    ],
+    [
+      'two numbers',
+      `| Clause | Clause | Title | Date |\n| ${CLAUSE} | ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
+    ],
+  ])('gives a person every row of the table when there are %s', (_name, table) => {
+    const { clauses } = read(table);
+    expect(clauses.length).toBeGreaterThan(0);
+    for (const clause of clauses) expect(clause.status).toBe(PERSON);
+  });
+
+  it('gives a person every row of a CSV file whose header names a column twice', () => {
+    const { clauses } = readCsv(
+      `Clause,Title,Title,Date\n${CLAUSE},DELETED,${TITLE_TEXT},NOV 2021`,
+    );
+    expect(clauses.length).toBeGreaterThan(0);
+    for (const clause of clauses) expect(clause.status).toBe(PERSON);
+  });
+});
+
+describe('a header belongs to one table', () => {
+  const other = '| Clause | Local change | Date |';
+
+  it('gives a person every row of a second table with another header', () => {
+    const list = [
+      '| Clause | Title | Date |',
+      '| --- | --- | --- |',
+      `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
+      '',
+      other,
+      '| --- | --- | --- |',
+      `| ${CLAUSE} | Another Title | NOV 2021 |`,
+    ].join('\n');
+    const { clauses } = read(list);
+    // The first table keeps its own header.
+    expect(clauses[0]?.status).toBe(SAME);
+    // The second table has a header of its own, and the reader does not know it.
+    expect(clauses[1]?.status).toBe(PERSON);
+    expect(clauses[1]?.note).toContain('no header row');
+  });
+
+  it('gives a person every row of a table that stands right after another one', () => {
+    const list = [
+      '| Clause | Title | Date |',
+      '| --- | --- | --- |',
+      `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
+      other,
+      `| ${CLAUSE} | Another Title | NOV 2021 |`,
+    ].join('\n');
+    const { clauses } = read(list);
+    expect(clauses[0]?.status).toBe(SAME);
+    expect(clauses[1]?.status).toBe(PERSON);
+    expect(clauses[1]?.note).toContain('no header row');
+  });
+
+  it('gives a person every row of a table that has no header of its own', () => {
+    const list = [
+      '| Clause | Title | Date |',
+      `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
+      '',
+      `| ${CLAUSE} | Another Title | NOV 2021 |`,
+    ].join('\n');
+    const { clauses } = read(list);
+    // The header of the first table does not reach into the second one.
+    expect(clauses[0]?.status).toBe(SAME);
+    expect(clauses[1]?.status).toBe(PERSON);
+    expect(clauses[1]?.note).toContain('no header row');
+  });
+
+  it('gives every table of a file its own header', () => {
+    const list = [
+      '| Clause | Title | Date |',
+      `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
+      '| Clause | Title | Date |',
+      `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
+    ].join('\n');
+    const { clauses } = read(list);
+    expect(clauses.map((c) => c.status)).toEqual([SAME, SAME]);
+  });
+
+  it('gives a person every row of a CSV file under a second header line', () => {
+    const csv = [
+      'Clause,Title,Date',
+      `${CLAUSE},${TITLE_TEXT},NOV 2021`,
+      'Clause,Local change,Date',
+      `${CLAUSE},Another Title,NOV 2021`,
+    ].join('\r\n');
+    const { clauses } = readCsv(csv);
+    expect(clauses[0]?.status).toBe(SAME);
+    expect(clauses[1]?.status).toBe(PERSON);
+    expect(clauses[1]?.note).toContain('no header row');
+  });
+
+  it('gives every table of a CSV file its own header', () => {
+    const csv = [
+      'Clause,Title,Date',
+      `${CLAUSE},${TITLE_TEXT},NOV 2021`,
+      'Clause,Title,Date',
+      `${CLAUSE},${TITLE_TEXT},NOV 2021`,
+    ].join('\r\n');
+    const { clauses } = readCsv(csv);
+    expect(clauses.map((c) => c.status)).toEqual([SAME, SAME]);
+  });
+});
+
+describe('a row the reader may not judge under one column', () => {
+  it.each([
+    ['a cell more than the header names', `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | extra |`],
+    ['a cell more, and it holds nothing', `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |  |`],
+    ['a cell less than the header names', `| ${CLAUSE} | ${TITLE_TEXT} |  |`],
+    ['cells in the wrong columns', `| ${TITLE_TEXT} | ${CLAUSE} | NOV 2021 |`],
+    ['a cell with an escaped pipe', `| ${CLAUSE} | A \\| B | NOV 2021 |`],
+  ])('gives a person the row when there is %s', (_name, row) => {
+    const { clauses } = read(`| Clause | Title | Date |\n${row}`);
+    expect(clauses).toHaveLength(1);
+    expect(clauses[0]?.status).toBe(PERSON);
+  });
+
+  it('reads the columns in the order the header gives them', () => {
+    expect(statuses(`| Title | Clause | Date |\n| ${TITLE_TEXT} | ${CLAUSE} | NOV 2021 |`)).toEqual(
+      [SAME],
+    );
+  });
+});
+
+describe('a quoted cell of a CSV file', () => {
+  it('holds a comma and a line break, and the row is still read', () => {
+    const comma = readCsv(`Clause,Title,Date\r\n${CLAUSE},"Example, Title",NOV 2021`);
+    expect(comma.clauses[0]?.status).toBe(TITLE);
+    expect(comma.clauses[0]?.listedTitle).toBe('Example, Title');
+    const broken = readCsv(`Clause,Title,Date\r\n${CLAUSE},"Example\r\nTitle",NOV 2021`);
+    expect(broken.clauses[0]?.status).toBe(TITLE);
+    expect(broken.clauses[0]?.listedTitle).toBe('Example\r\nTitle');
+  });
+});
+
+describe('a supplement that names a part of four digits', () => {
+  const number = '5352.204-9000';
+  const title = 'Example Supplement Title';
+  const supplement: ClauseIndex = {
+    record: (asked: string) =>
+      asked === number ? { number, title, date: { month: 11, year: 2021 } } : null,
+  };
+
+  it('is read in a plain line', () => {
+    const { clauses } = parseClauseText(`${number} ${title} (NOV 2021)`, supplement);
+    expect(clauses).toHaveLength(1);
+    expect(clauses[0]?.status).toBe(SAME);
+    expect(clauses[0]?.number).toBe(number);
+  });
+
+  it('is read in a cell of a number column', () => {
+    const { clauses } = parseClauseText(
+      `| Clause | Title | Date |\n| ${number} | ${title} | NOV 2021 |`,
+      supplement,
+    );
+    expect(clauses).toHaveLength(1);
+    expect(clauses[0]?.status).toBe(SAME);
+    expect(clauses[0]?.number).toBe(number);
   });
 });

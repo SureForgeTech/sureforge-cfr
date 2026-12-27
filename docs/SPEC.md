@@ -93,7 +93,8 @@ checks the clause list of a solicitation (text, Markdown or CSV by its `.csv` na
 Word are refused) against Title 48 in the local index. It never syncs or refreshes, so it
 makes no network request; the report carries the index date. A clause number is any
 `52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …), `752.70nn` or
-`970.52nn-n`; spaces inside one are read through, and what only
+`970.52nn-n`; the part of the number may run to four digits, so `5352.204-9000` is read
+in a plain line and in a cell of a number column; spaces inside one are read through, and what only
 looks like one is reported as unreadable.
 
 **Nothing is ever removed from a line.** A line is split into its parts by fixed patterns,
@@ -137,6 +138,19 @@ date, in brackets or out of them. Any other column, an extra cell, a missing hea
 anything else sends every row of that table to a person, with the row as it was written. A row whose cells
 are read is compared with the index in the same words as a plain line.
 
+**A header belongs to ONE table.** A blank line, a line that is not a table row, or another header line
+ends a Markdown table: the table that follows has a header of its own, and a table with no header of its
+own is not read, so every row of it goes to a person. A CSV file is one table in the same way, and a
+header line further down it is the header of the table that follows it.
+
+A header that names the same column twice — two titles, two dates, two numbers — is a header the reader
+cannot read: every row of that table goes to a person.
+
+**A row is compared only when every cell of it was compared.** The reader compares one cell for each
+column the header names, and the row must hold nothing else: a cell the reader did not compare — a cell
+more or less than the header names, or a column the header names twice — sends the row to a person. No
+cell of a row is ever judged under a column it does not belong to, and no cell is ever left out.
+
 The reader does not look for words that signal trouble, and it knows one short list:
 
 - **the column headers** — `number`, `no`, `clause`, `clause no`, `clause number`, `provision`,
@@ -161,7 +175,8 @@ A cell of the CSV report that begins with `-`, `=`, `+` or `@` gets a leading ap
 spreadsheet does not run it as a formula; the JSON report is exact and adds nothing to the text. Text that
 comes from the list file is shown in the table with its control characters made visible (`\x1b`, `\r`,
 `\u202e`), so that a list cannot write on the terminal; the JSON report escapes them and the CSV report
-writes the text as the file holds it.
+writes the text as the file holds it. The name of the file and the error texts that name it are shown
+the same way, and so is the heading the index holds.
 
 A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
 a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline

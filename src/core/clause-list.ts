@@ -164,6 +164,10 @@ interface Row {
   readonly table: boolean;
   /** The row as it was written, for quoting it back. */
   readonly text: string;
+  /** The columns of the table the row stands in, or null when it has no header. */
+  readonly header: readonly HeaderRole[] | null;
+  /** True when the row is the header row of its table. */
+  readonly isHeader: boolean;
 }
 
 /** The cells of a row, by the column they are in. */
@@ -171,6 +175,22 @@ interface RowCells {
   readonly number: { readonly regulation: string; readonly number: string };
   readonly title: string;
   readonly date: ClauseDate;
+  /** The cells of the row that were compared with the index, by their place in it. */
+  readonly compared: readonly number[];
+}
+
+/**
+ * Every cell of the row must be one of the cells that were compared.
+ *
+ * The reader compares one cell for each column the header names, and the row
+ * must hold nothing else: a cell the reader did not compare is a part of the
+ * row that was not read, and the row goes to a person. A header that names
+ * the same column twice is a header the reader cannot read, and every row of
+ * that table goes to a person.
+ */
+function everyCellCompared(row: Row, cells: RowCells): boolean {
+  if (cells.compared.length !== row.cells.length) return false;
+  return row.cells.every((cell, at) => cell.trim() === '' || cells.compared.includes(at));
 }
 
 /**
@@ -181,10 +201,6 @@ interface RowCells {
 class ListReader {
   private readonly clauses: ListedClause[] = [];
   private readonly notRead: UnreadLine[] = [];
-  /** The columns of the table, when its first row names them. */
-  private header: readonly HeaderRole[] | null = null;
-  /** True once the first row of the table has been seen. */
-  private headerSeen = false;
 
   constructor(private readonly index: ClauseIndex) {}
 
@@ -239,15 +255,10 @@ class ListReader {
 
   /** A row of a table. */
   private readRow(row: Row, next: Row | undefined): void {
-    if (!this.headerSeen) {
-      this.headerSeen = true;
-      const header = readHeader(row.cells);
-      if (header !== null) {
-        this.header = header;
-        // The header row names no clause: it is a line that was not read.
-        this.notRead.push({ line: row.line, text: row.text });
-        return;
-      }
+    if (row.isHeader && row.header !== null) {
+      // The header row names the columns; it is a heading, not a clause.
+      this.notRead.push({ line: row.line, text: row.text });
+      return;
     }
     const found = findNumbers(row.cells.join(' '));
     if (found.length === 0) {
@@ -264,7 +275,7 @@ class ListReader {
       return;
     }
     const alternate = alternateNamed(row.text, next);
-    if (this.header === null) {
+    if (row.header === null) {
       this.person(row, number.number, NO_HEADER, true, alternate);
       return;
     }
@@ -290,21 +301,40 @@ class ListReader {
       this.person(row, number, ALTERNATE, true, alternate);
       return;
     }
+    // The row is compared only when every cell of it was compared.
+    if (!everyCellCompared(row, cells)) {
+      this.person(row, number, CELL_MISMATCH, true, alternate);
+      return;
+    }
     this.compare(row, number, '', cells.number.regulation, cells.title, cells.date);
   }
 
   /** The cells of the row, read as the columns the header names. */
   private cellsOf(row: Row): RowCells | null {
-    const header = this.header;
-    if (header === null || row.cells.length !== header.length) return null;
+    const header = row.header;
+    if (header === null) return null;
     let numberCell: string | null = null;
     let titleCell: string | null = null;
     let dateCell: string | null = null;
+    /** The place of every cell that was compared. */
+    let numberAt = -1;
+    let titleAt = -1;
+    let dateAt = -1;
     for (const [at, cell] of row.cells.entries()) {
+      // A cell the header does not name is not compared: the check at the end
+      // of the comparison sends the row to a person.
+      if (at >= header.length) continue;
       const role = header[at];
-      if (role === 'number') numberCell = cell;
-      else if (role === 'title') titleCell = cell;
-      else dateCell = cell;
+      if (role === 'number') {
+        numberCell = cell;
+        numberAt = at;
+      } else if (role === 'title') {
+        titleCell = cell;
+        titleAt = at;
+      } else {
+        dateCell = cell;
+        dateAt = at;
+      }
     }
     if (numberCell === null || titleCell === null || dateCell === null) return null;
     const number = readNumberCell(numberCell);
@@ -313,7 +343,7 @@ class ListReader {
     if (title === '') return null;
     const date = readDateCell(dateCell);
     if (date === null) return null;
-    return { number, title, date };
+    return { number, title, date, compared: [numberAt, titleAt, dateAt].filter((at) => at >= 0) };
   }
 
   /** The clause against the one the index holds. */
@@ -436,19 +466,56 @@ function markdownCells(line: string): readonly string[] {
   return cells;
 }
 
+/**
+ * A header row names the columns: its first cell is a column name the reader
+ * knows. A row that does not name a column is a row of data.
+ */
+function isHeaderRow(row: Row): boolean {
+  const first = row.cells[0];
+  return first !== undefined && headerRole(first) !== null;
+}
+
+/**
+ * Give every row of the list the header of the table it stands in.
+ *
+ * A header belongs to ONE table. The rows that follow a header row stand in
+ * that table, until the next header row; a line that is not a table row ends
+ * the table, so the next header row is the header of the next table. A CSV
+ * file is one table, and a header line further down it is the header of the
+ * table that follows it.
+ */
+function withHeaders(rows: readonly Row[]): readonly Row[] {
+  let header: readonly HeaderRole[] | null = null;
+  return rows.map((row) => {
+    if (!row.table) {
+      header = null;
+      return { ...row, header: null, isHeader: false };
+    }
+    if (isHeaderRow(row)) {
+      header = readHeader(row.cells);
+      return { ...row, header, isHeader: true };
+    }
+    return { ...row, header, isHeader: false };
+  });
+}
+
 /** Read plain text or Markdown: one entry a line, or one a table row. */
 export function parseClauseText(text: string, index: ClauseIndex): ClauseList {
   const lines = text.split(/\r\n|\r|\n/);
   return readRows(
-    lines.map((line, at): Row => {
-      const table = line.indexOf('|') !== line.lastIndexOf('|');
-      return {
-        line: at + 1,
-        cells: table ? markdownCells(line) : [line.trim()],
-        table,
-        text: line,
-      };
-    }),
+    withHeaders(
+      lines.map((line, at): Row => {
+        const table = line.indexOf('|') !== line.lastIndexOf('|');
+        return {
+          line: at + 1,
+          cells: table ? markdownCells(line) : [line.trim()],
+          table,
+          text: line,
+          header: null,
+          isHeader: false,
+        };
+      }),
+    ),
     index,
   );
 }
@@ -456,12 +523,16 @@ export function parseClauseText(text: string, index: ClauseIndex): ClauseList {
 /** Read CSV, with or without a header row. `line` is the row number, the header included. */
 export function parseClauseCsv(text: string, index: ClauseIndex): ClauseList {
   return readRows(
-    splitCsvRows(text).map((row, at): Row => ({
-      line: at + 1,
-      cells: row.cells.map((cell) => cell.trim()),
-      table: true,
-      text: row.text,
-    })),
+    withHeaders(
+      splitCsvRows(text).map((row, at): Row => ({
+        line: at + 1,
+        cells: row.cells.map((cell) => cell.trim()),
+        table: true,
+        text: row.text,
+        header: null,
+        isHeader: false,
+      })),
+    ),
     index,
   );
 }

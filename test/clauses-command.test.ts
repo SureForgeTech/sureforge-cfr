@@ -3,7 +3,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
-import { commandUsage, main, parseArgs } from '../src/cli.js';
+import { USAGE, commandUsage, main, parseArgs } from '../src/cli.js';
 import { splitCsv } from '../src/core/csv.js';
 import { EXIT } from '../src/exit-codes.js';
 import { createTestLogger, makeSection, openTempStore } from './helpers.js';
@@ -32,12 +32,27 @@ temp.store.setMeta('title.48.issue_date', '2026-12-01');
 temp.store.setMeta('title.48.synced_at', '2020-01-01T00:00:00.000Z');
 const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-clauses-'));
 
+// An index whose own heading carries an escape: it reaches the terminal only
+// through the report, and it must be shown as text.
+const hostile = openTempStore({
+  sections: [
+    clause(
+      '52.204-21',
+      'Basic Safeguarding\u001b[31mRED\u001b[0m of Contractor Information Systems.',
+      'NOV 2021',
+    ),
+  ],
+});
+hostile.store.setMeta('title.48.issue_date', '2026-12-01');
+hostile.store.setMeta('title.48.synced_at', '2020-01-01T00:00:00.000Z');
+
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 afterAll(() => {
   temp.cleanup();
+  hostile.cleanup();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -283,8 +298,36 @@ describe('cfr-free clauses', () => {
     expect(err).toContain('no clause number such as');
   });
 
+  it('shows a file name that carries an escape as text, and never as an escape', async () => {
+    const esc = '\u001b';
+    const file = listFile(`esc${esc}[2Jname.txt`, 'nothing here');
+    const { code, err } = await run([file]);
+    expect(code).toBe(EXIT.USAGE);
+    expect(err).toContain('no clause number such as');
+    // The name of the file is shown as text, not obeyed.
+    expect(err).not.toContain(esc);
+    expect(err).toContain('\\x1b[2J');
+  });
+
+  it('shows the indexed title with its control characters as text', async () => {
+    const esc = '\u001b';
+    const { out } = await run(
+      [
+        listFile(
+          'indexed.txt',
+          '52.204-21 Basic Safeguarding of Contractor Information Systems (NOV 2021)',
+        ),
+      ],
+      hostile.indexPath,
+    );
+    expect(out).not.toContain(esc);
+    expect(out).toContain('\\x1b[31m');
+  });
+
   it('parses its arguments, and its help names what it does not read', () => {
     expect(parseArgs(['clauses', 'list.txt']).command).toBe('clauses');
     expect(commandUsage('clauses')).toContain('clauses');
+    // Every sentence of the help ends with a full stop.
+    expect(USAGE).toContain('The file stays on this computer.');
   });
 });

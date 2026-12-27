@@ -290,3 +290,143 @@ describe('one character away from the clause the index holds', () => {
     expect(checked).toBeGreaterThanOrEqual(1_000);
   });
 });
+
+/**
+ * The rows the reader may not judge as the clause the index holds.
+ *
+ * A header that names the same column twice, a cell in the wrong column, a
+ * cell more or less than the header names, a table that takes the header of
+ * another table, an escaped pipe, and a quoted cell of a CSV file with a
+ * comma and a line break in it. The rule is the same as the one above: a
+ * row may be called `same_as_index` only when it still is the clause the
+ * index holds.
+ */
+const MUST_NOT_MATCH = [
+  {
+    name: 'a header that names the title twice',
+    status: 'needs a person to look',
+    row: `| ${NUMBER} | DELETED | ${TITLE} | NOV 2021 |`,
+    list: (row: string) => `| Clause | Title | Title | Date |\n${row}`,
+    read: (list: string) => parseClauseText(list, index),
+    line: 2,
+    allowed: (row: string) => tableAllowed(row),
+  },
+  {
+    name: 'a header that names the date twice',
+    status: 'needs a person to look',
+    row: `| ${NUMBER} | ${TITLE} | TBD | NOV 2021 |`,
+    list: (row: string) => `| Clause | Title | Date | Date |\n${row}`,
+    read: (list: string) => parseClauseText(list, index),
+    line: 2,
+    allowed: (row: string) => tableAllowed(row),
+  },
+  {
+    name: 'cells in the wrong columns',
+    status: 'needs a person to look',
+    row: `| ${TITLE} | ${NUMBER} | NOV 2021 |`,
+    list: (row: string) => `| Clause | Title | Date |\n${row}`,
+    read: (list: string) => parseClauseText(list, index),
+    line: 2,
+    allowed: (row: string) => tableAllowed(row),
+  },
+  {
+    name: 'a cell more than the header names',
+    status: 'needs a person to look',
+    row: `| ${NUMBER} | ${TITLE} | NOV 2021 | extra |`,
+    list: (row: string) => `| Clause | Title | Date |\n${row}`,
+    read: (list: string) => parseClauseText(list, index),
+    line: 2,
+    allowed: (row: string) => tableAllowed(row),
+  },
+  {
+    name: 'a cell less than the header names',
+    status: 'needs a person to look',
+    row: `| ${NUMBER} | ${TITLE} |  |`,
+    list: (row: string) => `| Clause | Title | Date |\n${row}`,
+    read: (list: string) => parseClauseText(list, index),
+    line: 2,
+    allowed: (row: string) => tableAllowed(row),
+  },
+  {
+    name: 'a second table with another header',
+    status: 'needs a person to look',
+    row: `| 52.204-22 | Another Title | NOV 2021 |`,
+    list: (row: string) =>
+      `| Clause | Title | Date |\n| --- | --- | --- |\n| ${NUMBER} | ${TITLE} | NOV 2021 |\n\n` +
+      `| Clause | Local change | Date |\n| --- | --- | --- |\n${row}`,
+    read: (list: string) => parseClauseText(list, index),
+    line: 7,
+    allowed: (row: string) => tableAllowed(row),
+  },
+  {
+    name: 'a table that stands right after another one',
+    status: 'needs a person to look',
+    row: `| 52.204-22 | Another Title | NOV 2021 |`,
+    list: (row: string) =>
+      `| Clause | Title | Date |\n| --- | --- | --- |\n| ${NUMBER} | ${TITLE} | NOV 2021 |\n` +
+      `| Clause | Local change | Date |\n${row}`,
+    read: (list: string) => parseClauseText(list, index),
+    line: 5,
+    allowed: (row: string) => tableAllowed(row),
+  },
+  {
+    name: 'a cell with an escaped pipe',
+    status: 'needs a person to look',
+    row: `| ${NUMBER} | A \\| B | NOV 2021 |`,
+    list: (row: string) => `| Clause | Title | Date |\n${row}`,
+    read: (list: string) => parseClauseText(list, index),
+    line: 2,
+    allowed: (row: string) => tableAllowed(row),
+  },
+  {
+    name: 'a CSV cell with a comma in it',
+    status: 'title differs',
+    row: `${NUMBER},"Example, Title",NOV 2021`,
+    list: (row: string) => `Clause,Title,Date\n${row}`,
+    read: (list: string) => parseClauseCsv(list, index),
+    line: 2,
+    allowed: (row: string) => csvAllowed(row),
+  },
+  {
+    name: 'a CSV cell with a line break in it',
+    status: 'title differs',
+    row: `${NUMBER},"Example\nTitle",NOV 2021`,
+    list: (row: string) => `Clause,Title,Date\n${row}`,
+    read: (list: string) => parseClauseCsv(list, index),
+    line: 2,
+    allowed: (row: string) => csvAllowed(row),
+  },
+] as const;
+
+describe('a row the reader may not judge as the clause the index holds', () => {
+  for (const layout of MUST_NOT_MATCH) {
+    it(`does not call ${layout.name} the clause the index holds`, () => {
+      const { clauses } = layout.read(layout.list(layout.row));
+      const clause = clauses.find((c) => c.line === layout.line);
+      expect(clause?.status).toBe(layout.status);
+    });
+  }
+
+  it('never calls a changed such row the same as the index', () => {
+    const next = random(20261227);
+    let cases = 0;
+    for (const layout of MUST_NOT_MATCH) {
+      for (let at = 0; at <= layout.row.length; at += 1) {
+        for (let kind = 0; kind < 3; kind += 1) {
+          for (let pick = 0; pick < 30; pick += 1) {
+            const payload = PAYLOADS[Math.floor(next() * PAYLOADS.length)] ?? 'x';
+            const changed = mutate(layout.row, kind, at, payload);
+            if (changed === layout.row) continue;
+            cases += 1;
+            const { clauses } = layout.read(layout.list(changed));
+            const clause = clauses.find((c) => c.line === layout.line);
+            if (clause?.status === 'same_as_index') {
+              expect(layout.allowed(changed)).toBe(true);
+            }
+          }
+        }
+      }
+    }
+    expect(cases).toBeGreaterThanOrEqual(1_000);
+  });
+});

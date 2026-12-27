@@ -54,11 +54,14 @@ const MARK_RE = /^ *([-*]|\d{1,3}[.)]) +/;
 /** The name of the regulation at the head of a line. */
 const REGULATION_RE = /^(FAR|DFARS) +/i;
 
-/** The number and the title of a line, with the spaces between them. */
-const NUMBER_TITLE_RE = /^ *(\d{1,3}\.\d{2,4}(?:-\d{1,5}|)) +([^\t]+)$/;
+/**
+ * The number and the title of a line, with the spaces between them. The part
+ * runs to four digits: a supplement of the FAR may name its part 5352.
+ */
+const NUMBER_TITLE_RE = /^ *(\d{1,4}\.\d{2,4}(?:-\d{1,5}|)) +([^\t]+)$/;
 
 /** A cell of a number column: the number, and the name of the regulation. */
-const NUMBER_CELL_RE = /^ *(FAR |DFARS )?(\d{1,3}\.\d{2,4}(?:-\d{1,5}|)) *$/i;
+const NUMBER_CELL_RE = /^ *(FAR |DFARS )?(\d{1,4}\.\d{2,4}(?:-\d{1,5}|)) *$/i;
 
 /** The parts a clause line is made of, when it is made of them in one piece. */
 export interface ClauseParts {
