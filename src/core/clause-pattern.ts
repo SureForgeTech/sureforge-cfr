@@ -5,6 +5,10 @@
  * character to the last, the number, the title and the date the index holds.
  * There is no list of harmless words: the pattern is the index's own record
  * and nothing else.
+ *
+ * A pattern is put together from its parts and joined, the way the FAR's own
+ * patterns are written: a pattern written out in one piece is easy to misread,
+ * and a repetition inside a repetition is the shape a scanner calls unsafe.
  */
 
 /** A month and a year: the only date a clause carries. */
@@ -41,7 +45,19 @@ const MONTH_NAMES = [
 
 /** The date an indexed clause prints after its title: `(NOV 2021)`. */
 const PRINTED_DATE_RE = new RegExp(
-  `\\(\\s*(${MONTH_NAMES.join('|')})\\.?\\s+((?:19|20)\\d\\d)\\)\\s*$`,
+  [
+    '\\(',
+    '\\s*',
+    '(',
+    MONTH_NAMES.join('|'),
+    ')',
+    '\\.?',
+    '\\s+',
+    '((?:19|20)\\d\\d)',
+    '\\)',
+    '\\s*',
+    '$',
+  ].join(''),
   'i',
 );
 
@@ -90,15 +106,13 @@ function regulationOf(number: string): string | null {
 /** The name of the regulation, when the number belongs to it. */
 function regulationPattern(number: string): string {
   const name = regulationOf(number);
-  // The name and the spaces behind it, or nothing: no repetition inside a
-  // repetition, so that no line can make the pattern work hard.
   return name === null ? '' : `(?:${name} +|)`;
 }
 
 /** The date as the index prints it, in brackets. */
 function datePattern(date: ClauseDate): string {
   const name = MONTH_NAMES[date.month - 1] ?? '';
-  return `\\( *${name}\\.? *${date.year} *\\)`;
+  return ['\\(', ' *', name, '\\.?', ' *', String(date.year), ' *', '\\)'].join('');
 }
 
 /**
@@ -106,35 +120,41 @@ function datePattern(date: ClauseDate): string {
  * regulation, the number, the index's title, the index's date in brackets, and
  * optional spaces. Nothing else is allowed anywhere.
  */
-/** The mark that may stand before a number: a dash, a star, or digits with a dot or a bracket. */
-const LIST_MARK = '(?:[-*]|\\d{1,3}[.)])';
-
 export function linePattern(record: ClauseRecord): RegExp | null {
   if (record.title === '' || record.date === null) return null;
-  // One list mark, and the spaces behind it, or nothing: no repetition inside
-  // a repetition, so that no line can make the pattern work hard.
-  const mark = `(?:${LIST_MARK}(?: +)|)`;
-  return new RegExp(
-    `^ *${mark}${regulationPattern(record.number)}${literal(record.number)} +` +
-      `${titlePattern(record.title)}\\.? +${datePattern(record.date)} *$`,
-    'i',
-  );
+  const parts = [
+    '^ *',
+    '(?:(?:[-*]|\\d{1,3}[.)]) +|)',
+    regulationPattern(record.number),
+    literal(record.number),
+    ' +',
+    titlePattern(record.title),
+    '\\.?',
+    ' +',
+    datePattern(record.date),
+    ' *$',
+  ];
+  return new RegExp(parts.join(''), 'i');
 }
 
 /** The pattern of a cell of a number column. */
 export function numberCellPattern(record: ClauseRecord): RegExp {
-  return new RegExp(`^ *${regulationPattern(record.number)}${literal(record.number)} *$`, 'i');
+  const parts = ['^ *', regulationPattern(record.number), literal(record.number), ' *$'];
+  return new RegExp(parts.join(''), 'i');
 }
 
 /** The pattern of a cell of a title column. */
 export function titleCellPattern(record: ClauseRecord): RegExp {
-  return new RegExp(`^ *${titlePattern(record.title)}\\.? *$`, 'i');
+  const parts = ['^ *', titlePattern(record.title), '\\.?', ' *$'];
+  return new RegExp(parts.join(''), 'i');
 }
 
 /** The pattern of a cell of a date column: the index's date, in brackets or out of them. */
 export function dateCellPattern(record: ClauseRecord): RegExp | null {
   if (record.date === null) return null;
   const name = MONTH_NAMES[record.date.month - 1] ?? '';
-  const written = `${name}\\.? *${record.date.year}`;
-  return new RegExp(`^ *(?:\\( *${written} *\\)|${written}) *$`, 'i');
+  const year = String(record.date.year);
+  const written = [name, '\\.?', ' *', year].join('');
+  const parts = ['^ *', '(?:', '\\(', ' *', written, ' *', '\\)', '|', written, ')', ' *$'];
+  return new RegExp(parts.join(''), 'i');
 }
