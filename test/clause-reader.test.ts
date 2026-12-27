@@ -383,6 +383,16 @@ describe('every line of the input is in the output', () => {
     '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021) https://example.test/x',
     'a line with nothing in it',
     `${LINE}\nAlternate I (NOV 2021)`,
+    [
+      '| Clause | Title | Date |',
+      `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
+      '',
+      '| Clause | Local change | Date |',
+      `| ${CLAUSE} | Another Title | NOV 2021 |`,
+      'text between the tables',
+      '| Clause | Title | Date |',
+      `| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
+    ].join('\n'),
   ];
 
   it.each(lists)('holds every non-empty line of the list', (list) => {
@@ -397,6 +407,17 @@ describe('every line of the input is in the output', () => {
       ...readCsv(csv).notRead.map((l) => l.text),
     ];
     expect(found.sort()).toEqual([...lines(csv)].sort());
+    const two = [
+      'Clause,Title,Date',
+      '52.204-21,Basic Safeguarding of Covered Contractor Information Systems,NOV 2021',
+      'Clause,Title,Date',
+      '52.204-21,Basic Safeguarding of Covered Contractor Information Systems,NOV 2021',
+    ].join('\r\n');
+    const both = [
+      ...readCsv(two).clauses.map((c) => c.text),
+      ...readCsv(two).notRead.map((l) => l.text),
+    ];
+    expect(both.sort()).toEqual([...lines(two)].sort());
   });
 });
 
