@@ -93,59 +93,49 @@ checks the clause list of a solicitation (text, Markdown or CSV by its `.csv` na
 Word are refused) against Title 48 in the local index. It never syncs or refreshes, so it
 makes no network request; the report carries the index date. A clause number is any
 `52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …), `752.70nn` or
-`970.52nn-n`; spaces, a line break or an invisible character inside one are read through, and what only
-looks like one is reported as unreadable. Each distinct entry gets one status: `same_as_index`, `date differs`, `title differs`, `not found` or
-`needs a person to look` (a block that holds something the reader did not fully understand, a reserved
-section, a FAR/DFARS name on the other's number, an unreadable number, a title or a date that was not
-listed). `same_as_index` is said only when the number, the title and the date of the clause are all the
-same as the ones the index holds, and the report says once at the top that it compares numbers, titles and
-dates and that it does not say whether a clause applies to you, or whether the document changes it.
+`970.52nn-n`; spaces inside one are read through, and what only
+looks like one is reported as unreadable.
 
-The text is cut into blocks by the neutral headings alone, and a table is a block of its own. A block that
-holds a line, or a few words, the reader did not fully understand sends every clause in it to a person, and
-the note quotes the line (at most three lines, then a count). The text that was not read directly before or
-after a table counts for the table as well, as far as the next neutral heading. A file without a neutral
-heading is one block.
+**Nothing is ever removed from a line.** A clause is called `same_as_index` only when its
+complete original line, or its complete original row, matches one fixed pattern built from
+the index's own record of that clause. Every other clause goes to a person, with the
+complete original line quoted. There is no list of harmless words.
 
-The reader does not look for words that signal trouble. It reads a clause only when everything that can
-qualify it is understood, and it knows two short lists. Both are exact:
+There are two statuses: `same_as_index` (the same number, title and date as the index) and
+`needs a person to look`. The tool prefers to ask a person: it says `same_as_index` only
+when the whole line says so, and the report says once at the top that it compares numbers,
+titles and dates and that it does not say whether a clause applies to you, or whether the
+document changes it.
 
-- **the harmless column headers** — `number`, `no`, `clause`, `clause no`, `clause number`, `provision`,
+The pattern of a plain line is exactly this, and nothing else is allowed anywhere in it: optional spaces;
+optionally ONE list mark (`-`, `*`, or digits with `.` or `)`); optionally `FAR` or `DFARS` when it fits
+the number (FAR is parts 1-99, DFARS parts 200-299); the number; spaces; the index's title (its case and
+its runs of spaces do not matter, an optional final full stop is allowed); spaces; the index's date in
+brackets; optional spaces. A line that holds more than one clause number goes to a person.
+
+A table or a CSV file is read only with a header row whose column names are all from the short list below.
+Each cell must match its own whole-cell pattern: the number cell the number, the title cell the index's
+title, the date cell the index's date, in brackets or out of them. Any other column, an extra cell, a
+missing header, or a cell that holds anything else sends every row of that table to a person, with the row
+as it was written.
+
+The reader does not look for words that signal trouble, and it knows one short list:
+
+- **the column headers** — `number`, `no`, `clause`, `clause no`, `clause number`, `provision`,
   `provision no`, `provision number`, `title`, `clause title`, `name`, `date`, `effective date`,
-  `date effective`, `month/year`, `month and year`. A column with any other header is not read, and a
-  cell of it may not be empty.
-- **the neutral headings** — `clauses`, `provisions`, `contract clauses`, `applicable clauses`,
-  `attachments`, `the following clauses are incorporated by reference`,
-  `the following provisions are incorporated by reference`,
-  `the following clauses are incorporated by reference into this contract`,
-  `the following provisions are incorporated by reference into this contract`. A heading is neutral when its
-  whole text is one of these, in any case, with Markdown marks in front and a colon at the end optional, or
-  when it is a label (`section a` … `section m`, `far part 52`, `dfars part 252`, `far`, `dfars`) followed
-  by one of them.
+  `date effective`, `month/year`, `month and year`. A table with any other header, or with no header row
+  at all, is not read: every row of it goes to a person. There is no list of neutral headings: a heading is
+  a line like any other, and it is shown among the lines that were not read.
 
-A clause line is read when it holds the number of the clause and the words and the date that belong to it,
-on that one line. A line the reader did not fully understand — a sentence, a heading that is not neutral, a
-sign beside or after the number (`[ ]`, `☐`, `X`, `*`), a second clause on the line, a statute, an
-alternate, a deviation — sends the whole block to a person: the reader never guesses whether such a line
-belongs to the clause above it or to the one below.
+There is no fuzzy reading: an address is not taken out of a line, HTML is not handled, no words are joined
+and no look-alike character is read. A line that holds any of these goes to a person, with the line quoted.
 
-One rule holds in every layout — a line, a table, a CSV, with a header row or without one. An entry
-may be called `same_as_index` only when every visible character of its line or row is part of the number,
-the title, the date, or plain layout (the cell borders, the spaces, a leading bullet or list number).
-Whatever is left over is quoted next to the clause, and the entry goes to a person: a cell that holds a
-number and other words never loses them.
-
-In a table, every cell must be the number of the clause, its title, its date or empty, and a column may be
-empty only when its header is on the list of harmless headers. A cell that holds anything else — a word
-beside the number, `by reference`, `(End of clause)`, a statute, `Alt I` — is left to a person, and the
-words are quoted next to the clause. A table row with no header row at all is read by the look of its
-cells, and only when every cell of it is the number, the title or the date.
-
-Every line (in CSV, every row) that is not blank has one of three places: it is a clause line, it is one of
-a short list of neutral shapes (a page number, a rule, a table's header, `(End of clause)`), or it is
-reported in `linesNotRead` (all counted, the first 100 shown, 200 characters each) and quoted in the note of
-every clause of its block. Titles are compared by their words, and dates by month and year. Entries that say
-the same, and bare numbers, are kept as `other_lines` of the row that lists the clause.
+Every non-empty line of the input has one of two places: it is a clause, or it is reported in `linesNotRead`
+(all counted, the first 100 shown) with its line number. A line is never silently left out: every non-empty
+line of the input is in the output, word for word. The reader does not bind a sentence above or below a
+clause to that clause: the sentence is shown as a line it did not read, and the clause is left to what its
+own line says. Exact repeats of a matching line are counted in `other_lines`; an entry that a person has
+to look at is never folded into another one.
 A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
 a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and
@@ -176,12 +166,10 @@ src/
     changes.ts        sync change report: hash diff between syncs
     citations.ts      parse/normalize "38 CFR 4.125", "38 C.F.R. § 4.125", "§ 4.125", "4.125"
     cite-check.ts     offline CFR citation scanner (explicit, bare § and FAR/DFARS-named citations)
-    clause-entry.ts   one line with clause numbers: its numbers, marks and words
-    clause-list.ts    gives every line of a solicitation a place: with a clause, neutral, or not read
+    clause-list.ts    gives every line of a solicitation a place: with a clause, or not read
     clause-number.ts  finds clause numbers, and what only looks like one
+    clause-pattern.ts the pattern of a clause, built from the index's own record of it
     clause-report.ts  compares a listed clause with the indexed one: one plain status each
-    clause-layout.ts  the two short lists the reader understands: neutral headings, harmless headers
-    clause-words.ts   reads the dates, alternates and deviations out of a clause's words
     codified-text.ts  the "an agency deviation may apply" notice on FAR and DFARS text
     codified-text-notices.json  its words, links and checked-on date (data, read at startup)
     csv.ts            CSV in and out; a cell that would run as a formula is written as text

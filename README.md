@@ -413,48 +413,45 @@ cfr-free clauses clause-list.md --format json
 
 The file is read on your computer and goes nowhere: the command makes no network request, not even to refresh
 an old index. It reads plain text, Markdown and CSV. PDF and Word files are not supported, so save the list as
-text first. For each clause you get the listed title and date, the indexed heading and the date printed in the
-indexed clause, a link, and one status: `same_as_index`, `date differs`, `title differs`, `not found` or
-`needs a person to look`. A difference is something to check, not an error in the solicitation: an older date
-or a deviation can be intentional, and a local clause is not in the CFR.
+text first. For each clause you get the clause number, the line it was read from word for word, the date
+printed in the indexed clause, a link, and one status: `same_as_index` or `needs a person to look`. The
+tool prefers to ask a person: it says `same_as_index` only when the whole line says so.
+
+**Nothing is ever removed from a line.** A clause is called `same_as_index` only when its complete original
+line, or its complete original row, matches one fixed pattern built from the index's own record of that
+clause. Every other clause goes to a person, with the complete original line quoted. There is no list of
+harmless words.
 
 `same_as_index` means that the number, the title and the date of the clause are the same as the ones the
 index holds, and nothing more. The report says so at the top, once: it compares numbers, titles and dates,
 and it does not say whether a clause applies to you, or whether the document changes it.
 
-The reader never guesses. The text is cut into blocks by the neutral headings alone, and a table is a block
-of its own. A block that holds a line, or a few words, the reader did not fully understand sends every
-clause in it to a person, and the note quotes the line (at most three lines, then a count). So a clause is
-called `same_as_index` only when its whole block was read: a sentence between two clauses, a heading that
-is not neutral, a sign beside or after the number (`[ ]`, `☐`, `X`, `*`), a second clause on the line, a
-deviation, an alternate, or a statute in brackets sends the block to a person.
-
 Two layouts can be read, and only these:
 
-- a **clause line**: one clause number with the words and the date that belong to it, such as
-  `52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)`.
-- a **table row read as it was written**: a row of a table whose every column header is on a short list of
-  harmless headers — number, title, date and their close spellings — so every cell is read exactly as it
-  stands. Every cell must be the number of the clause, its title, its date or empty, and a column may be
-  empty only when its header is on that list. A table row with no header row is read by the look of its
-  cells, and only when every cell of it is the number, the title or the date.
+- a **clause line**: the whole line must be, from the first character to the last: optional spaces;
+  optionally ONE list mark (`-`, `*`, or digits with `.` or `)`); optionally `FAR` or `DFARS` when it
+  fits the number; the number; spaces; the index's title (its case and its runs of spaces do not matter, an
+  optional final full stop is allowed); spaces; the index's date in brackets; optional spaces. A line with
+  more than one clause number goes to a person.
+- a **table row**: only with a header row whose column names are all from a short written list — number,
+  title, date and their close spellings. Each cell must match its own whole-cell pattern: the number cell
+  the number, the title cell the index's title, the date cell the index's date. Any other column, an extra
+  cell, a missing header, or a cell that holds anything else sends every row of that table to a person.
 
-One rule holds in every layout — a line, a table, a CSV, with a header row or without one. A clause is
-called `same_as_index` only when every visible character of its line or row is part of the number, the
-title, the date, or plain layout (the cell borders, the spaces, a leading bullet or list number). What is
-left over is quoted next to the clause, and the clause goes to a person: a cell that holds a number and
-other words never loses them.
+There is no fuzzy reading: an address is not taken out of a line, HTML is not handled, no words are joined
+and no look-alike character is read. A line that holds any of these goes to a person, with the line quoted.
 
-Anything else is `needs a person to look`, and the note says why: a table column the reader does not know
-(the header is quoted), a cell that holds more than the number, the title or the date (a word beside the
-number, `by reference`, `(End of clause)`, a statute, `Alt I` — the words are quoted), a number that
-cannot be read (`52.2O4-21`, `53.204-21`), or a title or a date that was not listed.
+Anything else is `needs a person to look`, and the note says why: a line that is not the clause the index
+holds, a table column the reader does not know, a cell that holds more than the number, the title or the
+date (a word beside the number, `by reference`, `(End of clause)`, a statute, `Alt I`), a number that
+cannot be read (`52.2O4-21`, `53.204-21`), a clause the index does not hold, or more than one clause on
+one line.
 
-Every other line is either plainly neutral (a page number, a rule, a table's header, `(End of clause)`) or
-listed at the end as a line that was not read. Look at those: a line that was not read changes every clause
-of its block. The blocks are cut by the neutral headings — a short, exact list: `clauses`, `provisions`,
-`contract clauses`, `applicable clauses`, `attachments`, `the following clauses are incorporated by
-reference` and the like — and `docs/SPEC.md` §3 writes them down in full.
+Every non-empty line of the input is in the output, word for word. A line that holds no clause is listed at
+the end as a line that was not read, with its line number. The reader does not bind a sentence above or
+below a clause to that clause: a sentence such as `Clauses overridden by this solicitation:` is shown
+among the lines that were not read, so nothing is hidden, and `docs/SPEC.md` §3 writes the rules down in
+full.
 
 Every report carries the index date, and a list is never cut short (a file over 5 MB is refused). The exit code
 is 0 whatever the statuses are, 2 when the file cannot be read or lists no clause, and 3 when Title 48 is not

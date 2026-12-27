@@ -7,6 +7,7 @@ import {
   CLAUSE_STATUSES,
   CLAUSE_STATUS_TEXT,
   CLAUSE_TITLE,
+  storeIndex,
   type ClauseReport,
   type ClauseRow,
 } from '../core/clause-report.js';
@@ -80,14 +81,6 @@ function readListFile(filePath: string): string {
  */
 export function runClausesCommand(config: AppConfig, filePath: string): ClauseReport {
   const text = readListFile(filePath);
-  const listed =
-    path.extname(filePath).toLowerCase() === '.csv' ? parseClauseCsv(text) : parseClauseText(text);
-  if (listed.clauses.length === 0) {
-    throw new ServiceError(
-      `no clause number such as 52.204-21 or 252.204-7012 found in ${filePath}`,
-      'invalid_input',
-    );
-  }
   const missing = (what: string): CommandError =>
     new CommandError(
       `${what} — run \`cfr-free update --title ${CLAUSE_TITLE}\` first`,
@@ -100,7 +93,18 @@ export function runClausesCommand(config: AppConfig, filePath: string): ClauseRe
     if (!store.holdsTitle(CLAUSE_TITLE)) {
       throw missing(`Title ${CLAUSE_TITLE} (FAR and DFARS) is not in the local index`);
     }
-    return checkClauses(store, listed);
+    const index = storeIndex(store);
+    const listed =
+      path.extname(filePath).toLowerCase() === '.csv'
+        ? parseClauseCsv(text, index)
+        : parseClauseText(text, index);
+    if (listed.clauses.length === 0) {
+      throw new ServiceError(
+        `no clause number such as 52.204-21 or 252.204-7012 found in ${filePath}`,
+        'invalid_input',
+      );
+    }
+    return checkClauses(listed, store.getMeta(`title.${CLAUSE_TITLE}.issue_date`));
   } finally {
     store.close();
   }
@@ -110,9 +114,8 @@ export function runClausesCommand(config: AppConfig, filePath: string): ClauseRe
 const CSV_COLUMNS: readonly (readonly [string, (row: ClauseRow) => string | number | null])[] = [
   ['status', (row) => row.status],
   ['clause', (row) => row.clause],
-  ['listed_title', (row) => row.listedTitle],
-  ['indexed_heading', (row) => row.indexedHeading],
-  ['listed_date', (row) => row.listedDate],
+  ['text', (row) => row.text],
+  ['indexed_title', (row) => row.indexedTitle],
   ['indexed_date', (row) => row.indexedDate],
   ['link', (row) => row.link],
   ['note', (row) => row.note],
@@ -136,7 +139,7 @@ function formatCsv(report: ClauseReport): string {
   for (const { line, text } of linesNotRead(report)) {
     const cells = new Map([
       ['status', 'line not read'],
-      ['note', text],
+      ['text', text],
       ['line', String(line ?? '')],
     ]);
     rows.push(csvRow([...names.map((name) => cells.get(name) ?? ''), date]));
@@ -144,26 +147,17 @@ function formatCsv(report: ClauseReport): string {
   return [csvRow([...names, 'index_date']), ...rows].join('');
 }
 
-/** True when a title was listed that the indexed heading in the table does not show. */
-function showsOtherTitle(listed: string | null, heading: string): boolean {
-  return listed !== null && listed.toLowerCase() !== heading.toLowerCase();
-}
-
 function tableCells(row: readonly string[]): string {
-  const columns = [22, 14, 8, 8].map((width, index) => (row[index] ?? '').padEnd(width));
+  const columns = [22, 14, 10, 6].map((width, index) => (row[index] ?? '').padEnd(width));
   return `${columns.join('  ')}  ${row[4] ?? ''}`;
 }
 
-/** One clause of the table: its row, and under it what the row has no room for. */
+/** One clause of the table: its row, and under it the line it was read from. */
 function tableRow(row: ClauseRow): string[] {
-  const heading = row.indexedHeading;
-  const title = heading ?? row.listedTitle ?? '';
   const lines = [
-    tableCells([row.status, row.clause, row.listedDate ?? '-', row.indexedDate ?? '-', title]),
+    tableCells([row.status, row.clause, row.indexedDate ?? '-', String(row.line), '']),
+    `    list: ${row.text}`,
   ];
-  if (heading !== null && showsOtherTitle(row.listedTitle, heading)) {
-    lines.push(`    listed title: ${row.listedTitle ?? ''}`);
-  }
   if (row.note !== null) lines.push(`    ${row.note}`);
   if (row.otherLines.length > 0) lines.push(`    also on line ${row.otherLines.join(', ')}`);
   if (row.link !== null) lines.push(`    ${row.link}`);
@@ -184,11 +178,11 @@ function formatTable(report: ClauseReport): string {
     '',
     `Checked ${report.total} clause(s) against Title ${report.title}, index date ${report.indexDate ?? 'unknown'}: ${counts}; ${total} line(s) not read`,
     '',
-    tableCells(['STATUS', 'CLAUSE', 'LISTED', 'INDEXED', 'TITLE']),
+    tableCells(['STATUS', 'CLAUSE', 'INDEXED', 'LINE']),
     ...report.clauses.flatMap(tableRow),
   ];
   if (total > 0) {
-    lines.push('', 'LINES NOT READ (each one goes with the clauses of its block, so look at them)');
+    lines.push('', 'LINES NOT READ (no clause was found in them; look at them)');
   }
   for (const { line, text } of linesNotRead(report)) {
     lines.push(line === null ? `    ${text}` : `    line ${line}: ${text}`);
