@@ -11,12 +11,13 @@ import { decodeNumericEntities, parseTitleXml } from '../src/core/xml.js';
  *
  * (title 38 issue date 2026-10-09, retrieved 2026-10-14). Their attributes,
  * whitespace, entities (`&#xA7;` → §, `&#x2014;` → —) and even upstream
- * typos are preserved as served. The final section is explicitly synthetic:
- * the Title 48 fixture pins parser behavior for a non-Title-38 shape and is
- * not a verbatim corpus capture. The Title 38 goldens were derived
- * block-by-block and verified against the parser, so any change to rendering
- * of rating tables, paragraph structure, footnotes, source credits or
- * cross-reference decoding fails here — before it can reach an adjudicator.
+ * typos are preserved as served. The non-Title-38 sections are explicitly
+ * synthetic: they pin parser behaviour for the hierarchy and the rendering
+ * shapes of Titles 48, 26 and 12, and are not verbatim corpus captures. The
+ * Title 38 goldens were derived block-by-block and verified against the
+ * parser, so any change to rendering of rating tables, paragraph structure,
+ * footnotes, source credits or cross-reference decoding fails here — before
+ * it can reach an adjudicator.
  *
  * Covered constructs:
  * - § 4.30   — paragraph designators, `<FP>` footnote, entity-encoded §
@@ -515,5 +516,82 @@ describe('synthetic non-Title-38 fidelity fixture', () => {
     expect(section?.markdown).toBe('Offerors must comply with § 52.219-9 and 48 CFR 52.219-9.');
     expect(extractReferences(section?.text ?? '', 48)).toEqual(['52.219-9']);
     expect(section?.partAuthority).toBe('(Authority: 41 U.S.C. 1303)');
+  });
+});
+
+// These synthetic fixtures isolate the citation and rendering shapes without
+// asserting the wording of the regulation. The hierarchies below are the ones
+// eCFR really publishes, read live from the versioner API on 2026-12-25 at the
+// eCFR revision date 2026-12-22 (eCFR's current date that day):
+//
+//   Title 26: TITLE > CHAPTER "I" > SUBCHAP "A" > PART "1" > SUBJGRP > SECTION
+//     https://www.ecfr.gov/api/versioner/v1/structure/2026-12-22/title-26.json
+//     https://www.ecfr.gov/api/versioner/v1/full/2026-12-22/title-26.xml?chapter=I&subchapter=A&part=1
+//   Title 12: TITLE > CHAPTER "X" > PART "1026" > SUBPART "C" > SECTION
+//     https://www.ecfr.gov/api/versioner/v1/structure/2026-12-22/title-12.json
+//     https://www.ecfr.gov/api/versioner/v1/full/2026-12-22/title-12.xml?chapter=X&part=1026
+//
+// eCFR's XML spells the subchapter level TYPE="SUBCHAP" (never "SUBCHAPTER"),
+// and neither title publishes a subtitle level, so neither fixture has one.
+// The section path mirrors the XML's own TYPE values, so the subchapter level
+// reads "subchap:A" there.
+describe('regulatory-text fidelity outside Title 38', () => {
+  it('preserves a hyphenated Title 26 citation, its hierarchy, and its footnote', () => {
+    const xml = `<DIV1 N="26" TYPE="TITLE">
+<HEAD>Title 26&#x2014;Internal Revenue</HEAD>
+<DIV3 N="I" TYPE="CHAPTER"><HEAD>Chapter I&#x2014;Internal Revenue Service, Department of the Treasury</HEAD>
+<DIV4 N="A" TYPE="SUBCHAP"><HEAD>Subchapter A&#x2014;Income Tax</HEAD>
+<DIV5 N="1" TYPE="PART"><HEAD>Part 1&#x2014;Income Taxes</HEAD>
+<DIV7 N="ECFRc4930337f38ecfd" TYPE="SUBJGRP"><HEAD>Itemized Deductions for Individuals and Corporations</HEAD>
+<DIV8 N="1.162-1" TYPE="SECTION">
+<HEAD>&#xA7; 1.162-1 Example heading.</HEAD>
+<P>(a) See &#xA7; 1.162-2 for the related example.</P>
+<FP>Example footnote.</FP>
+</DIV8></DIV7></DIV5></DIV4></DIV3></DIV1>`;
+
+    const sections = parseTitleXml(xml);
+    const [section] = sections;
+    const expected = '(a) See § 1.162-2 for the related example.\n\nFootnote:\n\nExample footnote.';
+
+    expect(sections).toHaveLength(1);
+    expect(section).toMatchObject({
+      citation: '1.162-1',
+      heading: 'Example heading.',
+      chapter: 'I',
+      part: '1',
+      subjectGroup: 'ECFRc4930337f38ecfd',
+      path: '/title:26/chapter:I/subchap:A/part:1/subject_group:ECFRc4930337f38ecfd',
+      text: expected,
+      markdown: expected,
+    });
+    expect(extractReferences(section?.text ?? '', 26)).toEqual(['1.162-2']);
+  });
+
+  it('preserves the hierarchy and quoted material of a four-digit Title 12 part', () => {
+    const xml = `<DIV1 N="12" TYPE="TITLE">
+<HEAD>Title 12&#x2014;Banks and Banking</HEAD>
+<DIV3 N="X" TYPE="CHAPTER"><HEAD>Chapter X&#x2014;Consumer Financial Protection Bureau</HEAD>
+<DIV5 N="1026" TYPE="PART"><HEAD>Part 1026&#x2014;Truth in Lending (Regulation Z)</HEAD>
+<DIV6 N="C" TYPE="SUBPART"><HEAD>Subpart C&#x2014;Closed-End Credit</HEAD>
+<DIV8 N="1026.17" TYPE="SECTION">
+<HEAD>&#xA7; 1026.17 Example heading.</HEAD>
+<P>Example provision.</P>
+<EXTRACT><P>(a) Quoted example.</P><P>(b) Second quoted paragraph.</P></EXTRACT>
+</DIV8></DIV6></DIV5></DIV3></DIV1>`;
+
+    const sections = parseTitleXml(xml);
+    expect(sections).toHaveLength(1);
+    const expected =
+      'Example provision.\n\nExtract:\n\n(a) Quoted example.\n\n(b) Second quoted paragraph.';
+    expect(sections[0]).toMatchObject({
+      citation: '1026.17',
+      heading: 'Example heading.',
+      chapter: 'X',
+      part: '1026',
+      subpart: 'C',
+      path: '/title:12/chapter:X/part:1026/subpart:C',
+      text: expected,
+      markdown: expected,
+    });
   });
 });
