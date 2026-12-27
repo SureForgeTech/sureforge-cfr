@@ -32,7 +32,7 @@ const DATE_CELL = /^ *(?:\( *NOV(?:EMBER)?\.? *2021 *\)|NOV(?:EMBER)?\.? *2021) 
  */
 function allowedLine(line: string): boolean {
   let rest = line.replace(/^ */, '');
-  const mark = /^(?:[-*]|[0-9]{1,3}[.)]) +/i.exec(rest);
+  const mark = /^(?:[-*]|[0-9][.)]|[0-9][0-9][.)]|[0-9][0-9][0-9][.)]) +/i.exec(rest);
   if (mark !== null) rest = rest.slice(mark[0].length);
   const name = /^FAR */i.exec(rest);
   if (name !== null) rest = rest.slice(name[0].length);

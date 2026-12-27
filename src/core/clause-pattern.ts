@@ -104,9 +104,14 @@ function datePattern(date: ClauseDate): string {
  * regulation, the number, the index's title, the index's date in brackets, and
  * optional spaces. Nothing else is allowed anywhere.
  */
+/** The mark that may stand before a number: a dash, a star, or digits with a dot or a bracket. */
+const LIST_MARK = '(?:[-*]|\\d{1,3}[.)])';
+
 export function linePattern(record: ClauseRecord): RegExp | null {
   if (record.title === '' || record.date === null) return null;
-  const mark = '(?:(?:[-*]|\\d{1,3}[.)]) +)?';
+  // One list mark, and the spaces behind it, or nothing: no repetition inside
+  // a repetition, so that no line can make the pattern work hard.
+  const mark = `(?:${LIST_MARK}(?: +)|)`;
   return new RegExp(
     `^ *${mark}${regulationPattern(record.number)}${literal(record.number)} +` +
       `${titlePattern(record.title)}\\.? +${datePattern(record.date)} *$`,
