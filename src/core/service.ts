@@ -1,8 +1,10 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import {
+  agencyClauseNumber,
   agencyProblem,
   agencyReadProblem,
+  datedReadTitle,
   normalizeCitation,
   normalizeTitledCitation,
   parseAgencyCitation,
@@ -704,6 +706,34 @@ function readCitedScope(query: string, scope: TitleScope) {
   return { citation, namedPart, citedTitle, scopeNotice };
 }
 
+/**
+ * The note a search gives when the WHOLE query names a FAR or DFARS clause
+ * the index does not hold.
+ *
+ * The clause must be named in full, with the name written (`FAR 52.204-21`,
+ * `DFARS 252.204-7012`, with an optional paragraph), and the index must
+ * hold no section with that number — in any letter case, in any title, in
+ * any part, before any filter is applied. A bare number, an appendix name,
+ * another agency's name, a `48 CFR …` form and a query with words around
+ * the name are not such a clause: they answer exactly as they always have.
+ *
+ * The notice is the whole answer, so it names the number and says the
+ * results are keyword matches. It does NOT name the citation as a term no
+ * hit answered: the grounding split describes the RESULTS, and a result
+ * may well quote the clause.
+ *
+ * @returns The note, or `null` when the query names no such clause.
+ */
+function missingClauseNote(query: string, store: Store): string | null {
+  const number = agencyClauseNumber(query);
+  if (number === null) return null;
+  if (store.holdsSectionNumber(number)) return null;
+  return (
+    `This index does not hold ${number}, so no exact clause was found; ` +
+    'the results are keyword matches'
+  );
+}
+
 /** The grounding split of a query; an agency name read as a title is never an unmatched word. */
 function groundQuery(query: string, scope: TitleScope, hits: readonly PresentedHit[]) {
   const read = grounding(queryTerms(query, scope), hits);
@@ -770,7 +800,7 @@ export function inferredTitleNote(
   citation: string,
   used: number,
 ): string | undefined {
-  if (requested !== undefined || parseCitation(citation)?.title !== undefined) return undefined;
+  if (requested !== undefined || datedReadTitle(citation) !== undefined) return undefined;
   return `The citation names no title. It was read as CFR Title ${used}, the only one in this index`;
 }
 
@@ -947,7 +977,14 @@ export class CFRService {
       hits,
       ...freshness,
       notice:
-        [agencyProblem(query), unlisted, freshness.notice, coverage, scopeNotice]
+        [
+          agencyProblem(query),
+          missingClauseNote(query, this.store),
+          unlisted,
+          freshness.notice,
+          coverage,
+          scopeNotice,
+        ]
           .filter(Boolean)
           .join('. ') || null,
       demo: this.demo,
@@ -1473,7 +1510,7 @@ export class CFRService {
   /** Resolve a single-title operation without silently preferring one authority. */
   singleIndexedTitle(title?: number, citation?: string): number {
     if (title !== undefined) return title;
-    const named = citation === undefined ? undefined : parseCitation(citation)?.title;
+    const named = citation === undefined ? undefined : datedReadTitle(citation);
     if (named !== undefined) return named;
     const [only, second] = this.store.storeSummary().titles;
     if (only !== undefined && second === undefined) return only;

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Logger } from '../logger.js';
 import { CHANGE_LIST_CAP, CORPUS_RECEIPT_LIMIT } from '../core/changes.js';
 import { diffIssues } from '../core/diff.js';
-import { agencyReadProblem, normalizeTitledCitation } from '../core/citations.js';
+import { agencyReadProblem, datedReadTitle } from '../core/citations.js';
 import type { EcfrApi } from '../core/ecfr.js';
 import { ServiceError } from '../core/errors.js';
 import { redlineSection } from '../core/redline.js';
@@ -569,7 +569,7 @@ export function registerTools(
   ): Promise<ToolResult> =>
     runTool(logger, name, async () => {
       const complete = (deps?.availability?.().kind ?? 'ready') === 'ready';
-      const title = named.title ?? normalizeTitledCitation(named.citation ?? '')?.title;
+      const title = named.title ?? datedReadTitle(named.citation ?? '');
       if (!complete && title === undefined) {
         throw new ServiceError(
           agencyReadProblem(named.citation ?? '') ??
@@ -611,6 +611,7 @@ export function registerTools(
         "Read each hit's heading and fetch its full text with get_section before you cite it. " +
         "Each response also carries matchedTerms and unmatchedTerms: the query's content words (stopwords, single characters and bare numerals removed), split into those the returned hits answered and those they did not. " +
         'A non-empty unmatchedTerms means the returned text does not speak to that part of your question — the governing provision may be a later hit, may be reachable only under different wording, or may not be in this index. ' +
+        'A query that IS a FAR or DFARS clause the index does not hold — the whole query, the name written — gets a notice that says the clause was not found. ' +
         'Never cite a provision you have not read in full, and never state that the CFR does not address a question on the basis of this response alone. ' +
         UNTRUSTED_DATA_NOTE,
       inputSchema: {

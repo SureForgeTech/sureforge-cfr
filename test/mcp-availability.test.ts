@@ -127,8 +127,12 @@ describe('MCP answers while the index is not complete', () => {
       expect(unnamed.content[0]?.text).toContain('name the CFR title');
       const named = await call('diff_issues', { ...dates, title: 38 });
       expect(named.content[0]?.text).not.toMatch(/name the CFR title|Not complete/);
-      const cited = await call('redline', { ...dates, citation: '38 CFR 4.125' });
-      expect(cited.content[0]?.text).not.toMatch(/name the CFR title|Not complete/);
+      for (const citation of ['38 CFR 4.125', 'DFARS 215.404-71-1', '48 CFR 215.404-71-1']) {
+        const redline = await call('redline', { ...dates, citation });
+        expect(redline.content[0]?.text).not.toMatch(/name the CFR title|Not complete/);
+        const section = await call('get_section_at', { at_date: '2026-01-05', citation });
+        expect(section.content[0]?.text).not.toMatch(/name the CFR title|Not complete/);
+      }
     }
   });
 

@@ -3,6 +3,7 @@ import { fetchFullTitleXml } from './archive.js';
 import { hashText } from './changes.js';
 import {
   agencyReadProblem,
+  EXTENDED_GRAMMAR,
   findProvision,
   normalizeCitation,
   normalizeTitledCitation,
@@ -357,14 +358,14 @@ export async function redlineSection(
       'invalid_input',
     );
   }
-  const titled = normalizeTitledCitation(citation);
+  const titled = normalizeTitledCitation(citation, EXTENDED_GRAMMAR);
   if (titled !== null && title !== undefined && titled.title !== title) {
     throw new ServiceError(
       `citation names Title ${titled.title} but title=${title} was requested — pass one title`,
       'invalid_input',
     );
   }
-  const target = titled ?? normalizeCitation(citation);
+  const target = titled ?? normalizeCitation(citation, EXTENDED_GRAMMAR);
   if (target === null) {
     throw new ServiceError(
       agencyReadProblem(citation) ??
