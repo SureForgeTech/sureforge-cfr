@@ -57,8 +57,13 @@ Usage:
                               ui <rating-card|search-bar|citation-badge|evaluator> [--framework react|html] [--write] [--list]
                               combine <ratings...> (38 C.F.R. § 4.25 VA math)
                               playground (launch instant visual developer sandbox)
-  cfr-free update [--title N|all]  Get the latest regulations (all active titles, or your choice)
-  cfr-free sync [--title N|all]  Old name for update; will be removed in ${SYNC_REMOVED_IN}
+  cfr-free update [--title N|all] [--preset contractor]  Get the latest regulations (all active
+                            titles, or your choice). --preset contractor chooses Titles 2, 32 and
+                            48 in one step: the same list CFR_TITLES=2,32,48 names, kept for later
+                            commands until a full-catalog sync ends that choice. If --preset and
+                            CFR_TITLES are both set they must name the same titles.
+  cfr-free sync [--title N|all] [--preset contractor]  Old name for update; will be removed in
+                            ${SYNC_REMOVED_IN}
   cfr-free diff <from> [to] [--title N]  Show provision changes between two eCFR issue dates
                              (to defaults to the selected title's indexed issue date)
   cfr-free compare <from_snapshot> <to_snapshot>  Offline comparison of two stored
@@ -73,7 +78,8 @@ Usage:
                              --part P, --kind section|appendix, --chapter C,
                              --title N|all, --demo, --semantic
   cfr-free serve          Start the Titan HTTP API (default http://127.0.0.1:8787; --demo for sample data)
-  cfr-free demo           Instant offline demo server with core rating schedules
+  cfr-free demo           Instant offline demo server with sample VA, CMMC and
+                            contract clauses (Titles 38, 32 and 48)
   cfr-free export <path> [jsonl|md]  Snapshot the index (sqlite default;
                                      jsonl/md for pipeline ingestion)
                                      Filters (jsonl/md only): --title N, --part P,
@@ -339,7 +345,12 @@ export type ParsedCommand =
       readonly demo?: boolean | undefined;
       readonly semantic?: boolean | undefined;
     }
-  | { readonly command: 'update'; readonly title?: number | 'all' }
+  | {
+      readonly command: 'update';
+      readonly title?: number | 'all';
+      /** A preset name from {@link UPDATE_PRESETS}, resolved to titles when the config loads. */
+      readonly preset?: string;
+    }
   | { readonly command: 'help'; readonly topic?: string }
   | {
       readonly command: Exclude<
@@ -991,18 +1002,135 @@ function parseServeCommandArgs(rest: readonly string[]): ParsedCommand {
   throw new CliError(`unexpected arguments after 'serve': ${rest.join(' ')}`);
 }
 
+/**
+ * The preset names `update --preset` accepts, each as the `CFR_TITLES`
+ * list it chooses.
+ *
+ * A preset is a NAME over the existing setting, not a second way to choose
+ * titles: it resolves to the list `CFR_TITLES` would parse, so the sync
+ * scope, the saved choice (`titles_chosen`) and every later command follow
+ * the one path they already follow.
+ */
+const UPDATE_PRESETS = new Map<string, string>([['contractor', '2,32,48']]);
+
+/** The known preset names, for the messages that must list them. */
+function knownPresets(): string {
+  return [...UPDATE_PRESETS.keys()].join(', ');
+}
+
+/**
+ * The `CFR_TITLES` list a preset name chooses.
+ *
+ * @throws {CliError} for a name the preset table does not have: a typo
+ *   must fail clearly instead of quietly falling back to every title.
+ */
+function presetTitleList(name: string): string {
+  const list = UPDATE_PRESETS.get(name);
+  if (list === undefined) {
+    throw new CliError(`unknown --preset "${name}" (known: ${knownPresets()})`);
+  }
+  return list;
+}
+
+/** Two title lists as `parseTitles` produces them: sorted, deduplicated. */
+function sameTitles(a: readonly number[], b: readonly number[]): boolean {
+  return a.length === b.length && a.every((title, index) => title === b[index]);
+}
+
+/**
+ * The configuration a parsed command runs with.
+ *
+ * `update --preset N` runs with `CFR_TITLES` set to the preset's list, so
+ * the preset reaches the index through the ONE title-parsing and
+ * saved-choice path an explicit `CFR_TITLES` already uses: same titles,
+ * same `titles_chosen` record, same behaviour for later commands. A
+ * `CFR_TITLES` that names DIFFERENT titles is refused rather than guessed:
+ * two settings that disagree must not silently pick one.
+ *
+ * A blank `CFR_TITLES` names no titles (the compose `${X:-}` case) and so
+ * never disagrees; an invalid one fails inside `loadConfig`, as it always
+ * has.
+ *
+ * @throws {CliError} when the preset is unknown or the two disagree (exit 2).
+ */
+export function loadConfigForCommand(env: NodeJS.ProcessEnv, parsed: ParsedCommand): AppConfig {
+  const preset = parsed.command === 'update' ? parsed.preset : undefined;
+  if (preset === undefined) return loadConfig(env);
+  const list = presetTitleList(preset);
+  const chosen = loadConfig(env);
+  const withPreset = loadConfig({ ...env, CFR_TITLES: list });
+  const raw = env.CFR_TITLES?.trim();
+  if (raw !== undefined && raw !== '' && !sameTitles(chosen.titles, withPreset.titles)) {
+    throw new CliError(
+      `--preset ${preset} chooses CFR titles ${list.split(',').join(', ')}, but CFR_TITLES=${raw} ` +
+        `names ${chosen.syncAllTitles === true ? 'every active title' : chosen.titles.join(', ')} — ` +
+        'set only one of them, or make them name the same titles',
+    );
+  }
+  return withPreset;
+}
+
+/**
+ * Read one value flag (`--name value` or `--name=value`) at `rest[index]`.
+ *
+ * `null` says the argument is not this flag; otherwise the value — which
+ * is absent when a space form ends the command — and the index after it.
+ */
+function readValueFlag(
+  arg: string,
+  flag: string,
+  rest: readonly string[],
+  index: number,
+): { readonly value: string | undefined; readonly next: number } | null {
+  if (arg === flag) return { value: rest[index + 1], next: index + 1 };
+  if (arg.startsWith(`${flag}=`)) return { value: arg.slice(flag.length + 1), next: index };
+  return null;
+}
+
+/**
+ * `update [--title N|all] [--preset name]`.
+ *
+ * `--title` scopes THIS run to one title; `--preset` names the title set
+ * the index is kept to (resolved by {@link loadConfigForCommand}).
+ * Everything else — a positional, a repeated flag, an option this command
+ * does not take — is the usage error `update` has always given.
+ */
 function parseUpdateCommandArgs(rest: readonly string[], name = 'update'): ParsedCommand {
-  const [flag, argument] = rest;
-  if (flag === undefined) return { command: 'update' };
-  const value =
-    flag === '--title' && rest.length === 2
-      ? argument
-      : flag.startsWith('--title=') && rest.length === 1
-        ? flag.slice('--title='.length)
-        : undefined;
-  if (value === undefined)
-    throw new CliError(`unexpected arguments after '${name}': expected an optional --title N|all`);
-  return { command: 'update', title: value === 'all' ? value : parseCfrTitleNumber(value) };
+  const unexpected = (): CliError =>
+    new CliError(
+      `unexpected arguments after '${name}': expected an optional --title N|all or --preset <name>`,
+    );
+  let title: number | 'all' | undefined;
+  let preset: string | undefined;
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index] as string;
+    const titleFlag = readValueFlag(arg, '--title', rest, index);
+    if (titleFlag !== null) {
+      if (title !== undefined) throw unexpected();
+      index = titleFlag.next;
+      if (titleFlag.value === undefined) throw unexpected();
+      title = titleFlag.value === 'all' ? titleFlag.value : parseCfrTitleNumber(titleFlag.value);
+      continue;
+    }
+    const presetFlag = readValueFlag(arg, '--preset', rest, index);
+    if (presetFlag !== null) {
+      if (preset !== undefined) throw unexpected();
+      const value = presetFlag.value;
+      if (value === undefined || value.startsWith('-')) {
+        throw new CliError(`--preset requires a preset name (known: ${knownPresets()})`);
+      }
+      presetTitleList(value);
+      preset = value;
+      index = presetFlag.next;
+      continue;
+    }
+    throw unexpected();
+  }
+  return {
+    command: 'update',
+    ...(title === undefined ? {} : { title }),
+    ...(preset === undefined ? {} : { preset }),
+  };
 }
 
 function parseDemoCommandArgs(rest: readonly string[]): ParsedCommand {
@@ -1722,7 +1850,10 @@ export async function main(argv: readonly string[], io: MainIO): Promise<number>
       );
     }
 
-    const config = loadConfig(io.env);
+    // A preset is resolved here, at the one place config is loaded, so the
+    // rest of the run (and every later command reading the saved choice)
+    // sees an ordinary `CFR_TITLES` configuration and no second path.
+    const config = loadConfigForCommand(io.env, parsed);
     logger ??= defaultLogger(config, io);
     if (argv.length === 0 && io.terminal?.stdin === true && io.terminal.stdout) {
       await runWelcomeCommand(config, logger, (chunk) => io.out(chunk));

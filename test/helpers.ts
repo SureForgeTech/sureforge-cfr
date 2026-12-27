@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CFRService, type BrowseInput } from '../src/core/service.js';
+import type { StructureEntry } from '../src/core/structure.js';
 import { Store } from '../src/core/store.js';
 import type { RawSection } from '../src/core/xml.js';
 import type { LogFields, Logger, LogLevel } from '../src/logger.js';
@@ -134,6 +136,73 @@ export const FIXTURE_STRUCTURE: unknown = {
     },
   ],
 };
+
+/** The browse levels a reader can descend into, in the browser's order. */
+const DESCENDABLE_LEVELS = new Set([
+  'subtitle',
+  'subchapter',
+  'chapter',
+  'part',
+  'subpart',
+  'subject_group',
+]);
+
+/** A browse level whose fields can be set (BrowseInput's own are readonly). */
+type MutableBrowseLevel = {
+  -readonly [Key in keyof BrowseInput]: BrowseInput[Key];
+};
+
+/** The level one step below `level`, at `child`. */
+function browseChildLevel(level: BrowseInput, child: StructureEntry): BrowseInput {
+  const next: MutableBrowseLevel = { ...level };
+  if (child.type === 'subtitle') next.subtitle = child.identifier;
+  else if (child.type === 'subchapter') next.subchapter = child.identifier;
+  else if (child.type === 'chapter') next.chapter = child.identifier;
+  else if (child.type === 'part') next.part = child.identifier;
+  else if (child.type === 'subpart') next.subpart = child.identifier;
+  else if (child.type === 'subject_group') next.subjgrp = child.identifier;
+  return next;
+}
+
+/**
+ * The key of one browse level. The whole level, not the child alone: two
+ * chapters of one title can each hold a subchapter with the same identifier.
+ */
+function browseLevelKey(level: BrowseInput): string {
+  return [level.subtitle, level.subchapter, level.chapter, level.part, level.subpart, level.subjgrp]
+    .map((value) => value ?? '')
+    .join('|');
+}
+
+/**
+ * Every section citation reachable by browsing one title's stored structure
+ * tree, level by level, the way the browser's Browse view descends.
+ *
+ * The walk mirrors that view: it opens every descendable child (subtitle,
+ * subchapter, chapter, part, subpart, subject group) and collects the
+ * section leaves it meets on the way down. A tree whose subparts have no
+ * section children yields nothing, which is what this walk detects.
+ */
+export function browseSectionCitations(service: CFRService, title: number): string[] {
+  const found: string[] = [];
+  const visited = new Set<string>();
+  const descend = (level: BrowseInput): void => {
+    for (const child of service.browse(level).children) {
+      if (child.type === 'section') {
+        found.push(child.identifier);
+        continue;
+      }
+      if (!DESCENDABLE_LEVELS.has(child.type)) continue;
+      const next = browseChildLevel(level, child);
+      const key = browseLevelKey(next);
+      if (visited.has(key)) continue;
+      visited.add(key);
+      descend(next);
+    }
+  };
+  descend({ title });
+  return found;
+}
 
 export interface TempStore {
   readonly store: Store;

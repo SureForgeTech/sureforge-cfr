@@ -5,8 +5,9 @@
  * WHY THIS FILE EXISTS. CR-32 found `store.ts` carrying two independently
  * evolvable concerns. Between the SQL constants and the `Store` class sat a
  * self-contained query interpreter — the tokenizer, the curated synonym
- * table, the FTS5 fragment builder, the stopword list, the "did this hit
- * answer the question" rules — with no SQLite dependency at all.
+ * table, the title-scoped readings (the contractor shorthand of
+ * `titles.ts`), the FTS5 fragment builder, the stopword list, the "did
+ * this hit answer the question" rules — with no SQLite dependency at all.
  *
  * Every function here was small, documented and single-purpose, which is
  * exactly why the overload went unnoticed: CR-15 could arise (the FTS query
@@ -17,7 +18,12 @@
  * Nothing here imports SQLite, and nothing here imports `store.ts`.
  */
 
-import { DEFAULT_TITLE, readsClaimsShorthand, type TitleScope } from './titles.js';
+import {
+  DEFAULT_TITLE,
+  contractorShorthand,
+  readsClaimsShorthand,
+  type TitleScope,
+} from './titles.js';
 
 /** FTS5 caps the number of terms we emit per query (bounded wildcards). */
 export const MAX_TERMS = 12;
@@ -32,7 +38,9 @@ export type MatchMode = 'and' | 'or';
  * primary prefix term still catches text that uses the acronym itself.
  * Kept deliberately small: every entry is unambiguous in Title 38 context —
  * and ONLY there, so the table is read only for a Title 38 search
- * (`readsClaimsShorthand`).
+ * (`readsClaimsShorthand`). The contractor table in `titles.ts` is the
+ * other half of the same idea, scoped by TITLE instead: see
+ * `contractorShorthand`.
  */
 const SYNONYM_PHRASES: Readonly<Record<string, string | readonly string[]>> = {
   // The corpus spells some concepts two ways; each expansion lists every
@@ -124,14 +132,17 @@ export function expandAbbreviationsIn(text: string): string {
  *   phrase — the tokenizer would drop "A&A" to two single letters. Only a
  *   STANDALONE abbreviation counts: "VA&A" is a different word.
  * - Every other word is a token, expanded through the curated synonym map
- *   when the corpus spells the concept differently.
+ *   when the corpus spells the concept differently, or through the
+ *   contractor table when the scope is a title that owns the word.
  *
  * Spans (quoted or substituted) come first, then the bare tokens — the
  * order the FTS builder has always emitted them in.
  *
  * `scope` is the title the search runs in. The abbreviation and synonym
  * tables are Title 38's, so outside a Title 38 search every word is read as
- * written (see `readsClaimsShorthand`). Every consumer of one search — the
+ * written (see `readsClaimsShorthand`) — EXCEPT the contractor shorthand
+ * (`cmmc`, `cui` …), which expands in the titles that own it and nowhere
+ * else (see `contractorShorthand`). Every consumer of one search — the
  * FTS builder, the per-hit matches, the grounding split — must pass the
  * SAME scope, or they read the query differently.
  */
@@ -196,9 +207,18 @@ export function queryTerms(raw: string, scope: TitleScope = DEFAULT_TITLE): read
   for (const token of residual.split(/[^\p{L}\p{N}]+/u).filter((token) => token.length > 0)) {
     // An OWN entry only: a plain property read finds `Object.prototype`
     // members too, and the query word "constructor" then crashed the search.
-    const entry =
+    const claims =
       shorthand && Object.hasOwn(SYNONYM_PHRASES, token) ? SYNONYM_PHRASES[token] : undefined;
-    const expansions = entry === undefined ? [] : typeof entry === 'string' ? [entry] : [...entry];
+    // The contractor table is scoped by TITLE, not by the claims reading:
+    // each word expands only in the titles the table names, and nowhere
+    // else.
+    const contractor = contractorShorthand(scope, token);
+    const expansions: string[] = [];
+    if (claims !== undefined) {
+      expansions.push(...(typeof claims === 'string' ? [claims] : claims));
+    } else if (contractor !== undefined) {
+      expansions.push(contractor);
+    }
     tokenTerms.push({ term: token, words: [token], expansions, kind: 'token' });
   }
   return [...spanTerms, ...tokenTerms];
@@ -277,8 +297,9 @@ export function buildFtsQueries(terms: readonly QueryTerm[]): FtsQueries | null 
  * Quoted spans become phrase queries (exact token sequence, prefix on the
  * last token) so verbatim regulatory language can be searched as written.
  * Every other token is emitted as a quoted prefix (`"tok"*`), optionally
- * grouped with a curated claims-language synonym phrase. User input can
- * never introduce FTS5 operators: every emitted piece is alphanumeric
+ * grouped with a curated expansion phrase — the claims-language synonym in
+ * a Title 38 search, the contractor phrase in a title that owns the word.
+ * User input can never introduce FTS5 operators: every emitted piece is alphanumeric
  * tokens wrapped in quotes, and the result is always passed to SQLite as a
  * bound parameter, never concatenated into SQL.
  */

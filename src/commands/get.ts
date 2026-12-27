@@ -1,4 +1,5 @@
 import { servingTitle, type AppConfig } from '../config.js';
+import { formatCodifiedTextNotice } from '../core/codified-text.js';
 import { openDemoStore } from '../core/demo-data.js';
 import { CFRService, type SectionDetail } from '../core/service.js';
 import { Store } from '../core/store.js';
@@ -87,7 +88,7 @@ export function formatGetSection(section: SectionDetail, options: FormatGetOptio
   ];
   if (section.demo === true) {
     lines.push(
-      'Warning: demo material — abbreviated curated excerpts, not complete regulatory text; verify against the current eCFR',
+      'Warning: demo material — curated excerpts, some complete provisions and some abbreviated; verify against the current eCFR',
     );
   }
   if (section.sourceUrlAtIndexDate !== null) {
@@ -96,6 +97,9 @@ export function formatGetSection(section: SectionDetail, options: FormatGetOptio
     lines.push(`Source: ${section.sourceUrlGap}`);
   }
   if (section.notice !== null) lines.push(`Notice: ${section.notice}`);
+  if (section.codifiedTextNotice !== undefined) {
+    lines.push(formatCodifiedTextNotice(section.codifiedTextNotice));
+  }
   lines.push('', md ? section.markdown : section.text);
 
   if (options.refs === true) appendRefsLines(lines, section, md);

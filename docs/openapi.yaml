@@ -39,7 +39,8 @@ info:
     `allow: GET, HEAD`. The two eCFR-fetching routes answer `503
     upstream_busy` when the upstream fetch queue is full — the request is
     refused at once instead of being parked behind the fetches already in
-    flight. Rate limiting (armed only when `CFR_ALLOW_REMOTE=1`; loopback
+    flight — and `504 upstream_unreachable` when eCFR cannot be reached or
+    gives no complete answer in time. Rate limiting (armed only when `CFR_ALLOW_REMOTE=1`; loopback
     never throttles) charges a request what it COSTS, not what it is: the
     per-peer token bucket is spent in `precheck`, BEFORE the router, so the
     price follows the path the request would take.
@@ -275,7 +276,7 @@ paths:
       summary: Full-text search over the local index
       responses:
         '200':
-          description: 'Ranked hits plus the index freshness envelope; a query that is itself an in-scope citation (4.130, 38 CFR 4.16) is pinned first on page 1. `title` selects the CFR title the search runs in (`all` is the default and searches every stored title, and every hit then carries the title it belongs to). Cache-Control: public, max-age=300.'
+          description: 'Ranked hits plus the index freshness envelope; a query that is itself an in-scope citation (4.130, 38 CFR 4.16, FAR 52.204-21) is pinned first on page 1, and a whole part (FAR Part 15) lists that part in document order. `title` selects the CFR title the search runs in (`all` is the default and searches every stored title, and every hit then carries the title it belongs to). Cache-Control: public, max-age=300.'
           headers:
             ETag:
               description: 'Strong validator over the response payload — a quoted sha256 of the exact response bytes ("sha256-<hex>", src/titan/http-server.ts#etagFor). Send it back as If-None-Match to revalidate.'
@@ -322,7 +323,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
+          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only, and the contractor acronyms (cui, cmmc, sprs, fci) expand to their phrases in the titles that own them — Titles 2, 32 and 48 for `cui`, Titles 32 and 48 for the other three; every other title, and `all`, search the words as written.'
           schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
         - name: semantic
           in: query
@@ -373,7 +374,7 @@ paths:
         - name: title
           in: query
           required: false
-          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only; any other title, and `all`, search the words as written.'
+          description: 'The CFR title to search in — a title number (e.g. 32) or `all` (every stored title, each hit labeled with its own). Defaults to all indexed titles. The scope also decides how `q` is read: the curated claims shorthand (ptsd, dic, smc, A&A …) expands to its regulatory phrases in a Title 38 search only, and the contractor acronyms (cui, cmmc, sprs, fci) expand to their phrases in the titles that own them — Titles 2, 32 and 48 for `cui`, Titles 32 and 48 for the other three; every other title, and `all`, search the words as written.'
           schema: { type: string, pattern: '^(all|[1-9]|[1-4][0-9]|50)$' }
         - name: semantic
           in: query
@@ -386,7 +387,7 @@ paths:
       summary: Full text of one section or appendix
       responses:
         '200':
-          description: 'Markdown + text + metadata + cross-references, and the CFR title the provision belongs to. With no title in the request or citation text, a unique indexed match is returned; ambiguous citations return 400 invalid_input with the matching authorities. A miss returns 404 not_found; part-scoped candidates may add title=N guidance when sibling records exist for the citation. Cache-Control: public, max-age=3600.'
+          description: 'Markdown + text + metadata + cross-references, and the CFR title the provision belongs to. FAR and DFARS name Title 48. With no title in the request or citation text, a unique indexed match is returned; ambiguous citations return 400 invalid_input with the matching authorities. A miss returns 404 not_found; part-scoped candidates may add title=N guidance when sibling records exist for the citation. Cache-Control: public, max-age=3600.'
           headers:
             ETag:
               description: 'Strong validator over the response payload — a quoted sha256 of the exact response bytes ("sha256-<hex>", src/titan/http-server.ts#etagFor). Send it back as If-None-Match to revalidate.'
@@ -629,6 +630,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/UpstreamBusy' }
+        '504': { $ref: '#/components/responses/UpstreamUnreachable' }
       parameters:
         - name: from
           in: query
@@ -656,6 +658,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/UpstreamBusy' }
+        '504': { $ref: '#/components/responses/UpstreamUnreachable' }
       parameters:
         - name: from
           in: query
@@ -689,6 +692,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/UpstreamBusy' }
+        '504': { $ref: '#/components/responses/UpstreamUnreachable' }
       parameters:
         - name: from
           in: query
@@ -722,6 +726,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/UpstreamBusy' }
+        '504': { $ref: '#/components/responses/UpstreamUnreachable' }
       parameters:
         - name: from
           in: query
@@ -824,6 +829,12 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    UpstreamUnreachable:
+      # source: src/titan/http-server.ts#createHttpServer
+      description: '{ error: "upstream_unreachable", message } — eCFR could not be reached, did not answer in time, or began to answer and the connection broke (the eCFR-fetching routes only). Unanswered attempts together wait at most 15 seconds for the full-title document, not counting time in the fetch queue; for a section redline, that is followed by one 8-second request to the section renderer. The detail is logged server-side only.'
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     InternalError:
       # source: src/titan/http-server.ts#createHttpServer
       description: '{ error: "internal_error", message } — unexpected failure; details are logged server-side only.'
@@ -875,7 +886,7 @@ components:
       properties:
         error:
           type: string
-          description: 'One of invalid_input, not_found, method_not_allowed, uri_too_long, rate_limited, upstream_busy, internal_error.'
+          description: 'One of invalid_input, not_found, method_not_allowed, uri_too_long, rate_limited, upstream_busy, upstream_unreachable, internal_error.'
         message: { type: string }
         available: { type: array, items: { type: string } }
       additionalProperties: false
@@ -1002,7 +1013,7 @@ components:
         perPage: { type: integer }
         total:
           type: integer
-          description: 'Size of the candidate set: every provision matching at least one query term, plus the pinned citation when the candidate set did not already hold it. The increment is identical on every page.'
+          description: 'Size of the candidate set: every provision matching at least one query term, plus the pinned citation when the candidate set did not already hold it. The increment is identical on every page. For a whole part (FAR Part 15), the number of provisions listed.'
         matchMode:
           type: string
           enum: [and, or]
@@ -1019,12 +1030,12 @@ components:
         notice:
           {
             type: [string, 'null'],
-            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. If the search names a title that does not exist or that the index does not hold, it says so. If an all-titles search names no title, and either finds nothing or is itself a citation, and the index lacks titles, it names the titles held or absent. Null when none of these applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search, and the titles held or absent), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
+            description: 'Contains a stale-index warning when applicable. If the query is a citation naming a title outside the search scope, it also suggests passing title=N. If the search names a title that does not exist or that the index does not hold, it says so. If an all-titles search names no title, and either finds nothing or is itself a citation, and the index lacks titles, it names the titles held or absent. If an agency name and its part disagree (FAR 252.204-7012), the name is a supplement this tool does not read, or a whole part has nothing to list, it says that. Null when none of these applies. NOTE: `notice` is NOT one field with one meaning across the API — on the search and section responses it is the stale-index warning (with the title suggestion on search, and the titles held or absent), while on the diff and redline responses it is the date-semantics disclaimer. A client that renders a generic `notice` must not generalise from one to the other.',
           }
         demo:
           {
             type: boolean,
-            description: 'True when the text behind this response is demo material (`serve --demo`): abbreviated curated excerpts, not complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+            description: 'True when the text behind this response is demo material (`serve --demo`): curated excerpts, some complete provisions and some abbreviated. Always present — false on a live index — so a client never treats an absent field as the signal.',
           }
         matchedTerms:
           type: array
@@ -1077,11 +1088,12 @@ components:
         part: { type: [string, 'null'] }
         path: { type: string }
         snippet: { type: string }
-        score: { type: number, description: 'bm25 — lower is better.' }
+        score:
+          { type: number, description: 'bm25 — lower is better. 0 when a whole part is listed.' }
         matches:
           type: array
           items: { type: string }
-          description: 'Query terms this hit answered — the term itself, or, in a Title 38 search, the corpus phrase a claims-shorthand synonym stands for (there a hit that matched "special monthly compensation" answers the term "smc"). The shorthand is Title 38 language: a search in any other title, or in `all`, reads every term as written, so the same hit does not answer "smc" there.'
+          description: 'Query terms this hit answered — the term itself, or the phrase a curated expansion stands for: in a Title 38 search the claims-shorthand phrase (a hit that matched "special monthly compensation" answers the term "smc"), and in the titles that own the word the contractor phrase (a hit that matched "cybersecurity maturity model certification" answers the term "cmmc" in Titles 32 and 48; a hit that matched "controlled unclassified information" answers the term "cui" in Titles 2, 32 and 48). Every other title, and `all`, read every term as written, so the same hit does not answer "smc" or "cmmc" there.'
         citationDisplay: { type: string, description: 'Paste-ready form, e.g. 38 C.F.R. § 4.130.' }
         sourceUrl:
           type: [string, 'null']
@@ -1116,6 +1128,30 @@ components:
             type: [string, 'null'],
             description: 'The part title from the index structure tree, without the "Part N—" prefix; null when unknown.',
           }
+        codifiedTextNotice: { $ref: '#/components/schemas/CodifiedTextNotice' }
+      additionalProperties: false
+    CodifiedTextNotice:
+      type: object
+      description: >-
+        Present only on a provision that is codified CFR text an agency
+        deviation may replace: today the FAR (48 CFR chapter 1) and the DFARS
+        (chapter 2). Absent on every other record. The words, links and
+        date come from a data file shipped with the program and are never
+        fetched.
+      required: [text, checkedOn, links]
+      properties:
+        text: { type: string }
+        checkedOn:
+          { type: string, format: date, description: When the linked pages were last read. }
+        links:
+          type: array
+          items:
+            type: object
+            required: [label, url]
+            properties:
+              label: { type: string }
+              url: { type: string, format: uri }
+            additionalProperties: false
       additionalProperties: false
     BatchSectionsResponse:
       type: object
@@ -1280,10 +1316,11 @@ components:
             never affects search ranking or candidate sets.
         indexStale: { type: boolean }
         notice: { type: [string, 'null'] }
+        codifiedTextNotice: { $ref: '#/components/schemas/CodifiedTextNotice' }
         demo:
           {
             type: boolean,
-            description: 'True when this provision text is demo material (`serve --demo`): an abbreviated curated excerpt, not the complete regulatory text. Always present — false on a live index — so a client never treats an absent field as the signal.',
+            description: 'True when this provision text is demo material (`serve --demo`): curated excerpts, some complete provisions and some abbreviated. Always present — false on a live index — so a client never treats an absent field as the signal.',
           }
       additionalProperties: false
     BrowseResult:
