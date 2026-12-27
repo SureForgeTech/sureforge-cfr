@@ -205,6 +205,53 @@ describe('a query that names no FAR or DFARS clause', () => {
   });
 });
 
+describe('an appendix name the index holds', () => {
+  // The appendix names are the index's own, and the search pins them as
+  // exact rows, the way it did on main: the notice is about a FAR or
+  // DFARS clause, and an appendix is not one.
+  it.each([
+    ['Appendix A to Part 4', '4'],
+    ['Appendix A to Subpart A of Part 18', '18'],
+    ['Appendix A to Part 105-64', '105-64'],
+    ['Appendix 1 to Subpart A of Part 435', '435'],
+    ['Appendix A to 29 CFR Part 10', '10'],
+    ['Appendix A 1 to Part 281', '281'],
+  ])('pins %s', (citation, part) => {
+    const temp = openTempStore({
+      sections: [farTalker, makeSection({ title: 38, part, citation, kind: 'appendix' })],
+    });
+    try {
+      const result = new CFRService(temp.store, 7).search({ query: citation });
+      expect(result.hits[0]).toMatchObject({ title: 38, citation, direct: true });
+      expect(result.notice ?? '').not.toContain('no exact clause was found');
+      expect(result.unmatchedTerms).not.toContain(citation);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('pins an appendix name written in another case', () => {
+    const temp = openTempStore({
+      sections: [
+        farTalker,
+        makeSection({
+          title: 38,
+          part: '4',
+          citation: 'Appendix A to Part 4',
+          kind: 'appendix',
+        }),
+      ],
+    });
+    try {
+      const result = new CFRService(temp.store, 7).search({ query: 'appendix a to part 4' });
+      expect(result.hits[0]).toMatchObject({ citation: 'Appendix A to Part 4', direct: true });
+      expect(result.notice ?? '').not.toContain('no exact clause was found');
+    } finally {
+      temp.cleanup();
+    }
+  });
+});
+
 describe('a section number with two hyphens', () => {
   it.each(['DFARS 215.404-71-1', '48 CFR 215.404-71-1'])('reads %s at a date', async (input) => {
     const section = await historicalSection({ ecfr, logger: createTestLogger() }, AT_DATE, input);
