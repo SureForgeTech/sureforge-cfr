@@ -269,6 +269,31 @@ describe('a section number with two hyphens', () => {
     expect(redline.citation).toBe('215.404-71-1');
   });
 
+  // The title is settled by the service, before the core reads anything: from the
+  // citation, whatever the index holds.
+  describe.each([
+    ['several titles', [38, 48]],
+    ['one other title', [38]],
+    ['Title 48 alone', [48]],
+  ])('through the service, with %s in the index', (_name, titles) => {
+    const held = openTempStore({
+      sections: titles.map((title) => makeSection({ title, citation: '4.125' })),
+    });
+    const service = new CFRService(held.store, 7, ecfr, createTestLogger());
+    afterAll(() => held.cleanup());
+
+    it.each(['DFARS 215.404-71-1', '48 CFR 215.404-71-1', 'DFARS 215.404-71-1(aa)'])(
+      'reads and redlines %s without a title',
+      async (input) => {
+        const section = await service.getSectionAt(AT_DATE, input);
+        expect(section).toMatchObject({ title: 48, citation: '215.404-71-1' });
+        const redline = await service.redlineBetween(FROM_DATE, TO_DATE, input);
+        expect(redline).toMatchObject({ title: 48, citation: '215.404-71-1' });
+        expect(redline.notice).not.toContain('names no title');
+      },
+    );
+  });
+
   it('is not a citation a search reads', () => {
     // The search keeps the strict grammar: a citation it reads is a
     // citation it pins, and a wider grammar there changes what a search

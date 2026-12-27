@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import {
+  EXTENDED_GRAMMAR,
   agencyClauseNumber,
   agencyProblem,
   agencyReadProblem,
@@ -793,13 +794,23 @@ function unheldTitlesNote(store: Store, titles: readonly number[]): string | und
   return notes.join('. ') || undefined;
 }
 
+/**
+ * The title a dated read's citation names. The dated reads take the extended grammar
+ * (`DFARS 215.404-71-1`), so their title is read with it too.
+ */
+function datedReadTitle(citation: string): number | undefined {
+  return (
+    parseCitation(citation)?.title ?? normalizeTitledCitation(citation, EXTENDED_GRAMMAR)?.title
+  );
+}
+
 /** Said when a dated read took its title from the index, because the request named none. */
 export function inferredTitleNote(
   requested: number | undefined,
   citation: string,
   used: number,
 ): string | undefined {
-  if (requested !== undefined || parseCitation(citation)?.title !== undefined) return undefined;
+  if (requested !== undefined || datedReadTitle(citation) !== undefined) return undefined;
   return `The citation names no title. It was read as CFR Title ${used}, the only one in this index`;
 }
 
@@ -1509,7 +1520,7 @@ export class CFRService {
   /** Resolve a single-title operation without silently preferring one authority. */
   singleIndexedTitle(title?: number, citation?: string): number {
     if (title !== undefined) return title;
-    const named = citation === undefined ? undefined : parseCitation(citation)?.title;
+    const named = citation === undefined ? undefined : datedReadTitle(citation);
     if (named !== undefined) return named;
     const [only, second] = this.store.storeSummary().titles;
     if (only !== undefined && second === undefined) return only;
