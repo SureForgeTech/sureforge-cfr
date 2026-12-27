@@ -53,6 +53,8 @@ describe('a FAR or DFARS clause the index does not hold', () => {
     ['FAR 52.204-21(a)', '52.204-21'],
     ['FAR 52.204-21(aa)', '52.204-21'],
     ['FAR 52.204-21(1)', '52.204-21'],
+    ['FAR 52.204-21(b)(1)', '52.204-21'],
+    ['DFARS 252.204-7012(b)(2)(ii)', '252.204-7012'],
     ['FAR 52.204-21,', '52.204-21'],
     ['FAR 52.204-21.', '52.204-21'],
   ])('says the clause %s names was not found', (query, cited) => {

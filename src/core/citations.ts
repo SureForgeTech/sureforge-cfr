@@ -369,9 +369,13 @@ export function agencyClauseNumber(query: string): string | null {
   const range = AGENCY_RANGES.get(name);
   if (range === undefined) return null;
   const rest = (match[2] ?? '').replace(CLAUSE_WORD_RE, '').replace(/^§\s*/, '').trim();
-  const paragraph = /\s*\(([^()]*)\)$/.exec(rest);
-  const body = paragraph === null ? rest : rest.slice(0, paragraph.index).trim();
-  if (paragraph !== null && !isParagraphDesignator(paragraph[1] ?? '')) return null;
+  let body = rest;
+  for (;;) {
+    const paragraph = /\s*\(([^()]*)\)$/.exec(body);
+    if (paragraph === null) break;
+    if (!isParagraphDesignator(paragraph[1] ?? '')) return null;
+    body = body.slice(0, paragraph.index).trim();
+  }
   const parsed = parseCitationBody(body, EXTENDED_GRAMMAR);
   if (parsed === null || parsed.kind !== 'section') return null;
   // The name must cover the part the number carries: `FAR 252.204-7012`
