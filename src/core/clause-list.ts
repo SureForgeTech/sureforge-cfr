@@ -7,7 +7,7 @@ import {
   joinSplitNumbers,
   type FoundNumber,
 } from './clause-number.js';
-import { readDetails, type ClauseDate, type ListedDetails } from './clause-words.js';
+import { hasLeftover, readDetails, type ClauseDate, type ListedDetails } from './clause-words.js';
 import { splitCsv } from './csv.js';
 
 /**
@@ -73,6 +73,8 @@ interface CellRead {
   readonly text: string;
   readonly number: FoundNumber | null;
   readonly date: ClauseDate | null;
+  /** The text of the cell that the number, the title and the date do not hold. */
+  readonly leftover: string;
 }
 
 const PAGE_RE = /^[\s-]*(?:pages?[\s:]*\d{1,4}|pages?[\s:]*\d{1,4} *(?:of|\/) *\d{1,4})[\s-]*$/i;
@@ -97,8 +99,10 @@ function unsureClause(
   before: readonly string[],
   after: readonly string[],
   title: string,
+  whole: string,
 ): boolean {
   if (mark !== null || lead !== '') return true;
+  if (hasLeftover(details.leftover, whole)) return true;
   if (before.length > 0 && after.length > 0) return true;
   if (details.alternates.length > 0 || details.statute || details.deviation) return true;
   if (details.unread.length > 0) return true;
@@ -110,7 +114,7 @@ function readWords(text: string): CellRead {
   const details = readDetails(text);
   const words = details.words.slice(0, details.titleRuns);
   const rest = details.words.slice(details.titleRuns);
-  const unknown: CellRead = { kind: 'unknown', text, number: null, date: null };
+  const unknown: CellRead = { kind: 'unknown', text, number: null, date: null, leftover: text };
   if (details.alternates.length > 0) return unknown;
   if (details.statute) return unknown;
   if (details.deviation) return unknown;
@@ -119,12 +123,18 @@ function readWords(text: string): CellRead {
   if (words.length === 0) {
     return details.date === null
       ? unknown
-      : { kind: 'date', text, number: null, date: details.date };
+      : { kind: 'date', text, number: null, date: details.date, leftover: details.leftover };
   }
   const name = words.join(' ');
   if (BASIC_RE.test(name)) return unknown;
   if (!TITLE_RE.test(name)) return unknown;
-  return { kind: 'title', text: name, number: null, date: details.date };
+  return {
+    kind: 'title',
+    text: name,
+    number: null,
+    date: details.date,
+    leftover: details.leftover,
+  };
 }
 
 /**
@@ -133,15 +143,20 @@ function readWords(text: string): CellRead {
  */
 function readCell(cell: string, role: HeaderRole | null, headed: boolean): CellRead {
   const text = cell.trim();
-  const unknown: CellRead = { kind: 'unknown', text, number: null, date: null };
+  const unknown: CellRead = { kind: 'unknown', text, number: null, date: null, leftover: text };
   // A column the reader does not know: nothing in it can be read.
   if (headed && role === null) return unknown;
   if (text === '') {
-    return headed ? { kind: 'empty', text, number: null, date: null } : unknown;
+    return headed ? { kind: 'empty', text, number: null, date: null, leftover: '' } : unknown;
   }
   const found = findNumbers(text);
   if (found.length === 1) {
-    return { kind: 'number', text, number: found[0] ?? null, date: null };
+    const number = found[0] ?? null;
+    // The cell holds a number: what stands around it is left over.
+    const lead = readLead(text.slice(0, number?.start ?? 0));
+    const rest = text.slice(number?.end ?? 0);
+    const leftover = [lead.words, lead.mark, rest].filter((part) => part !== '').join(' ');
+    return { kind: 'number', text, number, date: null, leftover };
   }
   if (found.length > 1) return unknown;
   return readWords(text);
@@ -253,7 +268,7 @@ class ListReader {
     const before = details.words.slice(0, details.titleRuns);
     const after = details.words.slice(details.titleRuns);
     const title = (before.length > 0 ? before : after).join(' ');
-    if (unsureClause(details, lead.words, lead.mark, before, after, title)) {
+    if (unsureClause(details, lead.words, lead.mark, before, after, title, text)) {
       this.unread(row.line, text);
     }
     this.current.entries.push(this.clauseEntry(row, text, first, details, title));
@@ -353,6 +368,9 @@ class ListReader {
         continue;
       }
       if (read.kind === 'empty') continue;
+      // What the number, the title and the date do not hold is left over, and
+      // a person has to look at it.
+      if (hasLeftover(read.leftover, cell)) summary.unclear = true;
       // A cell that does not hold what its column says is not read.
       if (role !== null && role !== read.kind) summary.unclear = true;
       if (read.kind === 'number') {

@@ -439,9 +439,16 @@ Two layouts can be read, and only these:
   empty only when its header is on that list. A table row with no header row is read by the look of its
   cells, and only when every cell of it is the number, the title or the date.
 
+One rule holds in every layout — a line, a table, a CSV, with a header row or without one. A clause is
+called `same_as_index` only when every visible character of its line or row is part of the number, the
+title, the date, or plain layout (the cell borders, the spaces, a leading bullet or list number). What is
+left over is quoted next to the clause, and the clause goes to a person: a cell that holds a number and
+other words never loses them.
+
 Anything else is `needs a person to look`, and the note says why: a table column the reader does not know
-(the header is quoted), a cell that says something else (`by reference`, `Basic`, `(End of clause)`, a statute,
-`Alt I`), a number that cannot be read (`52.2O4-21`, `53.204-21`), or a title or a date that was not listed.
+(the header is quoted), a cell that holds more than the number, the title or the date (a word beside the
+number, `by reference`, `(End of clause)`, a statute, `Alt I` — the words are quoted), a number that
+cannot be read (`52.2O4-21`, `53.204-21`), or a title or a date that was not listed.
 
 Every other line is either plainly neutral (a page number, a rule, a table's header, `(End of clause)`) or
 listed at the end as a line that was not read. Look at those: a line that was not read changes every clause

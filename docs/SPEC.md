@@ -94,8 +94,7 @@ Word are refused) against Title 48 in the local index. It never syncs or refresh
 makes no network request; the report carries the index date. A clause number is any
 `52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …), `752.70nn` or
 `970.52nn-n`; spaces, a line break or an invisible character inside one are read through, and what only
-looks like one is reported as unreadable. Each distinct entry
-Each distinct entry gets one status: `same_as_index`, `date differs`, `title differs`, `not found` or
+looks like one is reported as unreadable. Each distinct entry gets one status: `same_as_index`, `date differs`, `title differs`, `not found` or
 `needs a person to look` (a block that holds something the reader did not fully understand, a reserved
 section, a FAR/DFARS name on the other's number, an unreadable number, a title or a date that was not
 listed). `same_as_index` is said only when the number, the title and the date of the clause are all the
@@ -130,10 +129,17 @@ sign beside or after the number (`[ ]`, `☐`, `X`, `*`), a second clause on the
 alternate, a deviation — sends the whole block to a person: the reader never guesses whether such a line
 belongs to the clause above it or to the one below.
 
+One rule holds in every layout — a line, a table, a CSV, with a header row or without one. An entry
+may be called `same_as_index` only when every visible character of its line or row is part of the number,
+the title, the date, or plain layout (the cell borders, the spaces, a leading bullet or list number).
+Whatever is left over is quoted next to the clause, and the entry goes to a person: a cell that holds a
+number and other words never loses them.
+
 In a table, every cell must be the number of the clause, its title, its date or empty, and a column may be
-empty only when its header is on the list of harmless headers. A cell that says anything else (`by reference`,
-`Basic`, `(End of clause)`, a statute, `Alt I`) is left to a person. A table row with no header row at all
-is read by the look of its cells, and only when every cell of it is the number, the title or the date.
+empty only when its header is on the list of harmless headers. A cell that holds anything else — a word
+beside the number, `by reference`, `(End of clause)`, a statute, `Alt I` — is left to a person, and the
+words are quoted next to the clause. A table row with no header row at all is read by the look of its
+cells, and only when every cell of it is the number, the title or the date.
 
 Every line (in CSV, every row) that is not blank has one of three places: it is a clause line, it is one of
 a short list of neutral shapes (a page number, a rule, a table's header, `(End of clause)`), or it is
@@ -175,7 +181,6 @@ src/
     clause-number.ts  finds clause numbers, and what only looks like one
     clause-report.ts  compares a listed clause with the indexed one: one plain status each
     clause-layout.ts  the two short lists the reader understands: neutral headings, harmless headers
-    clause-table.ts   turns a table row into a line, by what its header says
     clause-words.ts   reads the dates, alternates and deviations out of a clause's words
     codified-text.ts  the "an agency deviation may apply" notice on FAR and DFARS text
     codified-text-notices.json  its words, links and checked-on date (data, read at startup)

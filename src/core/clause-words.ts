@@ -36,6 +36,11 @@ export interface ListedDetails {
   readonly statute: boolean;
   /** What can be no part of a title and could not be read, such as a second date. */
   readonly unread: readonly string[];
+  /**
+   * The text that is neither the number, nor the title, nor the date, nor
+   * plain layout. It is left over, and a person has to look at it.
+   */
+  readonly leftover: string;
 }
 
 /** How much text is read for one clause; what lies beyond is reported as unread. */
@@ -79,7 +84,15 @@ function findDates(text: string): FoundDate[] {
   if (!/\d\d/.test(text)) return [];
   return [...text.matchAll(DATE_RE)].flatMap((match) => {
     const date = dateFrom(match);
-    return date === null ? [] : [{ date, start: match.index, end: match.index + match[0].length }];
+    if (date === null) return [];
+    // A bracket that does not close is not part of the date.
+    const written = match[0];
+    const open = written.charAt(0);
+    const start =
+      (open === '(' && !written.endsWith(')') ? 1 : 0) +
+      (open === '[' && !written.endsWith(']') ? 1 : 0) +
+      match.index;
+    return [{ date, start, end: match.index + written.length }];
   });
 }
 
@@ -100,6 +113,30 @@ export function sameDate(left: ClauseDate, right: ClauseDate): boolean {
 /** True when there is a letter or a digit in the text. */
 export function hasWords(text: string): boolean {
   return /[\p{L}\p{N}]/u.test(text);
+}
+
+/** What is only layout: the cell borders, the spaces and the plain punctuation. */
+const PLAIN_RE = /[\s|,;.:\-–—"'/&_]/g;
+
+/** A mark: anything but a word, a space or the plain punctuation. */
+const MARK_ONLY_RE = /[^\p{L}\p{M}\p{N}\s,;.:…|\-–—"'/&_]/u;
+
+/** An empty box, such as `[ ]`. */
+const EMPTY_BOX_ONLY_RE = /\[\s*\]|\(\s*\)/;
+
+/**
+ * True when the text holds something that the number, the title and the date
+ * do not hold: a word, a mark, an empty box, or a bracket that does not
+ * close.
+ */
+export function hasLeftover(left: string, whole: string): boolean {
+  if (/[\p{L}\p{N}]/u.test(left)) return true;
+  if (EMPTY_BOX_ONLY_RE.test(left)) return true;
+  if (MARK_ONLY_RE.test(left)) return true;
+  // A bracket that does not close is left over, whatever holds it.
+  const open = (whole.match(/\(/g) ?? []).length;
+  const close = (whole.match(/\)/g) ?? []).length;
+  return open !== close;
 }
 
 /** Stands where a date, an alternate, a deviation or a statute was read and taken out. */
@@ -201,15 +238,46 @@ const RUN_END_RE = new RegExp(`[|\\n${TAKEN}]`);
 const CLOSING_RE =
   /^\(?(?:with|and|of|end of (?:clause|provision)|(?:incorporated )?by reference)\)?$/i;
 
-/** The runs of words in what is left. */
-function runsOf(text: string): string[] {
-  const runs = text.replace(JOINER_RE, '').split(RUN_END_RE).map(trimRun);
-  return runs.filter((run) => hasWords(run) && !CLOSING_RE.test(run));
+/**
+ * The runs of words in what is left: the words the reader uses, and the text
+ * it leaves over. The runs before the first date make the title; every other
+ * run is left over, and a person has to look at it.
+ */
+function readRuns(text: string): { words: string[]; titleRuns: number; leftover: string } {
+  const firstTaken = text.indexOf(TAKEN);
+  const words: string[] = [];
+  const kept: string[] = [];
+  const left: string[] = [];
+  let titleRuns = 0;
+  let at = 0;
+  const parts = text.replace(JOINER_RE, (match) => ' '.repeat(match.length)).split(RUN_END_RE);
+  for (const part of parts) {
+    const read = trimRun(part);
+    if (hasWords(read) && !CLOSING_RE.test(read)) {
+      words.push(read);
+      kept.push(part);
+      // A run before the first date is part of the title.
+      if (firstTaken === -1 || at < firstTaken) titleRuns += 1;
+    } else {
+      left.push(part);
+    }
+    at += part.length + 1;
+  }
+  // The title is the runs before the first date, or, when there are none, all
+  // of them; what is left over is what the title does not hold.
+  const title = titleRuns > 0 ? titleRuns : kept.length;
+  return {
+    words,
+    titleRuns,
+    // What is only layout is not left over: the cell borders, the spaces and
+    // the plain punctuation.
+    leftover: (left.join('') + kept.slice(title).join(' ')).replace(PLAIN_RE, ''),
+  };
 }
 
 /** Any sign but plain punctuation: a footnote mark, a check mark, an arrow. Only a person can read it. */
 const MARK_RE = new RegExp(
-  `[^\\p{L}\\p{M}\\p{N}\\s,;:.…|()\\[\\]{}"'“”‘’/&_\\u2014\\u2015${TAKEN}-]`,
+  `[^\\p{L}\\p{M}\\p{N}\\s,;:.…|()\\[\\]{}"'“”‘’/&_\\u2014\\u2015${TAKEN}-]|\\[[^\\]]*\\]`,
   'u',
 );
 
@@ -228,11 +296,12 @@ export function readDetails(raw: string): ListedDetails {
   const plain = named.replace(DEVIATION_RE, TAKEN);
   const { alternates, text: undated } = takeAlternates(plain);
   const dates = takeDates(undated);
-  const title = dates.text.split(TAKEN, 1)[0] ?? '';
   const mark = MARK_RE.exec(named);
+  const runs = readRuns(dates.text);
   return {
-    words: runsOf(dates.text),
-    titleRuns: runsOf(title + TAKEN).length,
+    words: runs.words,
+    titleRuns: runs.titleRuns,
+    leftover: runs.leftover,
     date: dates.date,
     alternates,
     deviation: plain !== named,

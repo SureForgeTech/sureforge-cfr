@@ -211,10 +211,16 @@ function compareClause(listed: ListedClause, indexed: PrintedClause | null): Cla
 
 /** A clause that is not in the index, or that cannot be read as a clause number. */
 function verdictOnMissing(listed: ListedClause): Verdict {
+  // What was left over is shown next to the clause, so that no word of the
+  // list is lost.
+  const unsure = listed.unclear.length > 0 ? [unreadNote(listed.unclear)] : [];
   if (listed.conflict !== null || !listed.readable) {
-    return { status: 'needs a person to look', notes: [listed.conflict ?? UNREADABLE_NOTE] };
+    return {
+      status: 'needs a person to look',
+      notes: [listed.conflict ?? UNREADABLE_NOTE, ...unsure],
+    };
   }
-  return { status: 'not found', notes: [NOT_FOUND_NOTE] };
+  return { status: 'not found', notes: [NOT_FOUND_NOTE, ...unsure] };
 }
 
 /** True for an entry that is a number and nothing else. */
