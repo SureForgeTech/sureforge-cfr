@@ -464,15 +464,26 @@ than the number, the title or the date (a word beside the number, `by reference`
 statute, `Alt I`), a number that cannot be read (`52.2O4-21`, `53.204-21`), a line that names an
 alternate, or more than one clause on one line.
 
-Every non-empty line of the input is in the output, word for word. A line that holds no clause is listed at
-the end as a line that was not read, with its line number. The reader does not bind a sentence above or
-below a clause to that clause: a sentence such as `Clauses overridden by this solicitation:` is shown
-among the lines that were not read, so nothing is hidden, and `docs/SPEC.md` §3 writes the rules down in
-full.
+Every non-empty line of the input is in the output, word for word. The JSON and the CSV report hold
+every one of them: a line that holds no clause is in `linesNotRead`, with its line number, and nothing is
+cut short. The table is read on a terminal, so it shows the first 100 of those lines and then says how
+many it did not show, and that `--format csv` and `--format json` show every one of them. The reader
+does not bind a sentence above or below a clause to that clause: a sentence such as `Clauses overridden by
+this solicitation:` is shown among the lines that were not read, so nothing is hidden, and
+`docs/SPEC.md` §3 writes the rules down in full.
 
-Every report carries the index date, and a list is never cut short (a file over 5 MB is refused). The exit code
-is 0 whatever the statuses are, 2 when the file cannot be read or lists no clause, and 3 when Title 48 is not
-indexed.
+In the CSV report a cell that begins with `-`, `=`, `+` or `@` gets a leading apostrophe, so that a
+spreadsheet does not run it as a formula. The JSON report is exact: nothing is added to the text of a
+line.
+
+Text that comes from the list file is shown in the table with its control characters made visible
+(`\x1b`, `\r`, `\u202e`), so that a list cannot write on the terminal. The JSON report escapes them,
+and the CSV report writes the text as the file holds it.
+
+Every report carries the index date, and the JSON and the CSV report never cut a list short (a file
+over 5 MB is refused); the table shows the first 100 lines that were not read and says how many it did not
+show. The exit code is 0 whatever the statuses are, 2 when the file cannot be read or lists no clause, and
+3 when Title 48 is not indexed.
 
 `cfr-free doctor` runs offline readiness checks — Node.js version (at least
 22.16), index open/integrity, index file permissions, and MCP client

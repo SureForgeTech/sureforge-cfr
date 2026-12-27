@@ -149,11 +149,20 @@ There is no fuzzy reading: an address is not taken out of a line, HTML is not ha
 and no look-alike character is read. A line that holds any of these goes to a person, with the line quoted.
 
 Every non-empty line of the input has one of two places: it is a clause, or it is reported in `linesNotRead`
-(all counted, the first 100 shown) with its line number. A line is never silently left out: every non-empty
-line of the input is in the output, word for word. The reader does not bind a sentence above or below a
-clause to that clause: the sentence is shown as a line it did not read, and the clause is left to what its
-own line says. Exact repeats of a matching line are counted in `other_lines`; an entry that a person has
-to look at is never folded into another one.
+(all of them, never a cap) with its line number. A line is never silently left out: every non-empty
+line of the input is in the output, word for word. The JSON and the CSV report hold every one of them; the
+table shows the first 100 of the lines that were not read and then says how many it did not show, and that
+`--format csv` and `--format json` show every one of them. The reader does not bind a sentence above or
+below a clause to that clause: the sentence is shown as a line it did not read, and the clause is left to
+what its own line says. Exact repeats of a matching line are counted in `other_lines`; an entry that a
+person has to look at is never folded into another one.
+
+A cell of the CSV report that begins with `-`, `=`, `+` or `@` gets a leading apostrophe, so that a
+spreadsheet does not run it as a formula; the JSON report is exact and adds nothing to the text. Text that
+comes from the list file is shown in the table with its control characters made visible (`\x1b`, `\r`,
+`\u202e`), so that a list cannot write on the terminal; the JSON report escapes them and the CSV report
+writes the text as the file holds it.
+
 A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
 a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and

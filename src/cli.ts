@@ -98,6 +98,9 @@ Usage:
                           index: number, listed title and date, indexed heading and date,
                           any alternate named, and one plain status. Reads text, Markdown
                           and CSV, not PDF or Word. The file stays on this computer
+                          The JSON and CSV reports hold every line of the list; the table
+                          shows the first 100 lines that were not read, and says how many
+                          it did not show; --format csv and --format json show every one
   cfr-free doctor [--json]
                           Check Node version, index health, permissions, and MCP client config
   cfr-free help           Show this help

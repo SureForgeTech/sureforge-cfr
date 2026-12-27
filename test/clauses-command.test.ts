@@ -145,6 +145,113 @@ describe('cfr-free clauses', () => {
     );
   });
 
+  it('holds every line of a long list in the JSON and the CSV report, and the table says how many it did not show', async () => {
+    const prose = Array.from(
+      { length: 150 },
+      (_row, at) => `The solicitation says this in prose line ${at + 1}.`,
+    );
+    const clause =
+      '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)';
+    const file = listFile('long.txt', [clause, ...prose].join('\n'));
+    const table = await run([file]);
+    const csv = await run([file, '--format', 'csv']);
+    const json = await run([file, '--format', 'json']);
+    // The JSON report holds every line of the list, word for word.
+    const report = JSON.parse(json.out);
+    expect(report.linesNotRead.total).toBe(150);
+    expect(report.linesNotRead.lines).toHaveLength(150);
+    expect(report.linesNotRead.lines.map((line: { text: string }) => line.text)).toEqual(prose);
+    // The CSV report holds every line of the list too.
+    const rows = splitCsv(csv.out).filter((row) => row.length > 1);
+    const notRead = rows.filter((row) => row[0] === 'line not read');
+    expect(notRead).toHaveLength(150);
+    expect(notRead.map((row) => row[2] ?? '')).toEqual(prose);
+    // The table shows the first hundred, and says how many it did not show.
+    expect(table.out).toContain('and 50 more lines are not shown here');
+    expect(table.out).toContain('--format csv or --format json shows every one of them');
+    expect(table.out).toContain(prose[0] ?? '');
+    expect(table.out).toContain(prose[99] ?? '');
+    expect(table.out).not.toContain(prose[100] ?? '');
+    // The help says the same.
+    expect(commandUsage('clauses')).toContain('shows the first 100 lines that were not read');
+    expect(commandUsage('clauses')).toContain('--format csv and --format json show every one');
+  });
+
+  it('keeps a cell that a spreadsheet would run as a formula as text, and the JSON report exact', async () => {
+    const marks = ['-', '=', '+', '@'];
+    const tail =
+      '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)';
+    const file = listFile(
+      'formula.txt',
+      [
+        '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)',
+        ...marks.map((mark) => `${mark} ${tail}`),
+      ].join('\n'),
+    );
+    const csv = await run([file, '--format', 'csv']);
+    const rows = splitCsv(csv.out).filter((row) => row.length > 1);
+    const texts = rows.slice(1).map((row) => row[2] ?? '');
+    for (const mark of marks) {
+      // The CSV cell gets a leading apostrophe, so that a spreadsheet keeps it as text.
+      expect(texts).toContain(`'${mark} ${tail}`);
+    }
+    // The JSON report is exact: nothing is added to the text of a line.
+    const json = await run([file, '--format', 'json']);
+    const exact = JSON.parse(json.out).clauses.map((row: { text: string }) => row.text);
+    for (const mark of marks) {
+      expect(exact).toContain(`${mark} ${tail}`);
+    }
+  });
+
+  it('shows the control characters of the list file instead of obeying them', async () => {
+    const esc = '\u001b';
+    const bel = '\u0007';
+    const bidi = '\u202e';
+    const file = listFile(
+      'control.txt',
+      [
+        'Clauses',
+        '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021)',
+        `clear the screen ${esc}[2J`,
+        `set the title ${esc}]0;window title${bel}`,
+        `write it backwards ${bidi}and back`,
+      ].join('\n'),
+    );
+    const { out } = await run([file]);
+    // No control character of the list file reaches the terminal as it is.
+    expect(out).not.toContain(esc);
+    expect(out).not.toContain(bel);
+    expect(out).not.toContain(bidi);
+    // Each one of them is shown as text.
+    expect(out).toContain('\\x1b');
+    expect(out).toContain('\\x07');
+    expect(out).toContain('\\u202e');
+    expect(out).toContain('clear the screen \\x1b[2J');
+    // A carriage return in a cell of a CSV file is shown too.
+    const csvFile = listFile(
+      'control.csv',
+      `Clause,Title,Date\r\n52.204-21,"one\rtwo",NOV 2021\r\n`,
+    );
+    const csv = await run([csvFile]);
+    expect(csv.code).toBe(EXIT.OK);
+    expect(csv.out).not.toContain('\r');
+    expect(csv.out).toContain('one\\r');
+  });
+
+  it('gives a person every line of its own: two lines that are the same are two rows', async () => {
+    const line =
+      '52.204-21 Basic Safeguarding of Covered Contractor Information Systems (NOV 2021) by reference';
+    const { out } = await run([listFile('twins.txt', [line, line].join('\n')), '--format', 'json']);
+    const report = JSON.parse(out);
+    // A line for a person is never folded into another one.
+    expect(report.clauses).toHaveLength(2);
+    expect(report.clauses.map((row: { line: number }) => row.line)).toEqual([1, 2]);
+    for (const row of report.clauses) {
+      expect(row.status).toBe('needs a person to look');
+      expect(row.otherLines).toEqual([]);
+    }
+  });
+
   it('reads CSV, and the UTF-16 text that Excel saves', async () => {
     const csv = 'Clause,Title,Date\r\n52.204-7,System for Award Management,NOV 2024\r\n';
     const plain = await run([listFile('list.CSV', `\ufeff${csv}`), '--format', 'json']);

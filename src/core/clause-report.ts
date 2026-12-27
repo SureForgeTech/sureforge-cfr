@@ -70,7 +70,7 @@ export interface ClauseReport {
   /** The lines that were not read. */
   readonly linesNotRead: {
     readonly total: number;
-    /** The first of them; `total` counts them all. */
+    /** Every one of them, word for word. Nothing is cut short. */
     readonly lines: readonly UnreadLine[];
   };
 }
@@ -80,9 +80,6 @@ export interface UnreadLine {
   readonly line: number;
   readonly text: string;
 }
-
-/** How many of the lines that were not read a report shows. */
-const MAX_LINES_SHOWN = 100;
 
 export const CLAUSE_NOTICE =
   'This compares numbers, titles and dates. It does not say whether a clause applies to you, ' +
@@ -144,7 +141,7 @@ export function checkClauses(listed: ClauseList, indexDate: string | null): Clau
     clauses,
     linesNotRead: {
       total: listed.notRead.length,
-      lines: listed.notRead.slice(0, MAX_LINES_SHOWN),
+      lines: listed.notRead,
     },
   };
 }

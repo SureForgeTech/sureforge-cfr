@@ -248,6 +248,23 @@ describe('a table', () => {
     for (const clause of clauses) expect(clause.status).toBe(PERSON);
   });
 
+  it.each([
+    [
+      'a by-reference date cell under a column the reader does not know',
+      `| Clause | Title | Revised | Date |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2019 by reference | NOV 2021 |`,
+    ],
+    [
+      'a by-reference date cell beside a column the reader does not know',
+      `| Clause | Title | Date | Revised |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 by reference | NOV 2019 |`,
+    ],
+  ])('gives a person every row when there is %s', (_name, table) => {
+    // The header gate: a column the reader does not know sends every row of
+    // the table to a person, whatever the cells of the row hold.
+    const { clauses } = read(table);
+    expect(clauses.length).toBeGreaterThan(0);
+    for (const clause of clauses) expect(clause.status).toBe(PERSON);
+  });
+
   it('gives a clause whose number is a link an entry', () => {
     const { clauses } = read(
       `| Clause | Title | Date |\n| [${CLAUSE}](https://www.acquisition.gov/far/${CLAUSE}) | ${TITLE_TEXT} | NOV 2021 |`,

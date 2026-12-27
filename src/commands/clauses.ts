@@ -128,10 +128,66 @@ const CSV_COLUMNS: readonly (readonly [string, (row: ClauseRow) => string | numb
   ['other_lines', (row) => row.otherLines.join(' ')],
 ];
 
-/** The lines that were not read, and a last word on how many of them are not shown. */
-function linesNotRead({ linesNotRead: { total, lines } }: ClauseReport) {
-  const more = total - lines.length;
-  return [...lines, ...(more > 0 ? [{ line: null, text: `and ${more} more lines` }] : [])];
+/**
+ * How many of the lines that were not read the table shows. The table is read
+ * on a terminal, and it is the only report that stops: the CSV and the JSON
+ * report hold every one of them.
+ */
+const MAX_LINES_SHOWN = 100;
+
+/**
+ * The text of a list file, with its control characters shown as text. A list
+ * must not be able to write on the terminal: the escape, the carriage return
+ * and the bidirectional override are shown, not obeyed. The JSON report
+ * escapes them already, and the CSV report writes them as the file holds them.
+ */
+function visible(text: string): string {
+  let out = '';
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    const control =
+      code < 0x20 ||
+      (code >= 0x7f && code <= 0x9f) ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069);
+    if (!control) {
+      out += char;
+      continue;
+    }
+    if (code === 0x09) {
+      out += '\\t';
+      continue;
+    }
+    if (code === 0x0a) {
+      out += '\\n';
+      continue;
+    }
+    if (code === 0x0d) {
+      out += '\\r';
+      continue;
+    }
+    const hex = code.toString(16);
+    out += code > 0x7f ? `\\u${hex.padStart(4, '0')}` : `\\x${hex.padStart(2, '0')}`;
+  }
+  return out;
+}
+
+/**
+ * The lines that were not read, as the table shows them: the first hundred,
+ * and then a line that says how many are not shown, and which report shows
+ * every one of them.
+ */
+function tableLinesNotRead(report: ClauseReport): readonly string[] {
+  const { total, lines } = report.linesNotRead;
+  const shown = lines.slice(0, MAX_LINES_SHOWN);
+  const more = total - shown.length;
+  const out = shown.map(({ line, text }) => `    line ${line}: ${visible(text)}`);
+  if (more > 0) {
+    out.push(
+      `    and ${more} more lines are not shown here; --format csv or --format json shows every one of them`,
+    );
+  }
+  return out;
 }
 
 function formatCsv(report: ClauseReport): string {
@@ -141,11 +197,11 @@ function formatCsv(report: ClauseReport): string {
     csvRow([...CSV_COLUMNS.map(([, read]) => String(read(row) ?? '')), date]),
   );
   // A spreadsheet has one table, so a line that was not read is a row with its own status.
-  for (const { line, text } of linesNotRead(report)) {
+  for (const { line, text } of report.linesNotRead.lines) {
     const cells = new Map([
       ['status', 'line not read'],
       ['text', text],
-      ['line', String(line ?? '')],
+      ['line', String(line)],
     ]);
     rows.push(csvRow([...names.map((name) => cells.get(name) ?? ''), date]));
   }
@@ -168,17 +224,17 @@ function tableRow(row: ClauseRow): string[] {
       String(row.line),
       '',
     ]),
-    `    list: ${row.text}`,
+    `    list: ${visible(row.text)}`,
   ];
   if (row.listedTitle !== null && row.listedTitle !== row.indexedTitle) {
-    lines.push(`    listed title: ${row.listedTitle}`);
+    lines.push(`    listed title: ${visible(row.listedTitle)}`);
     if (row.indexedTitle !== null) lines.push(`    indexed title: ${row.indexedTitle}`);
   }
   if (row.listedDate !== null && row.listedDate !== row.indexedDate) {
     lines.push(`    listed date: ${row.listedDate}`);
     if (row.indexedDate !== null) lines.push(`    indexed date: ${row.indexedDate}`);
   }
-  if (row.alternate !== null) lines.push(`    alternate: ${row.alternate}`);
+  if (row.alternate !== null) lines.push(`    alternate: ${visible(row.alternate)}`);
   if (row.note !== null) lines.push(`    ${row.note}`);
   if (row.otherLines.length > 0) lines.push(`    also on line ${row.otherLines.join(', ')}`);
   if (row.link !== null) lines.push(`    ${row.link}`);
@@ -205,9 +261,7 @@ function formatTable(report: ClauseReport): string {
   if (total > 0) {
     lines.push('', 'LINES NOT READ (no clause was found in them; look at them)');
   }
-  for (const { line, text } of linesNotRead(report)) {
-    lines.push(line === null ? `    ${text}` : `    line ${line}: ${text}`);
-  }
+  lines.push(...tableLinesNotRead(report));
   return `${lines.join('\n')}\n`;
 }
 
