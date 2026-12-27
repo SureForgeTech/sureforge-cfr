@@ -123,7 +123,8 @@ Next: [connect an AI app](#use-with-claude-mcp), or follow
 - **Reading and citation checks:** `cfr-free get` reads one provision
   directly, `cfr-free refs` shows outgoing, cross-title, incoming and
   statutory citation links, `cfr-free cite-check` verifies citations in text
-  or a file against the local index, and `cfr-free doctor` runs offline
+  or a file against the local index, `cfr-free clauses` checks the clause list
+  of a solicitation, and `cfr-free doctor` runs offline
   readiness checks for Node, the index and MCP client configuration.
   `get`, `refs` and `cite-check` run the same startup readiness refresh as
   `search` when a configured title is missing or stale; with an already-populated
@@ -400,6 +401,108 @@ cfr-free cite-check notes.md
 cfr-free cite-check --text "See 38 CFR 4.130 and 28 CFR 16.3."
 cfr-free cite-check notes.md --json --title 38
 ```
+
+`cfr-free clauses` reads the FAR, DFARS and other agency clauses listed in a solicitation and checks each one
+against Title 48 in the local index:
+
+```bash
+cfr-free clauses section-i.txt
+cfr-free clauses clause-list.csv --format csv > checked.csv
+cfr-free clauses clause-list.md --format json
+```
+
+The file is read on your computer and goes nowhere: the command makes no network request, not even to refresh
+an old index. It reads plain text, Markdown and CSV. PDF and Word files are not supported, so save the list as
+text first. For each clause you get the clause number, the line it was read from word for word, the
+listed title and date, the indexed heading and the date printed in the indexed clause, any alternate named,
+a link, and one status. The tool prefers to ask a person: it says `same_as_index` only when the whole line
+says so.
+
+**Nothing is ever removed from a line.** A line is split into its parts by fixed patterns, written out as
+literals, and the parts are then compared with the index as plain text. Every row shows the complete
+original line or row, whatever its status. There is no list of harmless words.
+
+There are five statuses, one plain status for every row:
+
+- `same_as_index`: the number, the title and the date are the ones the index holds.
+- `date differs`: the number and the title are the index's, and the date is another well-formed date. The
+  row shows both dates. **A different date is something to check, not an error in the solicitation** —
+  older dates and deviations can be intentional.
+- `title differs`: the number is in the index and the date is well formed, and the title is other text.
+  The row shows the complete title text as written and the index's title; when the date differs as well,
+  the note says both.
+- `not found`: the number is not in the index. The row shows the complete line.
+- `needs a person to look`: everything else, with the note saying why.
+
+The report says at the top, once, what it compares: numbers, titles and dates, and it does not say whether
+a clause applies to you, or whether the document changes it.
+
+Two layouts can be read, and only these:
+
+- a **clause line**: the whole line must be, from the first character to the last: optional spaces;
+  optionally ONE list mark (`-`, `*`, or digits with `.` or `)`); optionally `FAR` or `DFARS` when it
+  fits the number; the number; spaces; the title; spaces; the date in brackets; optional spaces. The
+  part of the number may run to four digits, so a supplement of the FAR is read too (`5352.204-9000`). The title
+  is compared with the index's title as plain strings — the letter case and the runs of spaces do not
+  matter, and one optional final full stop is allowed — and the date as a month and a year. A line with
+  more than one clause number goes to a person.
+- a **table row**: only with a header row whose column names are all from a short written list — number,
+  title, date and their close spellings — and the header must name all three. Each cell must hold its own
+  kind and nothing else: the number cell the number, the title cell a title, the date cell a date, in
+  brackets or out of them. Any other column, an extra cell, a missing header, or a cell that holds
+  anything else sends every row of that table to a person. A header belongs to one table: a blank line, a
+  line that is not a table row, or another header line ends a Markdown table, and the table that follows
+  needs a header of its own. A CSV file is the same: a header line further down it is the header of the
+  table that follows it. A header that names the same column twice — two titles, two dates, two numbers —
+  sends every row of that table to a person. A row is compared only when every cell of it was compared: a
+  cell the reader did not compare sends the row to a person.
+
+An alternate (`Alternate I (NOV 2021)`) in a line, or in the line behind it, makes that line a line for a
+person, with the note that an alternate is named: the listed date may be the alternate's date, and not the
+clause's.
+
+**The date the index prints comes from the clause's own title line, and from nowhere else.** The title
+line is the line whose text before the bracket is the heading of the section, whatever its letter case,
+its runs of spaces and its final full stop. A body paragraph that ends in a date, or the line of an
+alternate, is not the title line: it prints no date, and the clause goes to a person. So does a clause
+whose section prints two title lines with different dates: the index cannot say which one is the
+clause's.
+
+A quoted cell of a CSV file ends at its closing quote: a separator, the end of the record or the end of
+the file must follow it. Text behind it makes the row a row for a person, and the row keeps its text
+word for word. The separator of a CSV file is the one the first line uses outside the quoted cells: a
+mark inside a quoted cell is part of the cell, and not a separator.
+
+There is no fuzzy reading: an address is not taken out of a line, HTML is not handled, no words are joined
+and no look-alike character is read. A line that holds any of these goes to a person, with the line quoted.
+
+Anything else is `needs a person to look`, and the note says why: a line that does not hold the
+number, the title and the date in one piece, a table column the reader does not know, a cell that holds more
+than the number, the title or the date (a word beside the number, `by reference`, `(End of clause)`, a
+statute, `Alt I`), a number that cannot be read (`52.2O4-21`, `53.204-21`), a line that names an
+alternate, or more than one clause on one line.
+
+Every non-empty line of the input is in the output, word for word. The JSON and the CSV report hold
+every one of them: a line that holds no clause is in `linesNotRead`, with its line number, and nothing is
+cut short. The table is read on a terminal, so it shows the first 100 of those lines and then says how
+many it did not show, and that `--format csv` and `--format json` show every one of them. The reader
+does not bind a sentence above or below a clause to that clause: a sentence such as `Clauses overridden by
+this solicitation:` is shown among the lines that were not read, so nothing is hidden, and
+`docs/SPEC.md` §3 writes the rules down in full.
+
+In the CSV report a cell that begins with `-`, `=`, `+` or `@` gets a leading apostrophe, so that a
+spreadsheet does not run it as a formula. The JSON report is exact: nothing is added to the text of a
+line.
+
+Text that comes from the list file is shown in the table with its control characters made visible
+(`\x1b`, `\r`, `\u202e`), so that a list cannot write on the terminal. The name of the file and the
+error texts that name it are shown the same way, and so is the heading the index holds. The JSON report
+escapes them, and the CSV report writes the text as the file holds it.
+
+Every report carries the index date, and the JSON and the CSV report never cut a list short (a file
+over 5 MB is refused); the table shows the first 100 lines that were not read and says how many it did not
+show. The exit code is 0 whatever the statuses are, 2 when the file cannot be read or lists no clause, and
+3 when Title 48 is not indexed.
 
 `cfr-free doctor` runs offline readiness checks — Node.js version (at least
 22.16), index open/integrity, index file permissions, and MCP client
@@ -782,8 +885,8 @@ eCFR API ──sync──▶ SQLite (sections + FTS5 + structure meta)
 - `src/titan/` — HTTP JSON API
 - `src/commands/` — one entrypoint per subcommand: `mcp`, `mcp install`,
   `update`, `diff`, `compare`, `redline`, `historical`, `search`, `get`,
-  `refs`, `cite-check`, `doctor`, `serve`, `export`, `verify`, and the
-  `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
+  `refs`, `cite-check`, `clauses`, `doctor`, `serve`, `export`, `verify`,
+  and the `vibe` tooling (`help` and `version` dispatch from `src/cli.ts`)
 - `docs/SPEC.md` — the design authority
 
 Sync is atomic: the title's slice of the index is replaced inside one

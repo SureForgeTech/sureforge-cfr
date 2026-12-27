@@ -16,7 +16,7 @@ A self-hosted **Code of Federal Regulations (CFR) data service ("Titan")** plus 
 Single npm package, one CLI (`cfr-free`) with subcommands (default: `mcp`):
 
 ```
-mcp  mcp install  vibe  update  diff  compare  redline  historical  search  get  refs  cite-check  doctor  serve  demo  export  verify  help  version
+mcp  mcp install  vibe  update  diff  compare  redline  historical  search  get  refs  cite-check  clauses  doctor  serve  demo  export  verify  help  version
 ```
 
 Signatures and one-line purposes live in `USAGE` (`src/cli.ts`); `help`
@@ -88,7 +88,122 @@ checked (`summary.truncated` is true past that), and the CLI exits 1 when any ci
 ambiguous or mismatched. `get`, `refs` and `cite-check` run the same startup readiness refresh as
 `search` when configured titles are missing or stale unless `CFR_AUTO_SYNC=0` (a failed refresh
 falls back to the existing rows);
-`--demo` reads the offline demo data. `cfr-free doctor [--json]` runs offline
+`--demo` reads the offline demo data. `cfr-free clauses <file>` (`--format table|csv|json`)
+checks the clause list of a solicitation (text, Markdown or CSV by its `.csv` name; PDF and
+Word are refused) against Title 48 in the local index. It never syncs or refreshes, so it
+makes no network request; the report carries the index date. The title check, the clauses and the issue
+date are read in one snapshot of the index, so that a sync that runs while the command reads does not mix
+two revisions of Title 48. A clause number is any
+`52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …), `752.70nn` or
+`970.52nn-n`; the part of the number may run to four digits, so `5352.204-9000` is read
+in a plain line and in a cell of a number column; spaces inside one are read through, and what only
+looks like one is reported as unreadable.
+
+**Nothing is ever removed from a line.** A line is split into its parts by fixed patterns,
+written out as literals, and the parts are then compared with the index as plain text. Nothing is taken
+out of a line: the complete original line, or the complete original row, is quoted in the report whatever
+the status is. There is no list of harmless words.
+
+**No expression may take quadratic time.** A line is split by hand, step by step: the spaces between the
+number and the title, the spaces at the end of a line and the name of a column header are read with
+scans, not with expressions that match the same run of characters twice over. A line of 200,000
+characters is read in less than a second, as a plain line, as a row of a table and as a cell of a CSV
+file.
+
+There are five statuses, one plain status for every row of the list:
+
+- `same_as_index` — the number, the title and the date are the ones the index holds.
+- `date differs` — the number and the title are the index's, and the date is another well-formed date.
+  The row shows both dates. A different date is something to check, not an error in the solicitation:
+  older dates and deviations can be intentional.
+- `title differs` — the number is in the index and the date is well formed, and the title is other text.
+  The row shows the complete title text as written and the index's title; when the date differs as well,
+  the note says both.
+- `not found` — the number is not in the index. The row shows the complete line.
+- `needs a person to look` — everything else: the line does not split in one piece, it holds more than one
+  clause number, it names an alternate, or the indexed clause prints no title or no date. The note says why.
+
+The tool prefers to ask a person: it says `same_as_index` only when the whole line says so, and the report
+says once at the top that it compares numbers, titles and dates and that it does not say whether a clause
+applies to you, or whether the document changes it.
+
+The parts of a plain line are exactly this, and nothing else is allowed anywhere in it: optional spaces;
+optionally ONE list mark (`-`, `*`, or digits with `.` or `)`); optionally `FAR` or `DFARS` when it fits
+the number (FAR is parts 1-99, DFARS parts 200-299); the number; spaces; the title; spaces; the date in
+brackets; optional spaces. The title is compared with the index's title as plain strings: the letter case
+and the runs of spaces do not matter, and one optional final full stop is allowed. The date is compared as
+a month and a year. A line that holds more than one clause number goes to a person, and so does a line
+whose number is not the one the index holds.
+
+An alternate (`Alternate I (NOV 2021)`) in a line, or in the line behind it, makes that line a line for a
+person, with the note that an alternate is named: the listed date may be the alternate's date, and not the
+clause's.
+
+**The date the index prints comes from the clause's own title line, and from nowhere else.** The title
+line is the line whose text before the bracket is the heading of the section, whatever its letter case,
+its runs of spaces and its final full stop. A body paragraph that ends in a date (`(a) Text only
+(FEB 1998)`), or the line of an alternate (`Alternate I (NOV 2021)`), is not the title line: it prints no
+date. A section that prints no such line prints no date, and so does a section that prints two of them
+with different dates: the index cannot say which one is the clause's date. A clause whose index prints no
+date goes to a person, with the note that the indexed clause prints no date.
+
+A table or a CSV file is read only with a header row whose column names are all from the short list below,
+and the header must name a column of numbers, a column of titles and a column of dates. Each cell must
+hold its own kind and nothing else: the number cell the number, the title cell a title, the date cell a
+date, in brackets or out of them. Any other column, an extra cell, a missing header, or a cell that holds
+anything else sends every row of that table to a person, with the row as it was written. A row whose cells
+are read is compared with the index in the same words as a plain line.
+
+**A header belongs to ONE table.** A blank line, a line that is not a table row, or another header line
+ends a Markdown table: the table that follows has a header of its own, and a table with no header of its
+own is not read, so every row of it goes to a person. A CSV file is one table in the same way, and a
+header line further down it is the header of the table that follows it.
+
+A header that names the same column twice — two titles, two dates, two numbers — is a header the reader
+cannot read: every row of that table goes to a person. A column name is one of the reader's own names:
+a name the reader inherits from somewhere else (`constructor`) names no column the reader knows, and the
+header that holds it is a header the reader cannot read.
+
+**A quoted cell of a CSV file ends at its closing quote.** A cell is `"..."` and nothing else: a
+separator, the end of the record or the end of the file must follow the closing quote. Text behind it is
+not part of the cell, and the row is a row for a person, with the row as it was written. The separator of
+a CSV file — the comma, the semicolon or the tab — is the one the first line uses outside the quoted
+cells: a mark inside a quoted cell is part of the cell, and not a separator.
+
+**A row is compared only when every cell of it was compared.** The reader compares one cell for each
+column the header names, and the row must hold nothing else: a cell the reader did not compare — a cell
+more or less than the header names, or a column the header names twice — sends the row to a person. No
+cell of a row is ever judged under a column it does not belong to, and no cell is ever left out.
+
+The reader does not look for words that signal trouble, and it knows one short list:
+
+- **the column headers** — `number`, `no`, `clause`, `clause no`, `clause number`, `provision`,
+  `provision no`, `provision number`, `title`, `clause title`, `name`, `date`, `effective date`,
+  `date effective`, `month/year`, `month and year`. A table with any other header, or with no header row
+  at all, is not read: every row of it goes to a person. There is no list of neutral headings: a heading is
+  a line like any other, and it is shown among the lines that were not read.
+
+There is no fuzzy reading: an address is not taken out of a line, HTML is not handled, no words are joined
+and no look-alike character is read. A line that holds any of these goes to a person, with the line quoted.
+
+Every non-empty line of the input has one of two places: it is a clause, or it is reported in `linesNotRead`
+(all of them, never a cap) with its line number. A line is never silently left out: every non-empty
+line of the input is in the output, word for word. The JSON and the CSV report hold every one of them; the
+table shows the first 100 of the lines that were not read and then says how many it did not show, and that
+`--format csv` and `--format json` show every one of them. The reader does not bind a sentence above or
+below a clause to that clause: the sentence is shown as a line it did not read, and the clause is left to
+what its own line says. Exact repeats of a matching line are counted in `other_lines`; an entry that a
+person has to look at is never folded into another one.
+
+A cell of the CSV report that begins with `-`, `=`, `+` or `@` gets a leading apostrophe, so that a
+spreadsheet does not run it as a formula; the JSON report is exact and adds nothing to the text. Text that
+comes from the list file is shown in the table with its control characters made visible (`\x1b`, `\r`,
+`\u202e`), so that a list cannot write on the terminal; the JSON report escapes them and the CSV report
+writes the text as the file holds it. The name of the file and the error texts that name it are shown
+the same way, and so is the heading the index holds.
+
+A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
+a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and
 MCP client configuration, exiting 1 on an error check.
 `cfr-free export` filters `--title N`, `--part P` and `--citation C[,C...]`
@@ -105,7 +220,7 @@ src/
   terminal-logger.ts  the same log as plain text and one progress line, for a person at a terminal
   process-utils.ts    idempotent shutdown handling shared by serve/mcp
   version.ts          package-version resolution seam
-  commands/           per-subcommand entrypoints (cite-check, compare, diff,
+  commands/           per-subcommand entrypoints (cite-check, clauses, compare, diff,
                       doctor, export, get, historical, mcp, mcp-install,
                       redline, refs, search, serve, sync, verify, vibe,
                       vibe-ui, welcome)
@@ -117,8 +232,13 @@ src/
     changes.ts        sync change report: hash diff between syncs
     citations.ts      parse/normalize "38 CFR 4.125", "38 C.F.R. § 4.125", "§ 4.125", "4.125"
     cite-check.ts     offline CFR citation scanner (explicit, bare § and FAR/DFARS-named citations)
+    clause-list.ts    gives every line of a solicitation a place: with a clause, or not read
+    clause-number.ts  finds clause numbers, and what only looks like one
+    clause-pattern.ts the fixed patterns a clause line is split by, and the index's record of it
+    clause-report.ts  compares a listed clause with the indexed one: one plain status each
     codified-text.ts  the "an agency deviation may apply" notice on FAR and DFARS text
     codified-text-notices.json  its words, links and checked-on date (data, read at startup)
+    csv.ts            CSV in and out; a cell that would run as a formula is written as text
     demo-data.ts      offline fixture store: core Title 38 provisions + contractor excerpts
     diff.ts           point-in-time diff (no local index): fetch two issue dates, hash per citation
     ecfr.ts           eCFR endpoints: dates, structure, full-title XML, section renderer, search
