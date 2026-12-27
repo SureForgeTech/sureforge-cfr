@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ServiceError } from './errors.js';
 import {
+  agencyClauseNumber,
   agencyProblem,
   agencyReadProblem,
   normalizeCitation,
@@ -692,80 +693,9 @@ function parseCitation(input: string): ResolvedCitation | null {
   return plain === null ? null : { ...plain, title: undefined };
 }
 
-/** The quotes a query may wrap a citation in. */
-const QUOTE_CHARS = ['"', "'", '\u201C', '\u201D', '\u2018', '\u2019'];
-
-/**
- * A query stripped of the wrapping a typist puts around a citation: the
- * spaces, the quotes around it, and a trailing comma, full stop or
- * semicolon.
- *
- * `FAR 52.204-25,`, `"52.204-25"` and `52.204-25.` name the same clause
- * `FAR 52.204-25` names — the punctuation around a citation says nothing
- * about the provision — so the whole-query reader sees ONE citation in each
- * of them.
- *
- * The words AROUND a citation are not touched. A query that carries one
- * among other words ("FAR 52.204-25 safeguarding") names no citation at
- * all: the words around a clause do not decide what the query is about, and
- * a number that is not a citation ("volume 4.5") is not one.
- */
-function trimQueryWrapper(query: string): string {
-  const trimmed = query
-    .trim()
-    .replace(/[,.;]+$/, '')
-    .trim();
-  if (trimmed.length < 2) return trimmed;
-  const first = trimmed[0] ?? '';
-  const last = trimmed[trimmed.length - 1] ?? '';
-  if (!QUOTE_CHARS.includes(first) || !QUOTE_CHARS.includes(last)) return trimmed;
-  return trimmed.slice(1, -1).trim();
-}
-
-/**
- * An appendix NAME in full: "Appendix A to Part 4", "Appendix F to Chapter 2".
- *
- * The appendix grammar accepts any name that begins with "appendix", so a
- * query that trails prose after one ("Appendix B of the manual") is not a
- * citation here: the query has to BE the citation, and the words around a
- * name are not part of it.
- */
-const APPENDIX_NAME_RE = /^appendix\s+[a-z0-9]+$/i;
-
-/** The same name with the part, chapter or subpart it hangs on. */
-const APPENDIX_NAME_SCOPED_RE =
-  /^appendix\s+[a-z0-9]+\s+to\s+(?:part|chapter|subpart)\s+[a-z0-9]+$/i;
-
-/**
- * Is this citation the WHOLE query? A section number is exact already; an
- * appendix name must be a name in full.
- */
-function isWholeCitation(citation: ResolvedCitation): boolean {
-  if (citation.kind === 'section') return true;
-  return (
-    APPENDIX_NAME_RE.test(citation.citation) || APPENDIX_NAME_SCOPED_RE.test(citation.citation)
-  );
-}
-
-/**
- * What a search query cites: a provision or a whole part, and a warning when the scope omits it.
- *
- * ONE citation: the query that IS a citation — the whole query, once the
- * wrapping around it is trimmed. A query that carries a citation among
- * other words ("FAR 52.204-25 safeguarding") names NO citation here: the
- * words around a clause do not decide what the query is about, and a
- * number that is not a citation ("volume 4.5") is not one. Such a query
- * answers with its words, exactly as it always has.
- */
+/** What a search query cites: a provision or a whole part, and a warning when the scope omits it. */
 function readCitedScope(query: string, scope: TitleScope) {
-  // A title that does not exist is the whole answer, and the clause beside
-  // it is a red herring: "99 CFR 1.1" is refused for its title, so no
-  // clause is read out of it and no clause notice is added on top.
-  const unreal = titlesCitedIn(query).some((title) => !isTitle(title));
-  const parsed = unreal ? null : parseCitation(stripParagraphSuffix(trimQueryWrapper(query)));
-  // The query must BE the citation and nothing else: a name that trails
-  // prose ("Appendix B of the manual") names no citation.
-  const citation = parsed !== null && isWholeCitation(parsed) ? parsed : null;
+  const citation = parseCitation(stripParagraphSuffix(query));
   const namedPart = parseAgencyPart(query);
   const citedTitle = citation?.title ?? namedPart?.title;
   const scopeNotice =
@@ -775,120 +705,41 @@ function readCitedScope(query: string, scope: TitleScope) {
   return { citation, namedPart, citedTitle, scopeNotice };
 }
 
-/** The scope a look covered: the title it covered, and the titles that hold the citation elsewhere. */
-interface CitationLook {
-  /** The title the look covered; 'all' when it covered every title. */
-  readonly title: TitleScope;
-  /** Whether that scope holds the citation. */
-  readonly held: boolean;
-  /** The titles that hold the citation outside the scope the look covered. */
-  readonly otherTitles: readonly number[];
+/**
+ * The note a search gives when the WHOLE query names a FAR or DFARS clause
+ * the index does not hold.
+ *
+ * The clause must be named in full, with the name written (`FAR 52.204-21`,
+ * `DFARS 252.204-7012`, with an optional paragraph), and the index must
+ * hold no section with that number — in any letter case, in any title, in
+ * any part, before any filter is applied. A bare number, an appendix name,
+ * another agency's name, a `48 CFR …` form and a query with words around
+ * the name are not such a clause: they answer exactly as they always have.
+ *
+ * The notice is the whole answer, so it names the number and says the
+ * results are keyword matches. It does NOT name the citation as a term no
+ * hit answered: the grounding split describes the RESULTS, and a result
+ * may well quote the clause.
+ *
+ * @returns The note, or `null` when the query names no such clause.
+ */
+function missingClauseNote(query: string, store: Store): string | null {
+  const number = agencyClauseNumber(query);
+  if (number === null) return null;
+  if (store.holdsSectionNumber(number)) return null;
+  return (
+    `This index does not hold ${number}, so no exact clause was found; ` +
+    'the results are keyword matches'
+  );
 }
 
-/**
- * The scope a notice about a missing clause speaks of.
- *
- * A look that covered ONE title never makes a claim about the whole index:
- * "Title 48 in this index does not hold 4.130" is a claim about Title 48,
- * and "This index does not hold 4.130" is a claim about every title the
- * index holds — a claim the look never made. A part filter names the
- * part, because the results stand for that part.
- */
-function lookSubject(look: CitationLook, part: string | undefined): string {
-  if (look.title === 'all') {
-    return part === undefined ? 'This index' : `Part ${part} in this index`;
-  }
-  return part === undefined
-    ? `Title ${look.title} in this index`
-    : `Part ${part} of Title ${look.title} in this index`;
-}
-
-/**
- * The clause a query names that this index does not hold.
- *
- * A query that IS a citation this index does not hold is UNANSWERED: the
- * clause was not found, and the keyword results that stand in for it are
- * not it. A citation the index holds but a filter excluded is NOT a miss —
- * the filter says why it is not here — and neither is a citation whose
- * title is outside the search scope: the scope notice says that.
- *
- * `look` is the answer to ONE question — does that scope hold that
- * citation — and it is asked with the same lookup a section read uses, so
- * a citation the index holds part-scoped (`4.125 (part 4)`) is held here
- * too. A result that IS the citation answers the query, and the notice
- * that says the scope does not hold it must never stand above such a
- * result.
- *
- * The notice speaks of the scope the look covered, and never of the whole
- * index when the look covered one title: see {@link lookSubject}. When
- * another title DOES hold the citation, the notice says so — the clause
- * is not missing from the index, it is missing from the scope that was
- * searched.
- *
- * @returns Whether the exact lookup failed, and the note every surface
- *   shows: the web page's status line, the command line's warning, the
- *   API's `notice` and MCP's search result.
- */
-function missingClause(
-  citation: ResolvedCitation | null,
-  scopeNotice: string | null,
-  look: CitationLook | null,
-  part: string | undefined,
-): { readonly missing: boolean; readonly note: string | null } {
-  if (citation === null || look === null || scopeNotice !== null || look.held) {
-    return { missing: false, note: null };
-  }
-  const notes = [
-    `${lookSubject(look, part)} does not hold ${citation.citation}, so no exact clause was found; ` +
-      'the results are keyword matches',
-  ];
-  if (look.otherTitles.length > 0) {
-    const titles = look.otherTitles;
-    const named = titles.length === 1 ? `Title ${titles[0]}` : `Titles ${titles.join(' and ')}`;
-    const verb = titles.length === 1 ? 'holds' : 'hold';
-    const elsewhere = `${named} in this index ${verb} ${citation.citation}`;
-    // A citation that names its own title is that title's provision, so a
-    // same-numbered provision in another title is a different authority:
-    // the notice says where it is, and does not offer to search it.
-    notes.push(
-      citation.title === undefined && titles.length === 1
-        ? `${elsewhere}; pass title=${titles[0]} to search that title`
-        : elsewhere,
-    );
-  }
-  return { missing: true, note: notes.join('. ') };
-}
-
-/**
- * The grounding split of a query; an agency name read as a title is never an unmatched word.
- *
- * A query that IS a citation the index does not hold is UNANSWERED: the
- * citation is named as the thing no hit answered, so the web caution, the
- * command line, the API and MCP all say the clause was not found instead of
- * answering with keyword noise. A number contributes no query terms (it is a
- * bare numeral), so without this the split was empty and every surface went
- * quiet.
- */
-function groundQuery(
-  query: string,
-  scope: TitleScope,
-  hits: readonly PresentedHit[],
-  exact: { readonly citation: ResolvedCitation | null; readonly missing: boolean },
-) {
+/** The grounding split of a query; an agency name read as a title is never an unmatched word. */
+function groundQuery(query: string, scope: TitleScope, hits: readonly PresentedHit[]) {
   const read = grounding(queryTerms(query, scope), hits);
   const agency = parseAgencyCitation(stripParagraphSuffix(query));
-  if (agency?.kind !== 'section') {
-    if (!exact.missing || exact.citation === null) return read;
-    // The citation may already be named as a term no hit answered — a quoted
-    // query names it as a phrase — so it is said once, not twice.
-    if (read.unmatchedTerms.includes(exact.citation.citation)) return read;
-    return { ...read, unmatchedTerms: [...read.unmatchedTerms, exact.citation.citation] };
-  }
+  if (agency?.kind !== 'section') return read;
   const { unmatchedTerms } = grounding(queryTerms(agency.citation, scope), hits);
-  return {
-    ...read,
-    unmatchedTerms: exact.missing ? [agency.citation, ...unmatchedTerms] : unmatchedTerms,
-  };
+  return { ...read, unmatchedTerms };
 }
 
 /** First sentence(s) of a section's text, capped at ~200 chars on a boundary. */
@@ -1087,11 +938,10 @@ export class CFRService {
     const listed = listing !== undefined;
     const outcome =
       listing ?? this.store.search({ query, page, perPage, part, kind, chapter, title: scope });
-    const direct =
+    const pins =
       citation === null || scopeNotice !== null
-        ? { pins: [] }
+        ? []
         : this.directHits(query, citation, { part, kind, chapter }, scope, now);
-    const pins = direct.pins;
 
     let hits = outcome.hits.map((hit) => this.presentHit(hit, false, now));
     let total = outcome.total;
@@ -1110,24 +960,13 @@ export class CFRService {
       if (page === 1) hits = [...pins, ...hits];
     }
 
-    // A query that IS a citation this index does not hold is UNANSWERED:
-    // the clause was not found, and the keyword results that stand in for it
-    // are not it. A citation the index holds but a filter excluded is not a
-    // miss — the filter says why it is not here. And a result that IS the
-    // citation answers the query, so the notice that says the scope does
-    // NOT hold it must never stand above such a result.
-    const look = citation === null ? null : this.lookForCitation(citation, scope);
-    const exact = missingClause(citation, scopeNotice, look, part);
-
     const freshness = this.searchFreshness(scope, hits, now);
     const coverage = searchCoverageNote(this.store, { query, scope, total }, citedTitle, citation);
     const unlisted =
       namedPart === null || listed || scopeNotice !== null
         ? null
         : `Title 48 part ${namedPart.part} has nothing to list in this index, or with the filters given, so this is an ordinary keyword search`;
-    const groundingTerms = listed
-      ? grounding([], hits)
-      : groundQuery(query, scope, hits, { citation, missing: exact.missing });
+    const groundingTerms = listed ? grounding([], hits) : groundQuery(query, scope, hits);
     return {
       query,
       page,
@@ -1137,7 +976,14 @@ export class CFRService {
       hits,
       ...freshness,
       notice:
-        [agencyProblem(query), exact.note, unlisted, freshness.notice, coverage, scopeNotice]
+        [
+          agencyProblem(query),
+          missingClauseNote(query, this.store),
+          unlisted,
+          freshness.notice,
+          coverage,
+          scopeNotice,
+        ]
           .filter(Boolean)
           .join('. ') || null,
       demo: this.demo,
@@ -1169,9 +1015,7 @@ export class CFRService {
     },
     scope: TitleScope,
     now: number,
-  ): {
-    readonly pins: (PresentedHit & { readonly inResults: boolean })[];
-  } {
+  ): (PresentedHit & { readonly inResults: boolean })[] {
     const pinScope = normalized.title ?? scope;
     const rows =
       pinScope === 'all'
@@ -1196,7 +1040,7 @@ export class CFRService {
       const hit = this.presentHit({ ...plain, matches }, true, now, inResults);
       pins.push({ ...hit, inResults });
     }
-    return { pins };
+    return pins;
   }
 
   /**
@@ -1291,40 +1135,6 @@ export class CFRService {
       );
     }
     return rows[0];
-  }
-
-  /**
-   * The LOOK a search makes for a citation: the title it covers, whether
-   * that title holds the citation, and which other titles hold it.
-   *
-   * The look is the title the citation names, or the title the search runs
-   * in, or every title when it names none — the same scope the search PIN
-   * uses, so the notice and the pin agree on which authority was asked
-   * for. A look that covered one title never makes an index-wide claim.
-   *
-   * A bare `4.125` is not a stored key when the index holds `4.125 (part
-   * 4)` and `4.125 (part 5)`: the scope is what tells the two apart. A
-   * section read answers such a citation with the part-scoped candidates
-   * ({@link partScopedCandidates}), so the SAME lookup answers here: a
-   * citation the index holds part-scoped is HELD, and the search must not
-   * say the scope does not hold it.
-   *
-   * @param citation The citation the query names.
-   * @param scope The title the search runs in.
-   */
-  private lookForCitation(citation: ResolvedCitation, scope: TitleScope): CitationLook {
-    const title = citation.title ?? scope;
-    const holding = new Set<number>();
-    for (const row of this.store.sectionsForCitation(citation.citation, citation.kind)) {
-      holding.add(row.title);
-    }
-    for (const row of this.store.partScopedSiblings(citation.citation)) {
-      holding.add(row.title);
-    }
-    const held = title === 'all' ? holding.size > 0 : holding.has(title);
-    const otherTitles =
-      title === 'all' ? [] : [...holding].filter((held) => held !== title).sort((a, b) => a - b);
-    return { title, held, otherTitles };
   }
 
   /**

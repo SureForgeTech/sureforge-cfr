@@ -611,7 +611,7 @@ export function registerTools(
         "Read each hit's heading and fetch its full text with get_section before you cite it. " +
         "Each response also carries matchedTerms and unmatchedTerms: the query's content words (stopwords, single characters and bare numerals removed), split into those the returned hits answered and those they did not. " +
         'A non-empty unmatchedTerms means the returned text does not speak to that part of your question — the governing provision may be a later hit, may be reachable only under different wording, or may not be in this index. ' +
-        'A query that IS a citation the index does not hold — the whole query, once the wrapping around it is trimmed — names that citation in unmatchedTerms, and the response notice says the clause was not found, naming the scope it looked in. ' +
+        'A query that IS a FAR or DFARS clause the index does not hold — the whole query, the name written — gets a notice that says the clause was not found. ' +
         'Never cite a provision you have not read in full, and never state that the CFR does not address a question on the basis of this response alone. ' +
         UNTRUSTED_DATA_NOTE,
       inputSchema: {
