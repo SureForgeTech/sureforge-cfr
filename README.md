@@ -461,6 +461,18 @@ An alternate (`Alternate I (NOV 2021)`) in a line, or in the line behind it, mak
 person, with the note that an alternate is named: the listed date may be the alternate's date, and not the
 clause's.
 
+**The date the index prints comes from the clause's own title line, and from nowhere else.** The title
+line is the line whose text before the bracket is the heading of the section, whatever its letter case,
+its runs of spaces and its final full stop. A body paragraph that ends in a date, or the line of an
+alternate, is not the title line: it prints no date, and the clause goes to a person. So does a clause
+whose section prints two title lines with different dates: the index cannot say which one is the
+clause's.
+
+A quoted cell of a CSV file ends at its closing quote: a separator, the end of the record or the end of
+the file must follow it. Text behind it makes the row a row for a person, and the row keeps its text
+word for word. The separator of a CSV file is the one the first line uses outside the quoted cells: a
+mark inside a quoted cell is part of the cell, and not a separator.
+
 There is no fuzzy reading: an address is not taken out of a line, HTML is not handled, no words are joined
 and no look-alike character is read. A line that holds any of these goes to a person, with the line quoted.
 

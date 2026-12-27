@@ -27,6 +27,63 @@ function quotedCell(
   }
 }
 
+/** The marks a CSV file may separate its cells with. */
+const SEPARATORS = [',', ';', '\t'] as const;
+
+/**
+ * How many times a mark stands in a line outside the quoted cells.
+ *
+ * A mark inside a quoted cell is part of the cell, and not a separator: the
+ * first line of a file may hold a cell of its own with marks in it.
+ */
+function countOutsideQuotes(head: string, mark: string): number {
+  let count = 0;
+  let cell = '';
+  let at = 0;
+  while (at < head.length) {
+    const char = head.charAt(at);
+    if (char === '"' && cell === '') {
+      const quoted = quotedCell(head, at);
+      if (quoted !== null) {
+        cell = quoted.value;
+        at = quoted.end;
+        continue;
+      }
+    }
+    if (char === mark) count += 1;
+    cell = SEPARATORS.includes(char as (typeof SEPARATORS)[number]) ? '' : char;
+    at += 1;
+  }
+  return count;
+}
+
+/**
+ * Whether a cell may end where a quoted cell ends: at a separator, at the end
+ * of the record, or at the end of the file. Anything else behind the closing
+ * quote is not a cell of its own, and the row is a row for a person.
+ */
+function endsCell(text: string, at: number, separator: string): boolean {
+  if (at >= text.length) return true;
+  const char = text.charAt(at);
+  return char === separator || char === '\r' || char === '\n';
+}
+
+/**
+ * The quoted cell that opens at `open`, or null when there is none that is
+ * closed properly: a quote that is never closed, and a quote that is followed
+ * by anything but a separator or the end of the record, are both no cell.
+ */
+function readQuotedCell(
+  text: string,
+  open: number,
+  separator: string,
+): { readonly value: string; readonly end: number } | null {
+  const quoted = quotedCell(text, open);
+  if (quoted === null) return null;
+  if (!endsCell(text, quoted.end, separator)) return null;
+  return quoted;
+}
+
 /**
  * Split CSV into rows of cells (RFC 4180), with the comma, semicolon or tab the
  * first line uses. From a quote that is never closed on, quotes are plain
@@ -37,8 +94,13 @@ function quotedCell(
  */
 export function splitCsvRows(text: string): CsvRow[] {
   const head = text.slice(0, 2_000).split(/[\r\n]/, 1)[0] ?? '';
-  const count = (mark: string): number => head.split(mark).length;
-  const separator = [';', '\t'].reduce((a, b) => (count(b) > count(a) ? b : a), ',');
+  const counts = new Map<string, number>(
+    SEPARATORS.map((mark) => [mark, countOutsideQuotes(head, mark)]),
+  );
+  const separator = SEPARATORS.reduce(
+    (a, b) => ((counts.get(b) ?? 0) > (counts.get(a) ?? 0) ? b : a),
+    ',',
+  );
   const rows: CsvRow[] = [];
   let row: string[] = [];
   let cell = '';
@@ -49,7 +111,11 @@ export function splitCsvRows(text: string): CsvRow[] {
   let last = 0;
   for (let at = 0; at < text.length; at += 1) {
     const char = text.charAt(at);
-    const quoted = quotes && char === '"' && cell === '' ? quotedCell(text, at) : null;
+    // A quoted cell ends at a separator, at the end of the record, or at the
+    // end of the file. Text behind the closing quote is not part of the cell:
+    // the row is a row for a person, and it keeps its text word for word.
+    const quoted =
+      quotes && char === '"' && cell === '' ? readQuotedCell(text, at, separator) : null;
     if (quoted !== null) {
       cell = quoted.value;
       last = quoted.end;

@@ -95,7 +95,7 @@ function readRecord(row: SectionRow): {
   readonly date: ClauseDate | null;
 } {
   const heading = row.heading.replace(/^[\d.-]+\s+/, '').replace(/\.$/, '');
-  return { title: heading, date: readPrintedDate(row.text) };
+  return { title: heading, date: readPrintedDate(row.text, heading) };
 }
 
 /** The index the reader reads from: the local store. */

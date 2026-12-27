@@ -92,21 +92,26 @@ export function runClausesCommand(config: AppConfig, filePath: string): ClauseRe
   if (!existsSync(config.indexPath)) throw missing(visible(`no index at ${config.indexPath}`));
   const store = Store.open(config.indexPath);
   try {
-    if (!store.holdsTitle(CLAUSE_TITLE)) {
-      throw missing(`Title ${CLAUSE_TITLE} (FAR and DFARS) is not in the local index`);
-    }
-    const index = storeIndex(store);
-    const listed =
-      path.extname(filePath).toLowerCase() === '.csv'
-        ? parseClauseCsv(text, index)
-        : parseClauseText(text, index);
-    if (listed.clauses.length === 0) {
-      throw new ServiceError(
-        visible(`no clause number such as 52.204-21 or 252.204-7012 found in ${filePath}`),
-        'invalid_input',
-      );
-    }
-    return checkClauses(listed, store.getMeta(`title.${CLAUSE_TITLE}.issue_date`));
+    // One snapshot of the index: the title check, the clauses and the issue
+    // date all describe the same revision of Title 48, even when another
+    // process syncs the index while this command reads it.
+    return store.readSnapshot(() => {
+      if (!store.holdsTitle(CLAUSE_TITLE)) {
+        throw missing(`Title ${CLAUSE_TITLE} (FAR and DFARS) is not in the local index`);
+      }
+      const index = storeIndex(store);
+      const listed =
+        path.extname(filePath).toLowerCase() === '.csv'
+          ? parseClauseCsv(text, index)
+          : parseClauseText(text, index);
+      if (listed.clauses.length === 0) {
+        throw new ServiceError(
+          visible(`no clause number such as 52.204-21 or 252.204-7012 found in ${filePath}`),
+          'invalid_input',
+        );
+      }
+      return checkClauses(listed, store.getMeta(`title.${CLAUSE_TITLE}.issue_date`));
+    });
   } finally {
     store.close();
   }

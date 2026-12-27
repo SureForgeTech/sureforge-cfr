@@ -76,37 +76,69 @@ export type HeaderRole = 'number' | 'title' | 'date';
 /**
  * The column headers the reader understands. Every other header names a column
  * the reader cannot read, and then every row of that table goes to a person.
+ *
+ * The names are held in a map, so that only the names the reader knows are
+ * found: a header cell that carries a name the map inherits from elsewhere
+ * (`constructor`) names no column the reader knows.
  */
-const HEADER_ROLES: Readonly<Record<string, HeaderRole>> = {
-  number: 'number',
-  no: 'number',
-  clause: 'number',
-  'clause no': 'number',
-  'clause number': 'number',
-  provision: 'number',
-  'provision no': 'number',
-  'provision number': 'number',
-  title: 'title',
-  'clause title': 'title',
-  name: 'title',
-  date: 'date',
-  'effective date': 'date',
-  'date effective': 'date',
-  'month/year': 'date',
-  'month and year': 'date',
-};
+const HEADER_ROLES = new Map<string, HeaderRole>([
+  ['number', 'number'],
+  ['no', 'number'],
+  ['clause', 'number'],
+  ['clause no', 'number'],
+  ['clause number', 'number'],
+  ['provision', 'number'],
+  ['provision no', 'number'],
+  ['provision number', 'number'],
+  ['title', 'title'],
+  ['clause title', 'title'],
+  ['name', 'title'],
+  ['date', 'date'],
+  ['effective date', 'date'],
+  ['date effective', 'date'],
+  ['month/year', 'date'],
+  ['month and year', 'date'],
+]);
 
 /** What a column header says the column holds, or null when the reader does not know it. */
 export function headerRole(cell: string): HeaderRole | null {
-  const whole = cell
-    .replace(/^[#\s]+/, '')
-    .replace(/\s+$/, '')
-    .replace(/[:\uFF1A]\s*$/, '')
-    .replace(/[.:]+$/, '')
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, ' ');
-  return HEADER_ROLES[whole] ?? null;
+  return HEADER_ROLES.get(headerName(cell)) ?? null;
+}
+
+/**
+ * The name of a column, as the header writes it: without the marks at its
+ * front, without the spaces at its end, without the full stop or the colon at
+ * its end, and with the runs of spaces inside it made one space.
+ *
+ * The text is read step by step. An expression that scans the same run of
+ * spaces from every position is slow on a long cell, and a header cell may be
+ * as long as the row that holds it.
+ */
+function headerName(cell: string): string {
+  let text = cell.replace(/^[#\s]+/, '');
+  text = stripTrailingWhitespace(text);
+  const last = text.charAt(text.length - 1);
+  if (last === ':' || last === '\uFF1A') text = text.slice(0, -1);
+  let end = text.length;
+  while (end > 0) {
+    const char = text.charAt(end - 1);
+    if (char !== '.' && char !== ':') break;
+    end -= 1;
+  }
+  text = text.slice(0, end);
+  return text.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** The text without the whitespace at its end, read by a backward scan. */
+function stripTrailingWhitespace(text: string): string {
+  let end = text.length;
+  while (end > 0 && isWhitespace(text.charAt(end - 1))) end -= 1;
+  return end === text.length ? text : text.slice(0, end);
+}
+
+/** Whether a character is whitespace. */
+function isWhitespace(char: string): boolean {
+  return char !== '' && /\s/.test(char);
 }
 
 /**
@@ -121,6 +153,11 @@ function readHeader(cells: readonly string[]): readonly HeaderRole[] | null {
   if (!columns.includes('number')) return null;
   if (!columns.includes('title')) return null;
   if (!columns.includes('date')) return null;
+  // A header that names the same column twice is a header the reader cannot
+  // read: one of the columns it names would never be compared, and a row of
+  // the table that holds fewer cells than the header would be judged without
+  // that column.
+  if (new Set(columns).size !== columns.length) return null;
   return columns;
 }
 

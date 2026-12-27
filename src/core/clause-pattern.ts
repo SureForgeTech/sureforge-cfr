@@ -55,10 +55,13 @@ const MARK_RE = /^ *([-*]|\d{1,3}[.)]) +/;
 const REGULATION_RE = /^(FAR|DFARS) +/i;
 
 /**
- * The number and the title of a line, with the spaces between them. The part
- * runs to four digits: a supplement of the FAR may name its part 5352.
+ * The number at the head of a line. The part runs to four digits: a supplement
+ * of the FAR may name its part 5352.
+ *
+ * The pattern is anchored and holds no repetition inside a repetition, so it
+ * cannot be slow on a long line.
  */
-const NUMBER_TITLE_RE = /^ *(\d{1,4}\.\d{2,4}(?:-\d{1,5}|)) +([^\t]+)$/;
+const NUMBER_HEAD_RE = /^ *(\d{1,4}\.\d{2,4}(?:-\d{1,5}|))/;
 
 /** A cell of a number column: the number, and the name of the regulation. */
 const NUMBER_CELL_RE = /^ *(FAR |DFARS )?(\d{1,4}\.\d{2,4}(?:-\d{1,5}|)) *$/i;
@@ -89,15 +92,33 @@ function dateOf(word: string, year: string): ClauseDate | null {
   return { month, year: Number(year) };
 }
 
-/** The date the indexed clause prints, or null when it prints none. */
-export function readPrintedDate(text: string): ClauseDate | null {
-  for (const line of text.split('\n', 6)) {
+/**
+ * The date the indexed clause prints, or null when it prints none.
+ *
+ * The date comes from the clause's own title line, and from nowhere else: the
+ * line whose text before the bracket is the heading of the section, whatever
+ * its letter case, its runs of spaces and its final full stop. A body
+ * paragraph that ends in a date, or the line of an alternate, is not the title
+ * line and prints no date.
+ *
+ * A section that prints no such line prints no date, and so does a section
+ * that prints two of them with different dates: the index cannot say which one
+ * is the clause's date, so a person has to look.
+ */
+export function readPrintedDate(text: string, heading: string): ClauseDate | null {
+  const wanted = plainTitle(heading);
+  let found: ClauseDate | null = null;
+  for (const line of text.split('\n')) {
     const match = PRINTED_DATE_RE.exec(line);
     if (match === null) continue;
     const date = dateOf(match[1] ?? '', match[2] ?? '');
-    if (date !== null) return date;
+    if (date === null) continue;
+    // The text before the bracket is the title the line carries.
+    if (plainTitle(line.slice(0, match.index)) !== wanted) continue;
+    if (found !== null && !sameDate(found, date)) return null;
+    found = date;
   }
-  return null;
+  return found;
 }
 
 /** `NOV 2021`: the form the FAR prints. */
@@ -128,7 +149,7 @@ export function regulationFits(regulation: string, number: string): boolean {
  * over, and nothing may be taken out.
  */
 export function splitClauseLine(text: string): ClauseParts | null {
-  const trimmed = text.replace(/ +$/, '');
+  const trimmed = stripTrailingSpaces(text);
   if (!trimmed.endsWith(')')) return null;
   const open = trimmed.lastIndexOf('(');
   if (open <= 0) return null;
@@ -164,14 +185,54 @@ function readHead(head: string): {
     regulation = (named[1] ?? '').toUpperCase();
     rest = rest.slice(named[0].length);
   }
-  const numbered = NUMBER_TITLE_RE.exec(rest);
+  const numbered = readNumberAndTitle(rest);
   if (numbered === null) return null;
   return {
     mark,
     regulation,
-    number: numbered[1] ?? '',
-    title: (numbered[2] ?? '').trim(),
+    number: numbered.number,
+    title: numbered.title,
   };
+}
+
+/**
+ * The number of a line and the title behind it: the number, one or more
+ * spaces, and a title that is not empty and holds no tab.
+ *
+ * The line is split by hand, step by step. No expression may match the same
+ * spaces twice over: a separator and a title that both take a run of spaces
+ * is the shape that is slow on a long line.
+ */
+function readNumberAndTitle(
+  rest: string,
+): { readonly number: string; readonly title: string } | null {
+  const matched = NUMBER_HEAD_RE.exec(rest);
+  if (matched === null) return null;
+  const number = matched[1] ?? '';
+  const after = rest.slice(matched[0].length);
+  // The number and the title are apart by spaces, as the layout says.
+  const spaces = countLeadingSpaces(after);
+  if (spaces === 0) return null;
+  // The title starts where the spaces end, or one space before them.
+  const start = Math.min(spaces, after.length - 1);
+  if (start < 1) return null;
+  const title = after.slice(start);
+  if (title.includes('\t')) return null;
+  return { number, title: title.trim() };
+}
+
+/** How many spaces a text starts with. */
+function countLeadingSpaces(text: string): number {
+  let count = 0;
+  while (count < text.length && text.charAt(count) === ' ') count += 1;
+  return count;
+}
+
+/** The text without the spaces at its end, read by a backward scan. */
+function stripTrailingSpaces(text: string): string {
+  let end = text.length;
+  while (end > 0 && text.charAt(end - 1) === ' ') end -= 1;
+  return end === text.length ? text : text.slice(0, end);
 }
 
 /** The number of a cell of a number column, or null when it holds none. */

@@ -5,6 +5,9 @@ import path from 'node:path';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { USAGE, commandUsage, main, parseArgs } from '../src/cli.js';
 import { splitCsv } from '../src/core/csv.js';
+import { Store } from '../src/core/store.js';
+import { loadConfig } from '../src/config.js';
+import { formatClauseReport, runClausesCommand } from '../src/commands/clauses.js';
 import { EXIT } from '../src/exit-codes.js';
 import { createTestLogger, makeSection, openTempStore } from './helpers.js';
 
@@ -83,6 +86,62 @@ const LIST = [
 ].join('\n');
 
 describe('cfr-free clauses', () => {
+  it('reads the clauses and the index date in one snapshot of the index', () => {
+    // Another process replaces Title 48 while this command reads it: the
+    // clauses and the issue date must still describe one revision of the index.
+    const own = openTempStore({
+      sections: [
+        clause(
+          '52.204-21',
+          'Basic Safeguarding of Covered Contractor Information Systems.',
+          'NOV 2021',
+        ),
+        clause('52.204-7', 'System for Award Management.', 'NOV 2024'),
+      ],
+    });
+    own.store.setMeta('title.48.issue_date', '2026-12-01');
+    own.store.setMeta('title.48.synced_at', '2020-01-01T00:00:00.000Z');
+    const other = Store.open(own.indexPath);
+    const newer = [
+      clause(
+        '52.204-21',
+        'Basic Safeguarding of Covered Contractor Information Systems.',
+        'FEB 2021',
+      ),
+      clause('52.204-7', 'System for Award Management.', 'FEB 2021'),
+    ];
+    const open = Store.open.bind(Store);
+    vi.spyOn(Store, 'open').mockImplementation((indexPath: string) => {
+      const store = open(indexPath);
+      const getSection = store.getSection.bind(store);
+      let seen = 0;
+      vi.spyOn(store, 'getSection').mockImplementation((...args: Parameters<typeof getSection>) => {
+        seen += 1;
+        // The other connection commits a new revision after the first lookup.
+        if (seen === 1) {
+          other.replaceAll(newer, '2027-01-01', {
+            'title.48.synced_at': '2020-01-01T00:00:00.000Z',
+          });
+        }
+        return getSection(...args);
+      });
+      return store;
+    });
+    try {
+      const config = loadConfig({ CFR_INDEX_PATH: own.indexPath });
+      const report = runClausesCommand(config, listFile('list.txt', LIST));
+      const out = formatClauseReport(report, 'table');
+      // The issue date is the one of the revision the command read.
+      expect(out).toContain('index date 2026-12-01');
+      // Both clauses are the ones of that revision.
+      expect(out).toMatch(/^same_as_index +52\.204-21 +NOV 2021 +NOV 2021 +2 +$/m);
+      expect(out).toMatch(/^date differs +52\.204-7 +OCT 2018 +NOV 2024 +3 +$/m);
+    } finally {
+      other.close();
+      own.cleanup();
+    }
+  });
+
   it('makes no network call with a synced index, however old it is', async () => {
     const fetchSpy = vi.fn(() => Promise.reject(new Error('network is blocked')));
     vi.stubGlobal('fetch', fetchSpy);

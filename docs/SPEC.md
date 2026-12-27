@@ -91,7 +91,9 @@ falls back to the existing rows);
 `--demo` reads the offline demo data. `cfr-free clauses <file>` (`--format table|csv|json`)
 checks the clause list of a solicitation (text, Markdown or CSV by its `.csv` name; PDF and
 Word are refused) against Title 48 in the local index. It never syncs or refreshes, so it
-makes no network request; the report carries the index date. A clause number is any
+makes no network request; the report carries the index date. The title check, the clauses and the issue
+date are read in one snapshot of the index, so that a sync that runs while the command reads does not mix
+two revisions of Title 48. A clause number is any
 `52.2nn-n` number of the FAR or of a supplement (`252.`, `5352.`, …), `752.70nn` or
 `970.52nn-n`; the part of the number may run to four digits, so `5352.204-9000` is read
 in a plain line and in a cell of a number column; spaces inside one are read through, and what only
@@ -101,6 +103,12 @@ looks like one is reported as unreadable.
 written out as literals, and the parts are then compared with the index as plain text. Nothing is taken
 out of a line: the complete original line, or the complete original row, is quoted in the report whatever
 the status is. There is no list of harmless words.
+
+**No expression may take quadratic time.** A line is split by hand, step by step: the spaces between the
+number and the title, the spaces at the end of a line and the name of a column header are read with
+scans, not with expressions that match the same run of characters twice over. A line of 200,000
+characters is read in less than a second, as a plain line, as a row of a table and as a cell of a CSV
+file.
 
 There are five statuses, one plain status for every row of the list:
 
@@ -131,6 +139,14 @@ An alternate (`Alternate I (NOV 2021)`) in a line, or in the line behind it, mak
 person, with the note that an alternate is named: the listed date may be the alternate's date, and not the
 clause's.
 
+**The date the index prints comes from the clause's own title line, and from nowhere else.** The title
+line is the line whose text before the bracket is the heading of the section, whatever its letter case,
+its runs of spaces and its final full stop. A body paragraph that ends in a date (`(a) Text only
+(FEB 1998)`), or the line of an alternate (`Alternate I (NOV 2021)`), is not the title line: it prints no
+date. A section that prints no such line prints no date, and so does a section that prints two of them
+with different dates: the index cannot say which one is the clause's date. A clause whose index prints no
+date goes to a person, with the note that the indexed clause prints no date.
+
 A table or a CSV file is read only with a header row whose column names are all from the short list below,
 and the header must name a column of numbers, a column of titles and a column of dates. Each cell must
 hold its own kind and nothing else: the number cell the number, the title cell a title, the date cell a
@@ -144,7 +160,15 @@ own is not read, so every row of it goes to a person. A CSV file is one table in
 header line further down it is the header of the table that follows it.
 
 A header that names the same column twice — two titles, two dates, two numbers — is a header the reader
-cannot read: every row of that table goes to a person.
+cannot read: every row of that table goes to a person. A column name is one of the reader's own names:
+a name the reader inherits from somewhere else (`constructor`) names no column the reader knows, and the
+header that holds it is a header the reader cannot read.
+
+**A quoted cell of a CSV file ends at its closing quote.** A cell is `"..."` and nothing else: a
+separator, the end of the record or the end of the file must follow the closing quote. Text behind it is
+not part of the cell, and the row is a row for a person, with the row as it was written. The separator of
+a CSV file — the comma, the semicolon or the tab — is the one the first line uses outside the quoted
+cells: a mark inside a quoted cell is part of the cell, and not a separator.
 
 **A row is compared only when every cell of it was compared.** The reader compares one cell for each
 column the header names, and the row must hold nothing else: a cell the reader did not compare — a cell

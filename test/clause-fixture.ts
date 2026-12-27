@@ -25,7 +25,17 @@ ${section(
 ${section(
   '52.225-1',
   'Buy American—Supplies.',
-  '<P><I>Basic.</I> As prescribed, use the following clause:</P><HD1>BUY AMERICAN—SUPPLIES—BASIC (FEB 2024)</HD1><P>(a) Text.</P>',
+  '<P><I>Basic.</I> As prescribed, use the following clause:</P><HD1>BUY AMERICAN—SUPPLIES (FEB 2024)</HD1><P>(a) Text.</P>',
+)}
+${section(
+  '52.204-30',
+  'Procurement Integrity.',
+  '<P>As prescribed in 4.1201, insert the following clause:</P><EXTRACT><P>Alternate I (NOV 2021)</P><HD1>Procurement  Integrity. (JAN 2023)</HD1><P>(a) Text.</P></EXTRACT>',
+)}
+${section(
+  '52.204-31',
+  'Integrity Clause.',
+  '<P>As prescribed, insert the following clause:</P><EXTRACT><HD1>Integrity Clause (JAN 2023)</HD1><P>(a) Text.</P><HD1>Integrity Clause (DEC 2019)</HD1></EXTRACT>',
 )}
 ${section(
   '52.219-9',
@@ -42,7 +52,17 @@ ${section('52.252-2', 'Clauses Incorporated by Reference.', '<P>As prescribed, i
 </DIV5></DIV3></DIV1></ECFR>`;
 
 export const temp = openTempStore({
-  sections: parseTitleXml(XML).map((row) => ({ ...row, title: 48 })),
+  // The title line of 52.204-30 holds a run of spaces, which the XML reader
+  // would take away; the run of spaces does not matter to the title.
+  sections: parseTitleXml(XML).map((row) =>
+    row.citation === '52.204-30'
+      ? {
+          ...row,
+          title: 48,
+          text: row.text.replace('Procurement Integrity.', 'Procurement  Integrity.'),
+        }
+      : { ...row, title: 48 },
+  ),
 });
 temp.store.setMeta('title.48.issue_date', '2026-12-01');
 afterAll(() => temp.cleanup());

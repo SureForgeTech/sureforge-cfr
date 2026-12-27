@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { parseClauseCsv, parseClauseText, type ClauseIndex } from '../src/core/clause-list.js';
+import {
+  parseClauseCsv,
+  parseClauseText,
+  headerRole,
+  type ClauseIndex,
+} from '../src/core/clause-list.js';
+import { splitCsv } from '../src/core/csv.js';
 import { index } from './clause-fixture.js';
 
 /**
@@ -421,6 +427,87 @@ describe('every line of the input is in the output', () => {
   });
 });
 
+describe('the date the index prints', () => {
+  it('comes from the title line of the clause, and from nowhere else', () => {
+    // The body paragraph of 52.252-2 ends in a date; it is not the title line,
+    // so the index prints no date for that clause.
+    const { clauses } = read('52.252-2 Clauses Incorporated by Reference (FEB 1998)');
+    expect(clauses[0]?.status).toBe(PERSON);
+    expect(clauses[0]?.note).toContain('prints no date');
+    expect(clauses[0]?.indexedDate).toBeNull();
+  });
+
+  it('is not the date of an alternate', () => {
+    // The section of 52.204-30 names an alternate before its title line; the
+    // date of the clause is the one of its own title line.
+    const { clauses } = read('52.204-30 Procurement Integrity (JAN 2023)');
+    expect(clauses[0]?.status).toBe(SAME);
+    expect(clauses[0]?.indexedDate).toEqual({ month: 1, year: 2023 });
+  });
+
+  it('is no date when two title lines print different dates', () => {
+    const { clauses } = read('52.204-31 Integrity Clause (JAN 2023)');
+    expect(clauses[0]?.status).toBe(PERSON);
+    expect(clauses[0]?.note).toContain('prints no date');
+    expect(clauses[0]?.indexedDate).toBeNull();
+  });
+
+  it('does not matter that the title line differs in case, in spaces or in a full stop', () => {
+    // The title line of 52.225-1 is in capitals; the title line of 52.204-30
+    // holds a run of spaces and a full stop.
+    expect(read('52.225-1 Buy American—Supplies (FEB 2024)').clauses[0]?.status).toBe(SAME);
+    expect(read('52.204-30 Procurement Integrity (JAN 2023)').clauses[0]?.status).toBe(SAME);
+  });
+
+  it('is the date of the title line that stands under the usual preamble', () => {
+    // The section of 52.204-21 opens with "As prescribed in 4.1903, insert the
+    // following clause:"; the date is further down, on the title line.
+    const { clauses } = read(LINE);
+    expect(clauses[0]?.status).toBe(SAME);
+    expect(clauses[0]?.indexedDate).toEqual({ month: 11, year: 2021 });
+  });
+});
+
+describe('a header cell that names a column the reader does not know', () => {
+  it('is not a column the reader knows, whatever the name inherits from', () => {
+    // A name the map inherits from elsewhere is not a name of a column.
+    expect(headerRole('constructor')).toBeNull();
+    expect(headerRole('toString')).toBeNull();
+    expect(headerRole('__proto__')).toBeNull();
+    expect(headerRole('Clause')).toBe('number');
+  });
+
+  it('gives a person every row of a table whose header names such a column', () => {
+    const table = `| Clause | Title | Date | constructor |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 | NOV 2021 |`;
+    const { clauses } = read(table);
+    expect(clauses.length).toBeGreaterThan(0);
+    for (const clause of clauses) expect(clause.status).toBe(PERSON);
+    expect(clauses[0]?.note).toContain('no header row');
+  });
+});
+
+describe('a cell of a CSV file', () => {
+  it('holds the marks inside a quoted cell, and the separator is chosen outside it', () => {
+    // The first line holds a quoted cell with three semicolons in it; the
+    // separator is the comma that stands outside the cell.
+    expect(splitCsv('"Notes; see; below; now",x')).toEqual([['Notes; see; below; now', 'x']]);
+  });
+
+  it('ends at the closing quote: text behind it makes the row a row for a person', () => {
+    const row = `"52.204-2"1,${TITLE_TEXT},NOV 2021`;
+    const { clauses } = readCsv(`Clause,Title,Date\n${row}`);
+    expect(clauses.length).toBeGreaterThan(0);
+    for (const clause of clauses) expect(clause.status).toBe(PERSON);
+    // The row keeps its text word for word.
+    expect(clauses[0]?.text).toBe(row);
+  });
+
+  it('keeps a cell that is quoted and closed properly', () => {
+    const { clauses } = readCsv(`Clause,Title,Date\n"${CLAUSE}","${TITLE_TEXT}",NOV 2021`);
+    expect(clauses[0]?.status).toBe(SAME);
+  });
+});
+
 describe('a long line', () => {
   const readTime = (line: string): number => {
     const start = performance.now();
@@ -452,6 +539,29 @@ describe('a long line', () => {
   });
 });
 
+describe('a long hostile line', () => {
+  /** A line of 200,000 characters: spaces, tabs, digits, brackets, quotes and pipes. */
+  const HOSTILE = `52.204-21${' '.repeat(60_000)}\tx ${'[]"0|'.repeat(28_000)}`;
+
+  const time = (read: (text: string) => unknown, text: string): number => {
+    const start = performance.now();
+    read(text);
+    return performance.now() - start;
+  };
+
+  it('is read in time as a plain line, as a table row and as a cell of a CSV file', () => {
+    expect(HOSTILE.length).toBeGreaterThan(200_000);
+    // A plain line: the number, the run of spaces, the tab, and the date.
+    expect(time(read, `${HOSTILE} (NOV 2021)`)).toBeLessThan(1_000);
+    // A row of a table.
+    expect(time(read, `| Clause | Title | Date |\n| Clause | ${HOSTILE} | Date |`)).toBeLessThan(
+      1_000,
+    );
+    // A cell of a CSV file.
+    expect(time(readCsv, `Clause,${HOSTILE},NOV 2021`)).toBeLessThan(1_000);
+  });
+});
+
 describe('a header that names the same column twice', () => {
   it.each([
     [
@@ -467,6 +577,15 @@ describe('a header that names the same column twice', () => {
       `| Clause | Clause | Title | Date |\n| ${CLAUSE} | ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`,
     ],
   ])('gives a person every row of the table when there are %s', (_name, table) => {
+    const { clauses } = read(table);
+    expect(clauses.length).toBeGreaterThan(0);
+    for (const clause of clauses) expect(clause.status).toBe(PERSON);
+  });
+
+  it('gives a person every row of a table whose header names a column twice and a row holds fewer cells', () => {
+    // The fourth column of the header would never be compared, so the row is
+    // not judged at all.
+    const table = `| Clause | Title | Date | Clause |\n| ${CLAUSE} | ${TITLE_TEXT} | NOV 2021 |`;
     const { clauses } = read(table);
     expect(clauses.length).toBeGreaterThan(0);
     for (const clause of clauses) expect(clause.status).toBe(PERSON);
