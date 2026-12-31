@@ -71,7 +71,11 @@ function parseCitationBody(text: string, grammar: CitationGrammar = {}): ParsedC
   // printed back into the tool yields "invalid input" (review finding
   // P1-03). The optional dots are per letter and flat, so no ReDoS shape.
   const withoutSection = text.replace(/^§\s*/, '');
-  const candidate = withoutSection.replace(/\.$/, '').trim();
+  // The clause number may carry a CHAIN of paragraph designators
+  // (`52.204-21(b)(1)`): they are the paragraph the citation points at, not
+  // part of the number, so they come off here — in every reader, so none of
+  // them can disagree with another about what a clause number is.
+  const candidate = stripTrailingQualifiers(withoutSection.replace(/\.$/, '').trim(), grammar);
   const [base = '', ...groups] = candidate.split('-');
   if (!SECTION_RE.test(base)) return null;
   // ONE hyphen group is the strict grammar. The extended grammar reads the
@@ -207,32 +211,65 @@ const AGENCY_SECTION_RE = /^[a-z]+ (?:clause )?§? ?\d{1,4}\.\d[\w-]*$/i;
 const CLAUSE_WORD_RE = /^clause\s+/i;
 
 /**
- * The trailing qualifiers a contractor writes after a clause number: a
- * paragraph designator (`(b)`, `(1)`, `(iv)`) or an effective date
- * (`(NOV 2024)`, `(JUNE 2020)`, `(Nov. 2024)`). A date needs a month NAME,
- * so `(note)` and `(XYZ 2024)` are NOT qualifiers and are left alone.
+ * An effective date a contractor writes after a clause number: a month NAME
+ * and a year (`(NOV 2024)`, `(JUNE 2020)`, `(Nov. 2024)`). A date needs the
+ * month name, so `(XYZ 2024)` and `(note)` are NOT dates.
  */
-const TRAILING_QUALIFIER_RE =
-  /\s*\((?:[a-z]|\d+|[ivxlcdm]+|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4})\)$/i;
+const DATE_QUALIFIER_RE =
+  /^(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4}$/i;
 
 /**
- * The same rule with a paragraph designator of TWO letters: the CFR's own
- * order runs `(a)`..`(z)` and then `(aa)`, `(bb)`, `(cc)` (1 CFR 21.11), so
- * `(aa)` is a paragraph like `(a)`. A WORD in parentheses (`(note)`,
- * `(see)`) stays prose.
+ * A roman-numeral paragraph designator in the CANONICAL form the CFR uses
+ * (`ii`, `iii`, `iv`, `vi`, `vii`, `viii`, `ix`, `xi`, `xii`).
+ *
+ * The letter set alone is not enough: `note`, `is`, `civil` and `did`
+ * are made of roman letters and are PROSE, not designators. So only the
+ * numerals the CFR actually writes are read, and `mix` and `div` are
+ * words here.
  */
-const TRAILING_QUALIFIER_TWO_LETTERS_RE =
-  /\s*\((?:[a-z]{1,2}|\d+|[ivxlcdm]+|(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{4})\)$/i;
+const ROMAN_DESIGNATOR_RE = /^x{0,3}(?:ix|iv|v?i{0,3})$/i;
 
-function stripTrailingQualifiers(text: string, grammar: CitationGrammar = {}): string {
-  const pattern =
-    grammar.twoLetterParagraph === true ? TRAILING_QUALIFIER_TWO_LETTERS_RE : TRAILING_QUALIFIER_RE;
-  let stripped = text;
+/** The trailing qualifiers of a clause number, and what they were. */
+interface TrailingQualifiers {
+  /** The clause number with the qualifiers taken off. */
+  readonly body: string;
+  /** How many paragraph designators the chain held. */
+  readonly paragraphs: number;
+  /** How many dates the chain held. */
+  readonly dates: number;
+}
+
+/**
+ * The trailing qualifiers a contractor writes after a clause number, and the
+ * clause number under them.
+ *
+ * A qualifier is a paragraph designator (`(b)`, `(1)`, `(iv)`, `(aa)`) or
+ * an effective date (`(NOV 2024)`). A CONTRACTOR WRITES A CHAIN of them:
+ * `52.204-21(b)(1)` is paragraph (b)(1) of § 52.204-21, so every qualifier
+ * comes off and the clause number is what is left.
+ *
+ * A WORD in parentheses (`(note)`, `(is)`, `(mix)`) is prose. It stays
+ * where it is, so the text that carries it is not a clause.
+ */
+function splitTrailingQualifiers(text: string, grammar: CitationGrammar = {}): TrailingQualifiers {
+  let body = text;
+  let paragraphs = 0;
+  let dates = 0;
   for (;;) {
-    const next = stripped.replace(pattern, '');
-    if (next === stripped) return stripped;
-    stripped = next;
+    const match = /\s*\(([^()]*)\)$/.exec(body);
+    if (match === null) break;
+    const inner = match[1] ?? '';
+    if (isParagraphDesignator(inner, grammar)) paragraphs += 1;
+    else if (DATE_QUALIFIER_RE.test(inner)) dates += 1;
+    else break;
+    body = body.slice(0, match.index).trim();
   }
+  return { body, paragraphs, dates };
+}
+
+/** The clause number under the trailing qualifiers. */
+function stripTrailingQualifiers(text: string, grammar: CitationGrammar = {}): string {
+  return splitTrailingQualifiers(text, grammar).body;
 }
 
 /** Why a name and the part it carries disagree, or `undefined` when they agree. */
@@ -251,7 +288,9 @@ function partDisagreement(
 
 /** The Title 48 part a whole-part citation (`FAR Part 15`) names, when the name covers it. */
 export function parseAgencyPart(input: string): { title: number; part: string } | null {
-  const match = AGENCY_PART_RE.exec(collapseWhitespace(input));
+  // A part may carry a paragraph designator too (`FAR Part 15(a)`): it names
+  // the same part, and the part is what the caller asked to list.
+  const match = AGENCY_PART_RE.exec(stripTrailingQualifiers(collapseWhitespace(input)));
   if (match === null) return null;
   const part = Number(match[2]);
   const name = (match[1] ?? '').toUpperCase();
@@ -272,7 +311,7 @@ export function agencyProblem(input: string): string | undefined {
   if (agency?.kind === 'mismatch') {
     return AGENCY_SECTION_RE.test(whole) ? agency.message : undefined;
   }
-  const part = AGENCY_PART_RE.exec(trimmed);
+  const part = AGENCY_PART_RE.exec(whole);
   if (part !== null) return partDisagreement((part[1] ?? '').toUpperCase(), Number(part[2]));
   const [, written = '', part48, digits = '', rest = ''] = OTHER_SUPPLEMENT_RE.exec(whole) ?? [];
   const name = written.toUpperCase();
@@ -332,13 +371,20 @@ export function parseAgencyCitation(
  * WORD in parentheses (`note`, `is`, `or`) is prose, and prose is not a
  * clause name.
  */
-function isParagraphDesignator(text: string): boolean {
+function isParagraphDesignator(text: string, grammar: CitationGrammar = {}): boolean {
   if (/^[a-z]$/i.test(text)) return true;
   if (/^\d+$/.test(text)) return true;
-  if (/^[ivxlcdm]+$/.test(text)) return true;
+  // A roman numeral has to be in the CANONICAL form: `mix` and `civil` are
+  // made of roman letters and are words, not designators.
+  if (text.length > 1 && ROMAN_DESIGNATOR_RE.test(text)) return true;
   // The CFR's own order runs `(a)`..`(z)` and then `(aa)`, `(bb)`, `(cc)`:
-  // a two-letter designator is a DOUBLED letter.
-  return /^[a-z]{2}$/i.test(text) && text[0]?.toLowerCase() === text[1]?.toLowerCase();
+  // a two-letter designator is a DOUBLED letter, and only the extended
+  // grammar reads one.
+  return (
+    grammar.twoLetterParagraph === true &&
+    /^[a-z]{2}$/i.test(text) &&
+    text[0]?.toLowerCase() === text[1]?.toLowerCase()
+  );
 }
 
 /**
@@ -369,14 +415,13 @@ export function agencyClauseNumber(query: string): string | null {
   const range = AGENCY_RANGES.get(name);
   if (range === undefined) return null;
   const rest = (match[2] ?? '').replace(CLAUSE_WORD_RE, '').replace(/^§\s*/, '').trim();
-  let body = rest;
-  for (;;) {
-    const paragraph = /\s*\(([^()]*)\)$/.exec(body);
-    if (paragraph === null) break;
-    if (!isParagraphDesignator(paragraph[1] ?? '')) return null;
-    body = body.slice(0, paragraph.index).trim();
-  }
-  const parsed = parseCitationBody(body, EXTENDED_GRAMMAR);
+  // A paragraph designator names the clause; a DATE alone does not: the
+  // query `FAR 52.204-21 (NOV 2024)` is a dated reference, not the name of a
+  // clause. A date AFTER a paragraph designator does not change the clause
+  // the query names.
+  const qualifiers = splitTrailingQualifiers(rest, EXTENDED_GRAMMAR);
+  if (qualifiers.paragraphs === 0 && qualifiers.dates > 0) return null;
+  const parsed = parseCitationBody(qualifiers.body, EXTENDED_GRAMMAR);
   if (parsed === null || parsed.kind !== 'section') return null;
   // The name must cover the part the number carries: `FAR 252.204-7012`
   // names a part FAR does not hold, and that is a disagreement to report,

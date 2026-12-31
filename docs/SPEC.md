@@ -774,7 +774,13 @@ every read names the authority it answers with:
   name Title 48 (parts 1-99 and 200-299) wherever a citation is read: section
   reads, the search pin, `historical` and `redline` (a number with two hyphens,
   `DFARS 215.404-71-1`, is read by section reads and by the dated reads, and is
-  not pinned by a search). A search for a whole part
+  not pinned by a search). A clause number may carry a CHAIN of paragraph
+  designators (`FAR 52.204-21(b)(1)`, `48 CFR 52.204-21(b)(1)`): the chain
+  names the paragraph the citation points at, and every reader that takes a
+  clause number takes the whole chain off, so the read, the search and the
+  notice agree on the provision. A designator is one the CFR uses (`(a)`,
+  `(1)`, `(iv)`); a word in parentheses (`(note)`) is prose and names no
+  paragraph. A search for a whole part
   (`FAR Part 15`) lists that part's provisions in document order, each with
   `score: 0` and no `matches`; a title scope or `part` filter that contradicts
   it wins, and a part with nothing to list (`FAR Part 91`, the aviation rules)
