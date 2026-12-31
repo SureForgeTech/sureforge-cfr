@@ -1,4 +1,10 @@
-import { EXTENDED_GRAMMAR, normalizeCitation, normalizeTitledCitation } from './citations.js';
+import {
+  exactPublishedCitation,
+  EXTENDED_GRAMMAR,
+  lookupKeys,
+  normalizeCitation,
+  normalizeTitledCitation,
+} from './citations.js';
 import { UpstreamFormatError } from './errors.js';
 import type { EcfrApi } from './ecfr.js';
 import { HttpError } from './http-client.js';
@@ -212,22 +218,34 @@ function assertRendererCitation(
   expected: string,
   title: number,
 ): { citation: string; kind: 'section' | 'appendix'; title?: number } {
+  const published = typeof metadata.citation === 'string' ? metadata.citation : null;
   const named =
-    typeof metadata.citation === 'string'
-      ? (normalizeTitledCitation(metadata.citation, EXTENDED_GRAMMAR) ??
-        normalizeCitation(metadata.citation, EXTENDED_GRAMMAR))
-      : null;
+    published === null
+      ? null
+      : (normalizeTitledCitation(published, EXTENDED_GRAMMAR) ??
+        normalizeCitation(published, EXTENDED_GRAMMAR));
   const wanted = normalizeCitation(expected, EXTENDED_GRAMMAR);
   if (
     named === null ||
     wanted === null ||
     named.kind !== 'section' ||
-    named.citation.toLowerCase() !== wanted.citation.toLowerCase() ||
     ('title' in named && named.title !== title)
   ) {
     throw new UpstreamFormatError('eCFR renderer citation does not match the requested section');
   }
-  return named;
+  // The identifier the CFR PUBLISHES wins: a provision published under a
+  // parenthesis (Title 48 § 312.202(d)) is stored under THAT identifier,
+  // not under the body under it. The request may name either form — the
+  // published identifier or the body under it — so both are accepted.
+  const exact = published === null ? null : exactPublishedCitation(published, EXTENDED_GRAMMAR);
+  const citation = exact ?? named.citation.toLowerCase();
+  const accepted = lookupKeys(expected, wanted.citation, EXTENDED_GRAMMAR).map((key) =>
+    key.toLowerCase(),
+  );
+  if (!accepted.includes(citation.toLowerCase())) {
+    throw new UpstreamFormatError('eCFR renderer citation does not match the requested section');
+  }
+  return { citation, kind: named.kind, ...('title' in named ? { title: named.title } : {}) };
 }
 
 function headingAfterCitation(rawHeading: string, citation: string): string {

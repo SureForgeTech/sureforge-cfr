@@ -363,8 +363,15 @@ parts 200-299. A name that disagrees with the part it carries
 (`FAR 252.204-7012`) is reported with the reason, never silently corrected.
 Search reads them too, on the web page, the HTTP API and MCP as well as here,
 and `FAR Part 15` lists that whole part in order. `historical` and `redline`
-take section names such as `FAR 52.204-21`. Other agency supplements (`GSAR 552.212-4`) are
-not read by name; the answer gives the Title 48 number to use instead.
+take section names such as `FAR 52.204-21`. A clause number may carry a chain of
+paragraph designators (`FAR 52.204-21(b)(1)`, `48 CFR 52.204-21(b)(1)`); the
+chain names the paragraph, and every reader takes it off. A citation the CFR
+publishes under an identifier that ends in a parenthesis is read as that
+identifier first: `48 CFR 312.202(d)` is a section of its own, and every
+reader — the read, the search, `historical`, `redline` — finds it exactly.
+Other agency
+supplements (`GSAR 552.212-4`) are not read by name; the answer gives the
+Title 48 number to use instead.
 
 ```bash
 cfr-free get "FAR 52.204-21"
