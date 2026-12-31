@@ -3,6 +3,7 @@ import { assertIssueDate } from './diff.js';
 import {
   agencyReadProblem,
   EXTENDED_GRAMMAR,
+  lookupKeys,
   normalizeCitation,
   normalizeTitledCitation,
   findProvision,
@@ -75,6 +76,7 @@ async function loadHistoricalProvision(
   date: string,
   effectiveTitle: number,
   parsed: NonNullable<ReturnType<typeof normalizeCitation>>,
+  keys: readonly string[],
 ): Promise<RawSection> {
   let xml: string | undefined;
   try {
@@ -85,16 +87,21 @@ async function loadHistoricalProvision(
       requestedDate: date,
       citation: parsed.citation,
     });
-    const rendered = await fetchSectionRendererFallback(
-      deps.ecfr,
-      date,
-      effectiveTitle,
-      parsed.citation,
-      error,
-    );
-    if (rendered !== null) return rendered;
+    // The exact published identifier first: the CFR publishes provisions
+    // whose own identifier ends in a parenthesis (Title 48 § 312.202(d)),
+    // and the renderer serves them under that identifier.
+    for (const key of keys) {
+      const rendered = await fetchSectionRendererFallback(
+        deps.ecfr,
+        date,
+        effectiveTitle,
+        key,
+        error,
+      );
+      if (rendered !== null) return rendered;
+    }
     throw new ServiceError(
-      `${parsed.citation} is not in Title ${effectiveTitle} as of ${date} (eCFR serves the revision in force on that date)`,
+      `${keys[0] ?? parsed.citation} is not in Title ${effectiveTitle} as of ${date} (eCFR serves the revision in force on that date)`,
       'not_found',
     );
   }
@@ -108,10 +115,14 @@ async function loadHistoricalProvision(
       'not_found',
     );
   }
-  const provision = findProvision(sections, parsed.kind, parsed.citation);
-  if (provision !== undefined) return provision;
+  // The exact published identifier first: eCFR publishes § 312.202(d) as a
+  // section of its own, so a read of that identifier must find THAT row.
+  for (const key of keys) {
+    const provision = findProvision(sections, parsed.kind, key);
+    if (provision !== undefined) return provision;
+  }
   throw new ServiceError(
-    `${parsed.citation} is not in Title ${effectiveTitle} as of ${date} (eCFR serves the revision in force on that date)`,
+    `${keys[0] ?? parsed.citation} is not in Title ${effectiveTitle} as of ${date} (eCFR serves the revision in force on that date)`,
     'not_found',
   );
 }
@@ -153,9 +164,13 @@ export async function historicalSection(
     );
   }
   const effectiveTitle = title ?? titled?.title ?? DEFAULT_TITLE;
+  // The exact published identifier comes first: the CFR publishes
+  // provisions whose own identifier ends in a parenthesis (Title 48
+  // § 312.202(d)), and that identifier names the provision.
+  const keys = lookupKeys(rawCitation, parsed.citation, EXTENDED_GRAMMAR);
 
   deps.logger.info('fetching historical title XML', { requestedDate: date });
-  const provision = await loadHistoricalProvision(deps, date, effectiveTitle, parsed);
+  const provision = await loadHistoricalProvision(deps, date, effectiveTitle, parsed, keys);
 
   const { sourceUrl, sourceUrlAtRequestedDate } = urlsFor(
     provision.kind,
