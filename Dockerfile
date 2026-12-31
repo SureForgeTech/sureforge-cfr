@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- build stage: compile TypeScript, keep only production deps -------------
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS build
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400 AS build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
 # --ignore-scripts: the package's `prepare` script runs the TypeScript build,
@@ -19,15 +19,24 @@ COPY docs/openapi.yaml ./docs/openapi.yaml
 RUN npm run build && npm prune --omit=dev
 
 # --- runtime stage: minimal image, non-root, index in /data -----------------
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+FROM node:22-alpine@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400
 LABEL org.opencontainers.image.title="cfr-free" \
       org.opencontainers.image.description="Local search of U.S. federal regulations (CFR): MCP server, CLI and HTTP API" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/SureForgeTech/sureforge-cfr"
 
-# Keep the runtime on the fixed Alpine 3.24 BusyBox packages (CVE-2026-140044).
+# Keep the runtime on the FIXED Alpine packages of the branch the base image
+# carries. The base image is Alpine 3.25 (alpine-minirootfs-3.25.1), and the
+# 3.25 branch shipped these fixes AFTER that minirootfs was cut, so the base
+# image still carries the vulnerable versions and the pins below are what
+# upgrade the image onto the patched ones:
+#   busybox 1.38.0-r13 (CVE-2026-140044, CVE-2026-38753, CVE-2026-38755,
+#                        CVE-2025-60876, CVE-2026-124747)
+#   musl    1.2.6-r9    (OVE-20261229-0001, with musl-utils alongside it)
+#   openssl 3.5.10-r0  (libcrypto3 and libssl3, the 3.25 branch's version)
 RUN apk add --no-cache \
-    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' \
+    'busybox>=1.38.0-r13' 'busybox-binsh>=1.38.0-r13' 'ssl_client>=1.38.0-r13' \
+    'musl>=1.2.6-r9' 'musl-utils>=1.2.6-r9' \
     'libcrypto3>=3.5.10-r0' 'libssl3>=3.5.10-r0'
 RUN addgroup -S cfr && adduser -S -G cfr cfr
 WORKDIR /app
