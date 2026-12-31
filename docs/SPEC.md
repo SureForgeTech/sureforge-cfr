@@ -780,7 +780,15 @@ every read names the authority it answers with:
   clause number takes the whole chain off, so the read, the search and the
   notice agree on the provision. A designator is one the CFR uses (`(a)`,
   `(1)`, `(iv)`); a word in parentheses (`(note)`) is prose and names no
-  paragraph. A search for a whole part
+  paragraph. A citation whose OWN published identifier ends in a
+  parenthesis is read as that identifier FIRST: the CFR publishes Title 48
+  § 312.202(d) under exactly that identifier (eCFR's structure and full
+  text at issue date 2026-12-28 hold it as a section of its own, and no
+  plain § 312.202 beside it), so the exact key is tried before the
+  parenthesis is read as a paragraph designator — by the section read, the
+  search pin, the dated reads (`historical`, `redline`) and the renderer
+  fallback alike. The body under the parenthesis stays the second reading,
+  so a designator still names the paragraph it points at. A search for a whole part
   (`FAR Part 15`) lists that part's provisions in document order, each with
   `score: 0` and no `matches`; a title scope or `part` filter that contradicts
   it wins, and a part with nothing to list (`FAR Part 91`, the aviation rules)

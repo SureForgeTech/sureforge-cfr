@@ -5,6 +5,8 @@ import {
   agencyProblem,
   agencyReadProblem,
   datedReadTitle,
+  exactPublishedCitation,
+  lookupKeys,
   normalizeCitation,
   normalizeTitledCitation,
   parseAgencyCitation,
@@ -703,7 +705,19 @@ function readCitedScope(query: string, scope: TitleScope) {
     scope !== 'all' && citedTitle !== undefined && citedTitle !== scope
       ? `The citation names Title ${citedTitle}, outside the Title ${scope} search scope. Pass title=${citedTitle} to search that title.`
       : null;
-  return { citation, namedPart, citedTitle, scopeNotice };
+  // The exact published identifier, when the query names one: the pin
+  // tries it BEFORE the body under the parenthesis, because the CFR
+  // publishes provisions whose own identifier ends in one (Title 48
+  // § 312.202(d)).
+  const exact = citation === null ? null : exactPublishedCitation(query);
+  const pinCandidates: ResolvedCitation[] = [];
+  if (citation !== null) {
+    if (exact !== null && exact !== citation.citation) {
+      pinCandidates.push({ ...citation, citation: exact });
+    }
+    pinCandidates.push(citation);
+  }
+  return { citation, namedPart, citedTitle, scopeNotice, pinCandidates };
 }
 
 /**
@@ -934,7 +948,10 @@ export class CFRService {
     const { query, page, perPage, part, kind, chapter, title } = validateSearchInput(input);
     const scope: TitleScope = title ?? 'all';
     const now = Date.now();
-    const { citation, namedPart, citedTitle, scopeNotice } = readCitedScope(query, scope);
+    const { citation, namedPart, citedTitle, scopeNotice, pinCandidates } = readCitedScope(
+      query,
+      scope,
+    );
     const listing = this.listPart({ query, page, perPage, part, kind, chapter }, scope, namedPart);
     const listed = listing !== undefined;
     const outcome =
@@ -942,7 +959,7 @@ export class CFRService {
     const pins =
       citation === null || scopeNotice !== null
         ? []
-        : this.directHits(query, citation, { part, kind, chapter }, scope, now);
+        : this.directHits(query, pinCandidates, { part, kind, chapter }, scope, now);
 
     let hits = outcome.hits.map((hit) => this.presentHit(hit, false, now));
     let total = outcome.total;
@@ -1008,7 +1025,7 @@ export class CFRService {
    */
   private directHits(
     query: string,
-    normalized: ResolvedCitation,
+    candidates: readonly ResolvedCitation[],
     filters: {
       readonly part: string | undefined;
       readonly kind: 'section' | 'appendix' | undefined;
@@ -1017,31 +1034,39 @@ export class CFRService {
     scope: TitleScope,
     now: number,
   ): (PresentedHit & { readonly inResults: boolean })[] {
-    const pinScope = normalized.title ?? scope;
-    const rows =
-      pinScope === 'all'
-        ? this.store.sectionsForCitation(normalized.citation, normalized.kind)
-        : [this.store.getSection(normalized.citation, normalized.kind, pinScope)].filter(
-            (row): row is SectionRow => row !== null,
-          );
-    const pins: (PresentedHit & { readonly inResults: boolean })[] = [];
-    for (const row of rows) {
-      if (filters.part !== undefined && row.part !== filters.part) continue;
-      if (filters.kind !== undefined && row.kind !== filters.kind) continue;
-      if (filters.chapter !== undefined && row.chapter !== filters.chapter) continue;
-      // The membership check MUST use the tier the candidate set came from —
-      // the OR tier, the only candidate tier. Asking about the AND tier would
-      // report a pinned citation as "not in the results" when the candidate
-      // set holds it, and the pin would then be counted twice in `total`.
-      const inResults = this.store.hasSearchMatch('or', query, row.citation, row.title, scope);
-      // Fabricated bm25, strictly better than any real score, so array order
-      // and score order agree; `direct: true` is the reliable client signal.
-      const plain = hitFromRow(row, -1_000_000);
-      const matches = visibleMatches(queryTerms(query, scope), plain);
-      const hit = this.presentHit({ ...plain, matches }, true, now, inResults);
-      pins.push({ ...hit, inResults });
+    // The candidates are tried in order and the first one the store holds
+    // wins: the exact published identifier comes first (Title 48
+    // § 312.202(d)), so a search for the identifier the CFR publishes pins
+    // THAT provision.
+    for (const candidate of candidates) {
+      const pinScope = candidate.title ?? scope;
+      const rows =
+        pinScope === 'all'
+          ? this.store.sectionsForCitation(candidate.citation, candidate.kind)
+          : [this.store.getSection(candidate.citation, candidate.kind, pinScope)].filter(
+              (row): row is SectionRow => row !== null,
+            );
+      if (rows.length === 0) continue;
+      const pins: (PresentedHit & { readonly inResults: boolean })[] = [];
+      for (const row of rows) {
+        if (filters.part !== undefined && row.part !== filters.part) continue;
+        if (filters.kind !== undefined && row.kind !== filters.kind) continue;
+        if (filters.chapter !== undefined && row.chapter !== filters.chapter) continue;
+        // The membership check MUST use the tier the candidate set came from —
+        // the OR tier, the only candidate tier. Asking about the AND tier would
+        // report a pinned citation as "not in the results" when the candidate
+        // set holds it, and the pin would then be counted twice in `total`.
+        const inResults = this.store.hasSearchMatch('or', query, row.citation, row.title, scope);
+        // Fabricated bm25, strictly better than any real score, so array order
+        // and score order agree; `direct: true` is the reliable client signal.
+        const plain = hitFromRow(row, -1_000_000);
+        const matches = visibleMatches(queryTerms(query, scope), plain);
+        const hit = this.presentHit({ ...plain, matches }, true, now, inResults);
+        pins.push({ ...hit, inResults });
+      }
+      return pins;
     }
-    return pins;
+    return [];
   }
 
   /**
@@ -1183,16 +1208,22 @@ export class CFRService {
   }
 
   /**
-   * The provision a citation names, resolved against the titles the store
+   * The provision a read names, resolved against the titles the store
    * holds.
    *
    * A read names one provision. An untitled citation must resolve uniquely.
+   *
+   * The keys are tried in ORDER, and the first one the store holds wins:
+   * the exact published identifier comes first (the CFR publishes
+   * provisions whose own identifier ends in a parenthesis — Title 48
+   * § 312.202(d)), so a read of the identifier the CFR publishes reads
+   * THAT provision, not the body under the parenthesis.
    *
    * `all` is refused: a read answers with ONE provision, and "every
    * stored title" would be a search scope, not an answer.
    */
   private resolveSection(
-    citation: string,
+    keys: readonly string[],
     kind: 'section' | 'appendix',
     title: TitleScope | undefined,
   ): SectionRow {
@@ -1203,12 +1234,14 @@ export class CFRService {
         'invalid_input',
       );
     }
-    const row =
-      title === undefined
-        ? this.uniqueSection(citation, this.store.sectionsForCitation(citation, kind))
-        : this.store.getSection(citation, kind, title);
-    if (row !== null && row !== undefined) return row;
-    throw new ServiceError(this.notFoundMessage(citation, title), 'not_found');
+    for (const key of keys) {
+      const row =
+        title === undefined
+          ? this.uniqueSection(key, this.store.sectionsForCitation(key, kind))
+          : this.store.getSection(key, kind, title);
+      if (row !== null && row !== undefined) return row;
+    }
+    throw new ServiceError(this.notFoundMessage(keys[0] ?? '', title), 'not_found');
   }
 
   /**
@@ -1267,7 +1300,13 @@ export class CFRService {
       );
     }
     const scope = requested === undefined ? normalized.title : requested;
-    const row = this.resolveSection(normalized.citation, normalized.kind, scope);
+    // The exact published identifier comes FIRST (the CFR publishes
+    // provisions whose own identifier ends in a parenthesis — Title 48
+    // § 312.202(d)), so a read of the identifier the CFR publishes reads
+    // THAT provision; the body under the parenthesis is the second
+    // reading, and the paragraph designator still names its paragraph.
+    const keys = lookupKeys(parsed.data, normalized.citation);
+    const row = this.resolveSection(keys, normalized.kind, scope);
     return this.sectionDetail(row, scope === undefined);
   }
 

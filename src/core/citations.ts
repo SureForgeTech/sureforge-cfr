@@ -272,6 +272,115 @@ function stripTrailingQualifiers(text: string, grammar: CitationGrammar = {}): s
   return splitTrailingQualifiers(text, grammar).body;
 }
 
+/**
+ * The citation BODY as written: the provision a citation names, with the
+ * title prefix, the `§` sign and the `clause` word taken off — and
+ * NOTHING else. The trailing qualifiers stay, because whether they are
+ * part of the published identifier or a paragraph designator is the
+ * question a reader has to answer.
+ */
+function writtenBody(text: string): string {
+  const titled = /^(\d{1,2})\s+c\.?f\.?r\.?\.?\s*(.*)$/i.exec(text);
+  const agency = AGENCY_PREFIX_RE.exec(text);
+  let rest: string;
+  if (titled !== null) rest = titled[2] ?? '';
+  else if (agency !== null) rest = agency[2] ?? '';
+  else {
+    rest = text.replace(/^38\s+c\.?f\.?r\.?\s*/i, '').replace(/^c\.?f\.?r\.?\s*/i, '');
+  }
+  return rest.replace(CLAUSE_WORD_RE, '').replace(/^§\s*/, '').replace(/\.$/, '').trim();
+}
+
+/**
+ * The published identifier a body may name EXACTLY, when it names one.
+ *
+ * The ambiguity is real only when the parenthesis holds a paragraph
+ * DESIGNATOR: a date (`(NOV 2024)`) and a word (`(note)`) are never part
+ * of an identifier, and the grammar leaves them where they are.
+ *
+ * The identifier under the parenthesis must be the identifier ITSELF: it
+ * carries no qualifier of its own, so `52.204-21(b)(1)` names a
+ * paragraph and not a published identifier.
+ */
+function exactBody(body: string, grammar: CitationGrammar): string | null {
+  const match = /\s*\(([^()]*)\)$/.exec(body);
+  if (match === null) return null;
+  const inner = match[1] ?? '';
+  if (!isParagraphDesignator(inner, grammar)) return null;
+  const base = body.slice(0, match.index).trim();
+  if (/\s*\([^()]*\)$/.test(base)) return null;
+  const parsed = parseCitationBody(base, grammar);
+  if (parsed === null || parsed.kind !== 'section') return null;
+  return `${base}(${inner})`.toLowerCase();
+}
+
+/**
+ * The published identifier a citation text names EXACTLY, when it names one.
+ *
+ * The CFR publishes provisions whose OWN identifier ends in a parenthesis:
+ * Title 48 § 312.202(d) is published under exactly that identifier, and it
+ * is the only one in that title (eCFR's structure and full text at issue
+ * date 2026-12-28: 15 073 identifiers, one of them with a parenthesis, and
+ * no plain § 312.202 beside it). So a reader that takes the parenthesis off
+ * as a paragraph designator never reaches the provision it was asked for.
+ *
+ * The exact identifier is therefore tried BEFORE the parenthesis is read as
+ * a paragraph qualifier; the body under it stays the second reading, so a
+ * paragraph designator still names the paragraph it points at.
+ *
+ * @returns The identifier as the index spells it (lower-cased), or `null`
+ *   when the text names no provision that could carry one.
+ */
+export function exactPublishedCitation(
+  input: string,
+  grammar: CitationGrammar = {},
+): string | null {
+  const trimmed = collapseWhitespace(input);
+  if (trimmed.length === 0 || trimmed.length > MAX_CITATION_LENGTH) return null;
+  return exactBody(writtenBody(trimmed), grammar);
+}
+
+/**
+ * The keys a citation text names, in the order a reader must try them.
+ *
+ * The EXACT published identifier comes first ({@link
+ * exactPublishedCitation}), and the body with the trailing qualifiers taken
+ * off comes second. A reader that tries them in this order reads the
+ * provision the CFR publishes under the identifier that was written, and
+ * still reads a paragraph designator as the paragraph it points at.
+ */
+export function citationKeys(input: string, grammar: CitationGrammar = {}): readonly string[] {
+  const trimmed = collapseWhitespace(input);
+  if (trimmed.length === 0 || trimmed.length > MAX_CITATION_LENGTH) return [];
+  const body = writtenBody(trimmed);
+  const keys: string[] = [];
+  const exact = exactBody(body, grammar);
+  if (exact !== null) keys.push(exact);
+  const stripped = stripTrailingQualifiers(body, grammar);
+  // A section citation is spelled in lower case (the corpus stores it that
+  // way, and the store matches a section citation exactly); an appendix name
+  // is stored and reported as it is written.
+  const key = /^appendix\b/i.test(stripped) ? stripped : stripped.toLowerCase();
+  if (key.length > 0 && !keys.includes(key)) keys.push(key);
+  return keys;
+}
+
+/**
+ * The keys a reader may look up, in the order it must try them: the exact
+ * published identifier first, then the body with the trailing qualifiers
+ * taken off — and the citation the reader RESOLVED last, so a reader that
+ * resolved the text always tries what it resolved.
+ */
+export function lookupKeys(
+  input: string,
+  resolved: string,
+  grammar: CitationGrammar = {},
+): readonly string[] {
+  const keys = [...citationKeys(input, grammar)];
+  if (!keys.includes(resolved)) keys.push(resolved);
+  return keys;
+}
+
 /** Why a name and the part it carries disagree, or `undefined` when they agree. */
 function partDisagreement(
   name: string,

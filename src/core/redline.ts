@@ -5,6 +5,7 @@ import {
   agencyReadProblem,
   EXTENDED_GRAMMAR,
   findProvision,
+  lookupKeys,
   normalizeCitation,
   normalizeTitledCitation,
   type ParsedCitation,
@@ -109,6 +110,7 @@ async function fetchDatedSections(
   date: string,
   title: number,
   target: ParsedCitation,
+  keys: readonly string[],
   logger: Logger,
 ): Promise<RawSection[]> {
   let xml: string;
@@ -120,8 +122,14 @@ async function fetchDatedSections(
       issueDate: date,
       citation: target.citation,
     });
-    const section = await fetchSectionRendererFallback(ecfr, date, title, target.citation, error);
-    return section === null ? [] : [section];
+    // The exact published identifier first: the renderer serves a
+    // provision the CFR publishes under a parenthesis (Title 48
+    // § 312.202(d)) under that identifier.
+    for (const key of keys) {
+      const section = await fetchSectionRendererFallback(ecfr, date, title, key, error);
+      if (section !== null) return [section];
+    }
+    return [];
   }
   return parseDated(xml, date, title);
 }
@@ -256,17 +264,24 @@ function deriveRedline(
   fromSections: readonly RawSection[],
   toSections: readonly RawSection[],
   target: ParsedCitation,
+  keys: readonly string[],
   fromDate: string,
   toDate: string,
   title: number,
 ): RedlineBody {
-  const fromRow = findProvision(fromSections, target.kind, target.citation);
-  const toRow = findProvision(toSections, target.kind, target.citation);
+  // The exact published identifier first: eCFR publishes § 312.202(d) as a
+  // section of its own, so the row that identifier names is the row.
+  const fromRow = keys
+    .map((key) => findProvision(fromSections, target.kind, key))
+    .find((row) => row !== undefined);
+  const toRow = keys
+    .map((key) => findProvision(toSections, target.kind, key))
+    .find((row) => row !== undefined);
 
   if (fromRow === undefined) {
     if (toRow === undefined) {
       throw new ServiceError(
-        `citation ${target.citation} not found in Title ${title} on ${fromDate} or ${toDate}`,
+        `citation ${keys[0] ?? target.citation} not found in Title ${title} on ${fromDate} or ${toDate}`,
         'not_found',
       );
     }
@@ -374,6 +389,10 @@ export async function redlineSection(
     );
   }
   const effectiveTitle = title ?? titled?.title ?? DEFAULT_TITLE;
+  // The exact published identifier comes first: the CFR publishes
+  // provisions whose own identifier ends in a parenthesis (Title 48
+  // § 312.202(d)), and that identifier names the provision.
+  const keys = lookupKeys(citation, target.citation, EXTENDED_GRAMMAR);
   const { ecfr, logger } = deps;
 
   // Two parallel GETs on an HttpClient that keeps all request state
@@ -384,8 +403,8 @@ export async function redlineSection(
   logger.info('fetching full title XML', { issueDate: fromDate });
   logger.info('fetching full title XML', { issueDate: toDate });
   const [fromSections, toSections] = await Promise.all([
-    fetchDatedSections(ecfr, fromDate, effectiveTitle, target, logger),
-    fetchDatedSections(ecfr, toDate, effectiveTitle, target, logger),
+    fetchDatedSections(ecfr, fromDate, effectiveTitle, target, keys, logger),
+    fetchDatedSections(ecfr, toDate, effectiveTitle, target, keys, logger),
   ]);
 
   logger.info('parsing and diffing provision text', {
@@ -393,7 +412,15 @@ export async function redlineSection(
     toDate,
     citation: target.citation,
   });
-  const redline = deriveRedline(fromSections, toSections, target, fromDate, toDate, effectiveTitle);
+  const redline = deriveRedline(
+    fromSections,
+    toSections,
+    target,
+    keys,
+    fromDate,
+    toDate,
+    effectiveTitle,
+  );
   logger.info('section redline computed', {
     citation: redline.citation,
     status: redline.status,
