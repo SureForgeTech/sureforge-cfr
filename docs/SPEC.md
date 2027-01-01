@@ -209,11 +209,16 @@ MCP client configuration, exiting 1 on an error check. The index check is
 READ-ONLY: it never writes to the index, never adopts an older schema, and
 leaves no journal sidecars behind. With no sidecar beside it the index is
 opened through the immutable evidence path, which creates nothing beside the
-file; a sidecar that was already there belongs to a program that may be
-using the index right now, and is never removed. An index written by an
+file. A sidecar beside the index belongs to a program that may be using the
+index right now — one that was already there when the check started, or one
+that appeared while the check ran — and NO sidecar is ever removed: the
+check cannot tell that program's sidecars from its own, and unlinking them
+would pull the wal-index out from under it. An index written by an
 OLDER cfr-free (a schema version below the current one) is not damaged: the
 check says so, and names `cfr-free update`, which adopts the file in place
 — transactionally, keeping every provision — before it syncs. A file that
+is a SQLite database but NOT a cfr-free index is not damaged either: the
+check says so, and names `cfr-free verify` to inspect it. A file that
 really cannot be read is still reported as damaged.
 `cfr-free export` filters `--title N`, `--part P` and `--citation C[,C...]`
 apply to jsonl/md exports only (a sqlite snapshot refuses filters).

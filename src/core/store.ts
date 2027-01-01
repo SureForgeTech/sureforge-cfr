@@ -62,6 +62,21 @@ export class SchemaVersionError extends StoreError {
 }
 
 /**
+ * Raised when the file at the index path is a SQLite database that is NOT
+ * a cfr-free index.
+ *
+ * The file is not DAMAGED: it is somebody else's database, or a file whose
+ * shape is not ours. A caller that has to name the real cause (the doctor
+ * tells the reader whether the file may be deleted) reads the error, not
+ * the sentence around it.
+ */
+export class ForeignDatabaseError extends StoreError {
+  constructor(message: string = 'the file is a SQLite database, but not a cfr-free index') {
+    super(message);
+  }
+}
+
+/**
  * Raised when an immutable (evidence) open is refused because SQLite
  * journal sidecars sit beside the index.
  *
@@ -1033,7 +1048,7 @@ function refuseForeignDatabase(db: DatabaseSync): void {
   // A file whose creation was interrupted holds only SOME of our tables, so
   // the test is that every table is ours, not that all of them are there.
   if (tables.some((name) => !OWN_TABLES.has(name))) {
-    throw new StoreError('the file is a SQLite database, but not a cfr-free index');
+    throw new ForeignDatabaseError();
   }
   if (tables.includes('sections')) {
     const columns = new Set(
@@ -1043,7 +1058,7 @@ function refuseForeignDatabase(db: DatabaseSync): void {
         .map((row) => String((row as Record<string, unknown>)['name'])),
     );
     if (!columns.has('citation') || !columns.has('markdown')) {
-      throw new StoreError('the file is a SQLite database, but not a cfr-free index');
+      throw new ForeignDatabaseError();
     }
   }
 }
@@ -1212,6 +1227,9 @@ export class Store {
       }
       if (error instanceof JournalSidecarError) {
         throw new JournalSidecarError(error.sidecars, error.reason, message);
+      }
+      if (error instanceof ForeignDatabaseError) {
+        throw new ForeignDatabaseError(message);
       }
       throw new StoreError(message);
     }

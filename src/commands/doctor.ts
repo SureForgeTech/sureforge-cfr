@@ -1,9 +1,9 @@
-import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AppConfig } from '../config.js';
 import { inspectPathShape } from '../core/path-shape.js';
-import { SCHEMA_VERSION, SchemaVersionError, Store } from '../core/store.js';
+import { ForeignDatabaseError, SCHEMA_VERSION, SchemaVersionError, Store } from '../core/store.js';
 import { clientConfigPath } from './mcp-install.js';
 
 export type DoctorStatus = 'ok' | 'warn' | 'error';
@@ -101,7 +101,7 @@ function checkIndex(config: AppConfig): {
   //    are what make a later `cfr-free compare` refuse a healthy index.
   //  - some: a program is (or was) using this index in WAL mode. The
   //    ordinary read-only open reads the committed WAL data, and the
-  //    sidecars are NOT this command's to remove.
+  //    sidecars belong to that program, not to this command.
   const before = sidecarsBeside(config.indexPath);
   let store: Store | undefined;
   try {
@@ -125,6 +125,23 @@ function checkIndex(config: AppConfig): {
       return { isRegularFile: true, check: schemaVersionCheck(error.version) };
     }
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof ForeignDatabaseError) {
+      // The file is NOT damaged: it is a SQLite database that is not a
+      // cfr-free index, so telling the reader to delete it would throw
+      // away a file that is fine. The inspection command comes first.
+      return {
+        isRegularFile: true,
+        check: {
+          id: 'index',
+          status: 'error',
+          summary: `Index failed integrity/open check: ${message}`,
+          fix:
+            'The file is a SQLite database, but not a cfr-free index — it is not damaged, so ' +
+            'do not delete it. Run `cfr-free verify` to inspect it, or point CFR_INDEX_PATH ' +
+            'at the cfr-free index (`cfr-free update` creates one).',
+        },
+      };
+    }
     return {
       isRegularFile: true,
       check: {
@@ -137,8 +154,20 @@ function checkIndex(config: AppConfig): {
       },
     };
   } finally {
+    // Closing the store is all this check does to the files beside the
+    // index: NO sidecar is ever removed.
+    //
+    // A `-wal` and a `-shm` beside the index belong to a program that may
+    // be using it right now — a running server, a refresh worker — and
+    // this check cannot tell that program's sidecars from its own: a
+    // program that STARTS while the check runs leaves the same two files
+    // beside the index, and unlinking them would pull the wal-index out
+    // from under it. A snapshot of the directory taken before the check is
+    // not enough either: it says which sidecars existed THEN, not whose
+    // they are. The check creates nothing beside the index — the immutable
+    // open above creates nothing — so there is nothing of ours to clean
+    // up either.
     store?.close();
-    removeCreatedSidecars(config.indexPath, before);
   }
 }
 
@@ -188,37 +217,6 @@ function sidecarsBeside(indexPath: string): ReadonlySet<string> {
     if (existsSync(indexPath + suffix)) present.add(suffix);
   }
   return present;
-}
-
-/**
- * Remove the sidecars THIS check created, and only those.
- *
- * A sidecar that was already there belongs to a program that may be using
- * the index right now — a running server, a refresh worker — and deleting
- * it would pull the wal-index out from under that program. So a sidecar
- * that existed before the check is never touched.
- *
- * A sidecar this check created is removed only when it holds nothing: the
- * write-ahead log must be empty (no frames, so no unsaved change is lost),
- * and the wal-index is removed only when the pair is this check's own.
- */
-function removeCreatedSidecars(indexPath: string, before: ReadonlySet<string>): void {
-  const created = SIDECAR_SUFFIXES.filter(
-    (suffix) => !before.has(suffix) && existsSync(indexPath + suffix),
-  );
-  if (created.length === 0) return;
-  const remove = (suffix: string): void => {
-    try {
-      rmSync(indexPath + suffix, { force: true });
-    } catch {
-      // A sidecar that cannot be removed is not a reason to fail a diagnostic.
-    }
-  };
-  const walIsEmpty = created.includes('-wal') && statSync(indexPath + '-wal').size === 0;
-  if (walIsEmpty) remove('-wal');
-  // The wal-index is shared memory for the log beside it: it is removed
-  // only when the log is this check's own too.
-  if (walIsEmpty && created.includes('-shm')) remove('-shm');
 }
 
 function checkPermissions(indexPath: string, platform: NodeJS.Platform): DoctorCheck {
