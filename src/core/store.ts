@@ -38,7 +38,63 @@ type Statement = ReturnType<DatabaseSync['prepare']>;
 
 /** Raised when the local index cannot be opened or queried. */
 export class StoreError extends Error {
-  override readonly name = 'StoreError';
+  // `string`, not the literal: the subclasses below name themselves.
+  override readonly name: string = 'StoreError';
+}
+
+/**
+ * Raised when the index's schema version is not the one this build reads.
+ *
+ * The version is CARRIED, so a caller can tell the two cases apart instead
+ * of reading a sentence: an OLDER file is not damaged — the serving startup
+ * paths adopt it in place (issue #383) — while a NEWER file is one this
+ * build cannot read at all.
+ */
+export class SchemaVersionError extends StoreError {
+  override readonly name = 'SchemaVersionError';
+  /** The version the file carries (0 = a file written before versioning). */
+  readonly version: number;
+
+  constructor(version: number, message: string) {
+    super(message);
+    this.version = version;
+  }
+}
+
+/**
+ * Raised when the file at the index path is a SQLite database that is NOT
+ * a cfr-free index.
+ *
+ * The file is not DAMAGED: it is somebody else's database, or a file whose
+ * shape is not ours. A caller that has to name the real cause (the doctor
+ * tells the reader whether the file may be deleted) reads the error, not
+ * the sentence around it.
+ */
+export class ForeignDatabaseError extends StoreError {
+  constructor(message: string = 'the file is a SQLite database, but not a cfr-free index') {
+    super(message);
+  }
+}
+
+/**
+ * Raised when an immutable (evidence) open is refused because SQLite
+ * journal sidecars sit beside the index.
+ *
+ * The sidecars are CARRIED, so the caller can name the real cause instead
+ * of listing every way an open can fail.
+ */
+export class JournalSidecarError extends StoreError {
+  override readonly name = 'JournalSidecarError';
+  /** The sidecar paths that made the open unsafe. */
+  readonly sidecars: readonly string[];
+  /** The cause, without the path of the index it happened at. */
+  readonly reason: string;
+
+  constructor(sidecars: readonly string[], reason: string, message: string = reason) {
+    super(message);
+    this.sidecars = sidecars;
+    this.reason = reason;
+  }
 }
 
 /**
@@ -476,11 +532,15 @@ function ensureReadOnlySchemaVersion(db: DatabaseSync): void {
   const versionRow = db.prepare('PRAGMA user_version').get() as Record<string, unknown> | undefined;
   const version = Number(versionRow?.['user_version'] ?? 0);
   if (version === SCHEMA_VERSION) return;
-  throw new StoreError(
-    `index schema version ${version} is not supported for read-only snapshot comparison ` +
-      `(expected ${SCHEMA_VERSION}, the v3 multi-title snapshot shape); export a fresh snapshot ` +
-      'copy with a current cfr-free release — re-syncing changes the live index and cannot ' +
-      'recreate this stored revision',
+  // The message states the FACT (which version the file carries) and leaves
+  // the remedy to the caller: the same refusal answers for a live index
+  // (which an older cfr-free wrote and the startup paths adopt in place) and
+  // for a stored snapshot (which only a fresh export can replace), and the
+  // two need different advice.
+  throw new SchemaVersionError(
+    version,
+    `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}, the v3 ` +
+      'multi-title snapshot shape) — the file was written by another cfr-free version',
   );
 }
 
@@ -582,7 +642,8 @@ function ensureSchemaVersion(db: DatabaseSync, allowSchemaUpgrade: boolean): voi
   const version = readVersion();
   if (version > SCHEMA_VERSION) throw downgradeError(version);
   if (version !== 0 && version < SCHEMA_VERSION && !allowSchemaUpgrade) {
-    throw new StoreError(
+    throw new SchemaVersionError(
+      version,
       `index schema version ${version} is not supported (expected ${SCHEMA_VERSION}) — rebuild it with \`cfr-free update\``,
     );
   }
@@ -987,7 +1048,7 @@ function refuseForeignDatabase(db: DatabaseSync): void {
   // A file whose creation was interrupted holds only SOME of our tables, so
   // the test is that every table is ours, not that all of them are there.
   if (tables.some((name) => !OWN_TABLES.has(name))) {
-    throw new StoreError('the file is a SQLite database, but not a cfr-free index');
+    throw new ForeignDatabaseError();
   }
   if (tables.includes('sections')) {
     const columns = new Set(
@@ -997,7 +1058,7 @@ function refuseForeignDatabase(db: DatabaseSync): void {
         .map((row) => String((row as Record<string, unknown>)['name'])),
     );
     if (!columns.has('citation') || !columns.has('markdown')) {
-      throw new StoreError('the file is a SQLite database, but not a cfr-free index');
+      throw new ForeignDatabaseError();
     }
   }
 }
@@ -1022,16 +1083,55 @@ function ensureDirectoryPermissions(filePath: string): void {
   if (directory === defaultDirectory) tightenPermissions(defaultDirectory, 'directory');
 }
 
+/**
+ * The journal sidecars that make an immutable (evidence) open UNSAFE.
+ *
+ * Immutable mode reads the database FILE and nothing else: it ignores the
+ * write-ahead log and the wal-index beside it. That is safe exactly when
+ * those files hold nothing the file does not already hold:
+ *
+ * - a `-journal` (rollback journal) may hold a transaction that was never
+ *   finished, so the file beside it may be mid-transaction — refuse.
+ * - a `-wal` (write-ahead log) holds frames the file does not have yet. A
+ *   NON-EMPTY one therefore holds changes an immutable read would miss —
+ *   refuse. An EMPTY one holds no frames at all (SQLite creates it with
+ *   nothing in it), so the file beside it is complete — do not refuse.
+ * - a `-shm` (wal-index) is shared memory with no data of its own: it never
+ *   makes an immutable read unsafe.
+ *
+ * The check that protects a comparison against unsaved changes is the
+ * non-empty `-wal` refusal; the empty sidecars a read-only open leaves
+ * behind (doctor, verify) must not refuse a healthy index.
+ */
+function unsafeJournalSidecars(resolved: string): readonly string[] {
+  const unsafe: string[] = [];
+  if (existsSync(`${resolved}-journal`)) unsafe.push(`${resolved}-journal`);
+  const wal = `${resolved}-wal`;
+  if (existsSync(wal) && statSync(wal).size > 0) unsafe.push(wal);
+  return unsafe;
+}
+
 function readOnlyDatabaseTarget(filePath: string, mode: true | 'live'): string {
   const resolved = realpathSync(filePath);
   const target = pathToFileURL(resolved);
   target.searchParams.set('mode', 'ro');
   // SQLite's ordinary read-only mode can create WAL/SHM files. Immutable
-  // mode avoids those writes but ignores journals, so require a standalone
-  // snapshot before using it.
+  // mode avoids those writes but ignores journals, so a file with a journal
+  // (or uncheckpointed WAL frames) beside it cannot be read that way.
   if (mode === true) {
-    if (['-wal', '-shm', '-journal'].some((suffix) => existsSync(resolved + suffix))) {
-      throw new StoreError('index has SQLite journal sidecars — use a standalone cfr-free export');
+    const sidecars = unsafeJournalSidecars(resolved);
+    if (sidecars.length > 0) {
+      const names = sidecars.map((sidecar) => sidecar.slice(resolved.length)).join(' and ');
+      throw new JournalSidecarError(
+        sidecars,
+        `the index has ${names} beside it — ` +
+          (names.includes('-wal')
+            ? 'the write-ahead log holds changes that are not in the database file yet, so a ' +
+              'read of the file alone would miss them; close the program that is writing the ' +
+              'index, or store a fresh copy with `cfr-free export`'
+            : 'the rollback journal means the file may be mid-transaction; close the program ' +
+              'that is writing the index, or store a fresh copy with `cfr-free export`'),
+      );
     }
     target.searchParams.set('immutable', '1');
   }
@@ -1117,12 +1217,21 @@ export class Store {
     try {
       return new Store(openDatabase(filePath, options), filePath);
     } catch (error) {
-      if (error instanceof StoreError) {
-        throw new StoreError(`cannot open index at ${filePath}: ${error.message}`);
+      const detail = error instanceof Error ? error.message : String(error);
+      const message = `cannot open index at ${filePath}: ${detail}`;
+      // The CLASS is kept: a caller that has to name the real cause (an
+      // index written by an older cfr-free, journal sidecars beside the
+      // file) reads the error, not the sentence around it.
+      if (error instanceof SchemaVersionError) {
+        throw new SchemaVersionError(error.version, message);
       }
-      throw new StoreError(
-        `cannot open index at ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      if (error instanceof JournalSidecarError) {
+        throw new JournalSidecarError(error.sidecars, error.reason, message);
+      }
+      if (error instanceof ForeignDatabaseError) {
+        throw new ForeignDatabaseError(message);
+      }
+      throw new StoreError(message);
     }
   }
 

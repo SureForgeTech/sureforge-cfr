@@ -991,3 +991,34 @@ describe('non-default-title snapshot compare (review P2 regression)', () => {
     }
   });
 });
+
+describe('compare: journal sidecars beside a snapshot', () => {
+  it('compares a snapshot with empty sidecars beside it, and refuses one whose write-ahead log is not empty', () => {
+    const { dir, cleanup } = snapshotDir();
+    try {
+      const { from, to } = standardFixture(dir);
+      // The leftovers a read-only open leaves behind: an empty
+      // write-ahead log and a wal-index. Neither holds anything the file
+      // does not, so they must not refuse a comparison.
+      writeFileSync(`${from}-wal`, '');
+      writeFileSync(`${from}-shm`, '');
+      const compared = compareSnapshots({ logger: createTestLogger() }, from, to);
+      expect(compared.changed.length).toBeGreaterThan(0);
+
+      // A write-ahead log WITH frames holds changes the file does not have:
+      // a comparison against the file alone would miss them. It is refused,
+      // and the refusal names the cause.
+      writeFileSync(`${from}-wal`, 'frames that are not in the file');
+      let refusal = '';
+      try {
+        compareSnapshots({ logger: createTestLogger() }, from, to);
+      } catch (error) {
+        refusal = error instanceof ServiceError ? error.message : String(error);
+      }
+      expect(refusal).toMatch(/-wal/);
+      expect(refusal).toMatch(/write-ahead log/);
+    } finally {
+      cleanup();
+    }
+  });
+});

@@ -118,15 +118,12 @@ async function fetchDatedSections(
     xml = await fetchFullTitleXml(ecfr, date, title);
   } catch (error) {
     if (target.kind !== 'section') throw error;
-    logger.info('falling back to section renderer', {
-      issueDate: date,
-      citation: target.citation,
-    });
     // The exact published identifier first: the renderer serves a
     // provision the CFR publishes under a parenthesis (Title 48
-    // § 312.202(d)) under that identifier.
+    // § 312.202(d)) under that identifier. The fallback is logged by the
+    // helper that performs it.
     for (const key of keys) {
-      const section = await fetchSectionRendererFallback(ecfr, date, title, key, error);
+      const section = await fetchSectionRendererFallback(ecfr, date, title, key, error, logger);
       if (section !== null) return [section];
     }
     return [];

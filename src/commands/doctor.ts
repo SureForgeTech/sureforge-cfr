@@ -1,9 +1,9 @@
-import { readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AppConfig } from '../config.js';
 import { inspectPathShape } from '../core/path-shape.js';
-import { Store } from '../core/store.js';
+import { ForeignDatabaseError, SCHEMA_VERSION, SchemaVersionError, Store } from '../core/store.js';
 import { clientConfigPath } from './mcp-install.js';
 
 export type DoctorStatus = 'ok' | 'warn' | 'error';
@@ -93,9 +93,19 @@ function checkIndex(config: AppConfig): {
     };
   }
 
+  // Which sidecars sit beside the index decides HOW it is opened:
+  //
+  //  - none: the immutable (evidence) open reads the database file and
+  //    creates NOTHING beside it. SQLite's ordinary read-only open creates
+  //    a `-wal` and a `-shm` and leaves them behind, and those leftovers
+  //    are what make a later `cfr-free compare` refuse a healthy index.
+  //  - some: a program is (or was) using this index in WAL mode. The
+  //    ordinary read-only open reads the committed WAL data, and the
+  //    sidecars belong to that program, not to this command.
+  const before = sidecarsBeside(config.indexPath);
   let store: Store | undefined;
   try {
-    store = Store.open(config.indexPath, { readOnly: 'live' });
+    store = Store.open(config.indexPath, { readOnly: before.size === 0 ? true : 'live' });
     const summary = store.storeSummary();
     const titlesLabel =
       summary.titles.length > 0 ? `${summary.titles.length} title(s)` : '0 titles';
@@ -111,19 +121,102 @@ function checkIndex(config: AppConfig): {
       },
     };
   } catch (error) {
+    if (error instanceof SchemaVersionError) {
+      return { isRegularFile: true, check: schemaVersionCheck(error.version) };
+    }
     const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof ForeignDatabaseError) {
+      // The file is NOT damaged: it is a SQLite database that is not a
+      // cfr-free index, so telling the reader to delete it would throw
+      // away a file that is fine. The inspection command comes first.
+      return {
+        isRegularFile: true,
+        check: {
+          id: 'index',
+          status: 'error',
+          summary: `Index failed integrity/open check: ${message}`,
+          fix:
+            'The file is a SQLite database, but not a cfr-free index — it is not damaged, so ' +
+            'do not delete it. Run `cfr-free verify` to inspect it, or point CFR_INDEX_PATH ' +
+            'at the cfr-free index (`cfr-free update` creates one).',
+        },
+      };
+    }
     return {
       isRegularFile: true,
       check: {
         id: 'index',
         status: 'error',
         summary: `Index failed integrity/open check: ${message}`,
-        fix: 'Run `cfr-free verify` to inspect, or remove the corrupted file and run `cfr-free update`.',
+        fix:
+          'Remove the damaged file and run `cfr-free update` to rebuild the index from eCFR ' +
+          '(the open that rebuilds it refuses a file it cannot read).',
       },
     };
   } finally {
+    // Closing the store is all this check does to the files beside the
+    // index: NO sidecar is ever removed.
+    //
+    // A `-wal` and a `-shm` beside the index belong to a program that may
+    // be using it right now — a running server, a refresh worker — and
+    // this check cannot tell that program's sidecars from its own: a
+    // program that STARTS while the check runs leaves the same two files
+    // beside the index, and unlinking them would pull the wal-index out
+    // from under it. A snapshot of the directory taken before the check is
+    // not enough either: it says which sidecars existed THEN, not whose
+    // they are. The check creates nothing beside the index — the immutable
+    // open above creates nothing — so there is nothing of ours to clean
+    // up either.
     store?.close();
   }
+}
+
+/**
+ * The verdict for an index whose schema version is not the one this build
+ * reads.
+ *
+ * An OLDER file is NOT damaged: the serving startup paths (and
+ * `cfr-free update`) adopt it in place, transactionally, keeping every
+ * provision (issue #383). Calling it corrupt — and telling the reader to
+ * delete it — loses a working index for nothing, so the check says what is
+ * true and names the command that really upgrades the file.
+ *
+ * A NEWER file is the other case: this build cannot read it at all, and no
+ * command of this build will.
+ */
+function schemaVersionCheck(version: number): DoctorCheck {
+  if (version < SCHEMA_VERSION) {
+    return {
+      id: 'index',
+      status: 'warn',
+      summary:
+        `Index was written by an older cfr-free (schema version ${version}; this build reads ` +
+        `version ${SCHEMA_VERSION}) — the file is not damaged and needs no rebuild`,
+      fix:
+        'Run `cfr-free update` to upgrade it in place: it adopts the file before it syncs, ' +
+        'so every provision is kept.',
+    };
+  }
+  return {
+    id: 'index',
+    status: 'error',
+    summary:
+      `Index was written by a newer cfr-free (schema version ${version}; this build reads ` +
+      `version ${SCHEMA_VERSION}) — this build cannot read it`,
+    fix: 'Upgrade cfr-free to a release that reads this index, or point CFR_INDEX_PATH at one it can read.',
+  };
+}
+
+/** The SQLite sidecars that sit beside an index file. */
+const SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const;
+
+/** Which sidecars exist beside `indexPath` right now. */
+function sidecarsBeside(indexPath: string): ReadonlySet<string> {
+  const present = new Set<string>();
+  for (const suffix of SIDECAR_SUFFIXES) {
+    if (existsSync(indexPath + suffix)) present.add(suffix);
+  }
+  return present;
 }
 
 function checkPermissions(indexPath: string, platform: NodeJS.Platform): DoctorCheck {

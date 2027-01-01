@@ -205,7 +205,21 @@ the same way, and so is the heading the index holds.
 A difference is something to check, so the exit code is 0 for every completed report. Lists are not capped;
 a file over 5 MB is refused. `cfr-free doctor [--json]` runs offline
 checks for Node.js ≥ 22.16, index open/integrity, index file permissions and
-MCP client configuration, exiting 1 on an error check.
+MCP client configuration, exiting 1 on an error check. The index check is
+READ-ONLY: it never writes to the index, never adopts an older schema, and
+leaves no journal sidecars behind. With no sidecar beside it the index is
+opened through the immutable evidence path, which creates nothing beside the
+file. A sidecar beside the index belongs to a program that may be using the
+index right now — one that was already there when the check started, or one
+that appeared while the check ran — and NO sidecar is ever removed: the
+check cannot tell that program's sidecars from its own, and unlinking them
+would pull the wal-index out from under it. An index written by an
+OLDER cfr-free (a schema version below the current one) is not damaged: the
+check says so, and names `cfr-free update`, which adopts the file in place
+— transactionally, keeping every provision — before it syncs. A file that
+is a SQLite database but NOT a cfr-free index is not damaged either: the
+check says so, and names `cfr-free verify` to inspect it. A file that
+really cannot be read is still reported as damaged.
 `cfr-free export` filters `--title N`, `--part P` and `--citation C[,C...]`
 apply to jsonl/md exports only (a sqlite snapshot refuses filters).
 `cfr-free verify [snapshot] [--title N|all]` verifies every stored title by
@@ -592,8 +606,12 @@ share one transaction, including committed WAL data. SQLite can update
 shared memory in the existing `-shm` file and can create missing `-wal` and
 `-shm` sidecars if the directory is writable. The main database file and
 its permissions stay intact. A positional snapshot uses the immutable
-evidence path, which refuses journal sidecars, and verifies against its
-own recorded receipt. The file is checked BEFORE it is opened. SQLite's open
+evidence path, which refuses a snapshot that has a rollback journal or a
+write-ahead log that is NOT EMPTY beside it (the log holds frames the file
+does not have yet, so a read of the file alone would miss them) and verifies
+against its own recorded receipt. The empty sidecars a read-only open leaves
+behind hold nothing the file does not, so they do not refuse a comparison or
+a verification. The file is checked BEFORE it is opened. SQLite's open
 is synchronous and blocks on a FIFO — one mistyped path would hang the
 command — and it cannot open a directory or a device either, so a path that
 is not a regular file is refused as a usage mistake. The check also tells a
@@ -603,7 +621,11 @@ in an unreadable directory is refused as unreadable — and each case carries
 its own guidance. A file whose own permissions deny reading it is still a
 regular file: the open refuses it, and the reader is told the file is missing,
 unreadable, locked, has journal sidecars, or is not a cfr-free index — the
-open can fail for any of those. (The check and the open are two steps, so a file
+open can fail for any of those. A refusal with a KNOWN cause names it: an
+index written by an older cfr-free (its schema version is named, and
+`cfr-free update` upgrades it in place), and a write-ahead log beside the
+file (the log holds changes the file does not have yet, so the program that
+is writing the index has to close first). (The check and the open are two steps, so a file
 replaced by a FIFO between them would still be opened — and could block the
 command again; that needs write access to the file's own directory, and the
 residual risk is stated here rather than hidden.) Exit semantics, reusing the

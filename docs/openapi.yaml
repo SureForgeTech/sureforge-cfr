@@ -22,7 +22,7 @@ info:
     is required to expose it); every `GET` route has a `HEAD` twin with
     identical status/headers and an empty body (src/titan/http-server.ts#sendJson),
     and the non-JSON routes are `GET /metrics` (Prometheus exposition) and the
-    read-only web UI (`GET /`, `/ui.js`, `/ui.css` — the HTML shell is a string
+    read-only web UI (`GET /`, `/ui.js`, `/ui.css`, `/ui-titles.json` — the HTML shell is a string
     constant in src/titan/ui.ts, while the script and the stylesheet are real
     files (src/titan/ui-client.js, src/titan/ui-client.css): being files is
     what lets the gate's linter and formatter see them, and the build copies
@@ -140,6 +140,31 @@ paths:
       responses:
         '200':
           description: 'Status and headers as GET, empty body (src/titan/http-server.ts#sendStatic); errors mirror GET, also body-less.'
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '414': { $ref: '#/components/responses/UriTooLong' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /ui-titles.json:
+    # source: src/titan/http-server.ts#dispatch
+    get:
+      summary: The CFR titles this instance has indexed (JSON)
+      responses:
+        '200':
+          description: 'The indexed CFR titles as `{ "titles": [{ "title": 38 }] }` — the titles the served index holds (src/titan/http-server.ts#dispatch).'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UiTitles' }
+        '405': { $ref: '#/components/responses/MethodNotAllowed' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '414': { $ref: '#/components/responses/UriTooLong' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    head:
+      summary: Headers-only indexed-titles probe
+      responses:
+        '200':
+          description: 'Status and headers as GET, empty body (src/titan/http-server.ts#sendJson); errors mirror GET, also body-less.'
         '405': { $ref: '#/components/responses/MethodNotAllowed' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '414': { $ref: '#/components/responses/UriTooLong' }
@@ -880,6 +905,19 @@ components:
                 type: array
                 items: { type: string }
                 description: The parameters this route requires.
+    UiTitles:
+      type: object
+      description: The CFR titles this instance has indexed.
+      required: [titles]
+      properties:
+        titles:
+          type: array
+          description: One entry per indexed CFR title.
+          items:
+            type: object
+            required: [title]
+            properties:
+              title: { type: integer }
     Error:
       type: object
       required: [error, message]

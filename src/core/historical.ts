@@ -83,13 +83,10 @@ async function loadHistoricalProvision(
     xml = await fetchFullTitleXml(deps.ecfr, date, effectiveTitle);
   } catch (error) {
     if (parsed.kind !== 'section') throw error;
-    deps.logger.info('falling back to section renderer', {
-      requestedDate: date,
-      citation: parsed.citation,
-    });
     // The exact published identifier first: the CFR publishes provisions
     // whose own identifier ends in a parenthesis (Title 48 § 312.202(d)),
-    // and the renderer serves them under that identifier.
+    // and the renderer serves them under that identifier. The fallback is
+    // logged by the helper that performs it.
     for (const key of keys) {
       const rendered = await fetchSectionRendererFallback(
         deps.ecfr,
@@ -97,6 +94,7 @@ async function loadHistoricalProvision(
         effectiveTitle,
         key,
         error,
+        deps.logger,
       );
       if (rendered !== null) return rendered;
     }

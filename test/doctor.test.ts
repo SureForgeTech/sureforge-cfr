@@ -1,10 +1,20 @@
-import { chmodSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it, vi } from 'vitest';
 import { main, parseArgs } from '../src/cli.js';
 import { loadConfig } from '../src/config.js';
 import { formatDoctorReport, runDoctorCommand } from '../src/commands/doctor.js';
-import { openTempStore } from './helpers.js';
+import { Store } from '../src/core/store.js';
+import { makeV2Index, openTempStore } from './helpers.js';
 
 describe('cfr-free doctor', () => {
   it('parses doctor flags and rejects unknown arguments', () => {
@@ -177,6 +187,168 @@ describe('cfr-free doctor', () => {
       const mcp = report.checks.find((c) => c.id === 'mcp_clients');
       expect(mcp?.status).toBe('warn');
       expect(mcp?.summary).toContain('configured in: VS Code (workspace)');
+    } finally {
+      temp.cleanup();
+    }
+  });
+});
+
+describe('cfr-free doctor: the index verdict', () => {
+  const env = {
+    nodeVersion: '24.0.0',
+    homeDir: '/nonexistent-home',
+    cwd: '/nonexistent-cwd',
+    platform: 'linux' as const,
+  };
+
+  it('reports an index written by an older cfr-free as older, not as corrupt', () => {
+    const v2 = makeV2Index();
+    try {
+      const before = readFileSync(v2.file);
+      const report = runDoctorCommand(loadConfig({ CFR_INDEX_PATH: v2.file }), env);
+      const check = report.checks.find((c) => c.id === 'index');
+      // The file is healthy: an older cfr-free wrote it, and the startup
+      // paths adopt it in place.
+      expect(check?.status).toBe('warn');
+      expect(check?.summary).toContain('older cfr-free');
+      expect(check?.summary).not.toMatch(/corrupt/i);
+      expect(check?.summary).not.toMatch(/integrity\/open check/);
+      // The remedy is the command that really upgrades the file in place.
+      expect(check?.fix).toContain('cfr-free update');
+      expect(report.ok).toBe(true);
+      // And the check itself stays read-only: the file is byte for byte
+      // the same as it was before it ran.
+      expect(readFileSync(v2.file).equals(before)).toBe(true);
+    } finally {
+      v2.cleanup();
+    }
+  });
+
+  it('still reports a truly damaged index as damaged', () => {
+    const temp = openTempStore();
+    try {
+      const damaged = path.join(temp.dir, 'damaged.sqlite');
+      writeFileSync(damaged, 'not a sqlite database', 'utf8');
+      const report = runDoctorCommand(loadConfig({ CFR_INDEX_PATH: damaged }), env);
+      const check = report.checks.find((c) => c.id === 'index');
+      expect(check?.status).toBe('error');
+      expect(check?.summary).toContain('integrity/open check');
+      // A file that cannot be read at all IS damaged: the remedy rebuilds
+      // it, because the inspection command cannot read it either.
+      expect(check?.fix).toContain('cfr-free update');
+      expect(report.ok).toBe(false);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('leaves no journal sidecars beside the index it checked', () => {
+    const temp = openTempStore();
+    try {
+      // Nothing holds the index open: this is the state a user's index is
+      // in between commands.
+      temp.store.close();
+      expect(existsSync(temp.indexPath + '-wal')).toBe(false);
+      expect(existsSync(temp.indexPath + '-shm')).toBe(false);
+      const report = runDoctorCommand(loadConfig({ CFR_INDEX_PATH: temp.indexPath }), env);
+      expect(report.ok).toBe(true);
+      // A read-only open of a WAL-mode index creates a -wal and a -shm and
+      // leaves them behind; those leftovers used to make a later comparison
+      // refuse a healthy index.
+      expect(existsSync(temp.indexPath + '-wal')).toBe(false);
+      expect(existsSync(temp.indexPath + '-shm')).toBe(false);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('does not remove a sidecar that another program created while the check ran', () => {
+    const temp = openTempStore();
+    const original = Store.open.bind(Store);
+    let other: Store | undefined;
+    try {
+      temp.store.close();
+      const wal = temp.indexPath + '-wal';
+      const shm = temp.indexPath + '-shm';
+      // Another program opens the index WHILE the check runs: its
+      // read-only open creates the write-ahead log and the wal-index
+      // beside the file. The check cannot tell those files from its own
+      // — it looked for sidecars before they appeared — so they have to
+      // survive the check. (Deleting them would pull the wal-index out
+      // from under that program.)
+      const open = vi.spyOn(Store, 'open').mockImplementation((filePath, options) => {
+        other = original(filePath, { readOnly: 'live' });
+        return original(filePath, options ?? {});
+      });
+      try {
+        const report = runDoctorCommand(loadConfig({ CFR_INDEX_PATH: temp.indexPath }), env);
+        expect(report.ok).toBe(true);
+        expect(existsSync(wal)).toBe(true);
+        expect(existsSync(shm)).toBe(true);
+      } finally {
+        open.mockRestore();
+      }
+    } finally {
+      other?.close();
+      temp.cleanup();
+    }
+  });
+
+  it('keeps the sidecars of a program that is using the index, including an empty write-ahead log', () => {
+    const temp = openTempStore();
+    try {
+      temp.store.close();
+      const wal = temp.indexPath + '-wal';
+      const shm = temp.indexPath + '-shm';
+      // Another program holds the index open. Its write-ahead log is
+      // EMPTY (the program only read) and the wal-index sits beside it:
+      // the case the old guard test never exercised — the log it held was
+      // always non-empty, so only the emptiness check protected it.
+      const holder = Store.open(temp.indexPath, { readOnly: 'live' });
+      try {
+        expect(existsSync(wal)).toBe(true);
+        expect(statSync(wal).size).toBe(0);
+        expect(existsSync(shm)).toBe(true);
+        const report = runDoctorCommand(loadConfig({ CFR_INDEX_PATH: temp.indexPath }), env);
+        expect(report.ok).toBe(true);
+        // The empty log and the wal-index belong to that program.
+        expect(existsSync(wal)).toBe(true);
+        expect(existsSync(shm)).toBe(true);
+        // The log is checkpointed away while the program still holds the
+        // index, and the check's own read-only open puts an empty one
+        // back beside it. Even that sidecar is not this command's to
+        // remove: the check removes nothing at all.
+        rmSync(wal, { force: true });
+        const second = runDoctorCommand(loadConfig({ CFR_INDEX_PATH: temp.indexPath }), env);
+        expect(second.ok).toBe(true);
+        expect(existsSync(wal)).toBe(true);
+        expect(existsSync(shm)).toBe(true);
+      } finally {
+        holder.close();
+      }
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('offers the inspection command for a file that is not a cfr-free index', () => {
+    const temp = openTempStore();
+    try {
+      // A healthy SQLite database that is NOT a cfr-free index: it is not
+      // damaged, so the reader must not be told to delete it.
+      const foreign = path.join(temp.dir, 'foreign.sqlite');
+      const db = new DatabaseSync(foreign);
+      db.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)');
+      db.close();
+      const report = runDoctorCommand(loadConfig({ CFR_INDEX_PATH: foreign }), env);
+      const check = report.checks.find((c) => c.id === 'index');
+      expect(check?.status).toBe('error');
+      expect(check?.summary).toContain('not a cfr-free index');
+      // The inspection command comes first, and the file is not offered up
+      // for deletion.
+      expect(check?.fix).toContain('cfr-free verify');
+      expect(check?.fix).not.toContain('Remove the damaged file');
+      expect(report.ok).toBe(false);
     } finally {
       temp.cleanup();
     }

@@ -6,7 +6,13 @@ import { ServiceError } from './errors.js';
 import { inspectPathShape } from './path-shape.js';
 import { normalizePartNumber } from './part-number.js';
 import { lcsHunks, presenceHunks, splitRedlineLines, type Hunk } from './redline.js';
-import { DEFAULT_TITLE, Store, type SectionRow } from './store.js';
+import {
+  DEFAULT_TITLE,
+  JournalSidecarError,
+  SchemaVersionError,
+  Store,
+  type SectionRow,
+} from './store.js';
 import { datedSourceUrlFor } from './urls.js';
 import { IMAGE_MARKER_PREFIX } from './xml.js';
 
@@ -421,11 +427,29 @@ function openSnapshot(resolved: string, label: string, logger: Logger): Store {
       message: error instanceof Error ? error.message : String(error),
     });
     throw new ServiceError(
-      `the ${label} snapshot could not be opened — it must be a cfr-free index file ` +
-        '(store one with `cfr-free export <path>`)',
+      `the ${label} snapshot could not be opened — ${snapshotRefusal(error)}`,
       'invalid_input',
     );
   }
+}
+
+/**
+ * Why a snapshot could not be opened, in words the reader can act on.
+ *
+ * The two refusals that have a KNOWN cause name it: an index written by an
+ * older cfr-free is not a broken file (a fresh export replaces it), and a
+ * write-ahead log beside the file holds changes a comparison against the
+ * file alone would miss (the writer has to close first).
+ */
+function snapshotRefusal(error: unknown): string {
+  if (error instanceof SchemaVersionError) {
+    return (
+      `it was written by an older cfr-free (schema version ${error.version}) — store a fresh ` +
+      'copy with `cfr-free export <path>`'
+    );
+  }
+  if (error instanceof JournalSidecarError) return error.reason;
+  return 'it must be a readable cfr-free index file (store one with `cfr-free export <path>`)';
 }
 
 /** The recorded issue date of a snapshot, rejecting files that record none. */

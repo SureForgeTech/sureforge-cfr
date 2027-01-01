@@ -11,7 +11,7 @@ import { runSearchCommand } from '../src/commands/search.js';
 import { runServeCommand } from '../src/commands/serve.js';
 import { corpusHash } from '../src/core/changes.js';
 import { SCHEMA_VERSION, Store } from '../src/core/store.js';
-import { createTestLogger, makeSection } from './helpers.js';
+import { createTestLogger, makeSection, makeV2Index } from './helpers.js';
 
 /**
  * Install/upgrade startup (issue #383): a supported older index must open
@@ -19,72 +19,6 @@ import { createTestLogger, makeSection } from './helpers.js';
  * its rows readable; an interrupted or locked upgrade attempt must leave
  * the pre-upgrade file intact and recoverable.
  */
-
-/** A faithful v2 file: v3-seeded rows/edges downgraded to the v2 shape. */
-function makeV2File(): { file: string; cleanup: () => void } {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-v2-startup-'));
-  const file = path.join(dir, 'index.sqlite');
-  const seed = Store.open(file);
-  seed.replaceAll(
-    [
-      makeSection({
-        citation: '4.125',
-        heading: 'Diagnosis of mental disorders.',
-        text: 'Diagnosis target body.',
-      }),
-      makeSection({
-        citation: '4.130',
-        heading: 'Evaluation of residual functional capacity.',
-        text: 'See § 4.125 for details.',
-      }),
-    ],
-    '2026-01-01',
-    {
-      issue_date: '2026-01-01',
-      synced_at: new Date().toISOString(),
-      appendices_count: '0',
-      structure_json: '{}',
-      parser_version: '1',
-    },
-  );
-  const receipt = corpusHash(seed.snapshotTextHashes(38));
-  seed.setMeta('title.38.corpus_hash', receipt);
-  seed.setMeta('corpus_hash', receipt);
-  seed.close();
-  const raw = new DatabaseSync(file);
-  raw.exec(`
-    CREATE TEMP TABLE sections_backup AS SELECT * FROM sections;
-    CREATE TEMP TABLE edges_backup AS SELECT citing_id, cited_citation FROM section_references;
-    DROP TABLE section_references;
-    DROP TABLE sections;
-    CREATE TABLE sections (
-      id INTEGER PRIMARY KEY,
-      citation TEXT NOT NULL,
-      kind TEXT NOT NULL CHECK (kind IN ('section', 'appendix')),
-      heading TEXT NOT NULL,
-      chapter TEXT, subchapter TEXT, part TEXT, subpart TEXT,
-      subject_group TEXT,
-      path TEXT NOT NULL,
-      text TEXT NOT NULL,
-      markdown TEXT NOT NULL,
-      issue_date TEXT NOT NULL,
-      UNIQUE (citation)
-    );
-    INSERT INTO sections
-      SELECT id, citation, kind, heading, chapter, subchapter, part, subpart,
-             subject_group, path, text, markdown, issue_date
-      FROM sections_backup;
-    CREATE TABLE section_references (
-      citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
-      cited_citation TEXT NOT NULL,
-      PRIMARY KEY (citing_id, cited_citation)
-    ) WITHOUT ROWID;
-    INSERT INTO section_references SELECT * FROM edges_backup;
-    PRAGMA user_version = 2;
-  `);
-  raw.close();
-  return { file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
-}
 
 function makeV1File(): { file: string; cleanup: () => void } {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-v1-startup-'));
@@ -170,7 +104,7 @@ function openFixtureDb(file: string): DatabaseSync {
 
 describe('upgrade startup (issue #383)', () => {
   it('strict opens still refuse a schema-2 file, startup opens adopt it preserving rows and edges', () => {
-    const v2 = makeV2File();
+    const v2 = makeV2Index();
     try {
       expect(() => Store.open(v2.file)).toThrow(/schema version 2 is not supported/);
       const store = Store.open(v2.file, { allowSchemaUpgrade: true });
@@ -195,7 +129,7 @@ describe('upgrade startup (issue #383)', () => {
   });
 
   it('a failed adoption rolls back to the intact schema-2 file and a retry recovers', () => {
-    const v2 = makeV2File();
+    const v2 = makeV2Index();
     try {
       // Sabotage the edge backfill (after the sections table swap) with an
       // abort trigger on section_references inserts.
@@ -240,7 +174,7 @@ describe('upgrade startup (issue #383)', () => {
   });
 
   it('a locked concurrent launch preserves the schema-2 file and a retry succeeds', () => {
-    const v2 = makeV2File();
+    const v2 = makeV2Index();
     try {
       const holder = new DatabaseSync(v2.file);
       holder.exec('BEGIN EXCLUSIVE');
@@ -265,7 +199,7 @@ describe('upgrade startup (issue #383)', () => {
   });
 
   it('offline startup on the adopted index needs no eCFR client', async () => {
-    const v2 = makeV2File();
+    const v2 = makeV2Index();
     try {
       const store = Store.open(v2.file, { allowSchemaUpgrade: true });
       try {
@@ -292,7 +226,7 @@ describe('upgrade startup (issue #383)', () => {
   });
 
   it('the search startup path serves a schema-2 index with no manual sync', async () => {
-    const v2 = makeV2File();
+    const v2 = makeV2Index();
     try {
       const config = loadConfig({
         CFR_INDEX_PATH: v2.file,
@@ -308,7 +242,7 @@ describe('upgrade startup (issue #383)', () => {
   });
 
   it('the serve startup path serves a schema-2 index with no manual sync', async () => {
-    const v2 = makeV2File();
+    const v2 = makeV2Index();
     const probe = net.createServer();
     await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
     const address = probe.address();
@@ -776,7 +710,7 @@ describe('current-version repair completeness (issue #394)', () => {
   });
 
   it('adoption recreates a missing FTS shadow instead of failing every open', () => {
-    const v2 = makeV2File();
+    const v2 = makeV2Index();
     try {
       const raw = openFixtureDb(v2.file);
       // Simulate the missing shadow via writable_schema: newer SQLite
@@ -838,7 +772,7 @@ describe('current-version repair completeness (issue #394)', () => {
 
 describe('backed-up disposable upgrade (issue #383 roadmap remainder)', () => {
   it('failed adoption on a copy leaves the backup untouched; retry adopts with receipts intact', () => {
-    const v2 = makeV2File();
+    const v2 = makeV2Index();
     const disposable = path.join(path.dirname(v2.file), 'disposable-copy.sqlite');
     try {
       copyFileSync(v2.file, disposable);
