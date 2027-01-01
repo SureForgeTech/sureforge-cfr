@@ -188,6 +188,21 @@ describe('the title-scoped search', () => {
     },
   );
 
+  it('reports a stale title as stale when the query matches nothing', () => {
+    // The all-titles scope answers about the INDEX, so a stale title is
+    // stale whether the query returned rows from it or not.
+    const temp = openMultiTitleStore();
+    try {
+      temp.store.setMeta('title.32.synced_at', '2020-01-01T00:00:00Z');
+      const search = serviceOver(temp).search({ query: 'zzqqxxunmatchableterm' });
+      expect(search.hits).toHaveLength(0);
+      expect(search.indexStale).toBe(true);
+      expect(search.notice).toContain('CFR title(s): 32');
+    } finally {
+      temp.cleanup();
+    }
+  });
+
   it('evaluates a search at one instant across the freshness cutoff', () => {
     const temp = openMultiTitleStore();
     const syncedAt = '2026-10-08T00:00:00Z';

@@ -258,6 +258,21 @@ describe('the archive guard recognises an upstream failure by its type (CR-22)',
     expect((error as Error).message).toContain(ARCHIVE_FLOOR);
   });
 
+  it("names the tool's own floor instead of a rule eCFR does not follow", async () => {
+    // eCFR's point-in-time coverage is not uniform across titles: some
+    // titles carry revisions dated before the floor and others do not. So
+    // the error must not tell the reader that eCFR's archive starts at the
+    // tool's floor — the floor is the tool's own.
+    const error = await fetchFullTitleXml(
+      failingEcfr(new HttpError('HTTP 404', '2015-01-01', 404)),
+      '2015-01-01',
+    ).catch((e: unknown) => e);
+    const message = (error as Error).message;
+    expect(message).toContain(ARCHIVE_FLOOR);
+    expect(message).toContain('the point-in-time archive floor this tool applies');
+    expect(message).not.toContain('archive starts at');
+  });
+
   it('does NOT treat a look-alike as a 404', async () => {
     // The cast this replaced read `status` off ANY object that happened to
     // carry one. A non-HttpError with a `status` property is a DIFFERENT

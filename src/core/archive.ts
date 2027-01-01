@@ -3,7 +3,16 @@ import { ServiceError } from './errors.js';
 import { HttpError } from './http-client.js';
 import { DEFAULT_TITLE } from './titles.js';
 
-/** The earliest date eCFR's point-in-time archive serves (measured 2026-10-20). */
+/**
+ * The point-in-time floor this tool applies to every title.
+ *
+ * eCFR's point-in-time archive coverage is NOT uniform across titles:
+ * some titles carry revisions dated before this date and others do not.
+ * So this is the floor THIS TOOL applies — measured on the serving title
+ * (2026-10-20) — and not a claim about what eCFR serves for every title.
+ * A date before it that eCFR does not serve is the reader's date, not a
+ * service failure, and is reported as a usage error.
+ */
 export const ARCHIVE_FLOOR = '2017-01-01';
 
 /**
@@ -50,7 +59,7 @@ export async function fetchFullTitleXml(
     // not a service failure — but only the first has the archive to blame.
     if (date < ARCHIVE_FLOOR) {
       throw new ServiceError(
-        `eCFR serves no revision for ${date} — its point-in-time archive starts at ${ARCHIVE_FLOOR}`,
+        `eCFR serves no revision for ${date} — that date is before ${ARCHIVE_FLOOR}, the point-in-time archive floor this tool applies`,
         'invalid_input',
       );
     }

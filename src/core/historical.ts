@@ -26,9 +26,11 @@ import type { Logger } from '../logger.js';
  * so this read NAMES THE REQUESTED DATE and never a "served revision" it
  * cannot verify.
  *
- * Archive floor (measured 2026-10-20): the versioner answers 404 for
- * dates before 2017 (`full/2016-06-01/…` -> 404, `full/2017-01-01/…` -> 200).
- * That is surfaced as a usage error (`invalid_input`), not as an upstream
+ * Archive floor: on the serving title the versioner answers 404 for dates
+ * before 2017 (`full/2016-06-01/…` -> 404, `full/2017-01-01/…` -> 200,
+ * measured 2026-10-20). eCFR's archive coverage is not uniform across
+ * titles, so that floor is this tool's, not a claim about every title.
+ * A miss is surfaced as a usage error (`invalid_input`), not as an upstream
  * failure — `archive.ts` owns that translation for every date-keyed read.
  */
 

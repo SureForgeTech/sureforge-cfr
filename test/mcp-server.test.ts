@@ -1264,6 +1264,28 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
     }
   });
 
+  it("does not claim eCFR's archive starts at the tool's floor (tools/list wire text)", async () => {
+    // eCFR's archive coverage is not uniform across titles, so the tool
+    // text must not state a rule eCFR does not follow.
+    const probe = await connectedServer(stubEcfr({}));
+    try {
+      const listed = await probe.client.listTools();
+      const byName = new Map(listed.tools.map((tool) => [tool.name, tool]));
+      const description = byName.get('get_section_at')?.description ?? '';
+      expect(description).not.toContain('archive starts at');
+      expect(description).toContain('not uniform across titles');
+      const atDate = (
+        byName.get('get_section_at')?.inputSchema as {
+          properties?: Record<string, { description?: string }>;
+        }
+      )?.properties?.['at_date']?.description;
+      expect(atDate).not.toContain('archive starts');
+      expect(atDate).toContain('not uniform across titles');
+    } finally {
+      await probe.close();
+    }
+  });
+
   it('get_section_at reports a date outside eCFR archive as a client-safe error', async () => {
     const probe = await connectedServer(stubEcfr({}));
     try {

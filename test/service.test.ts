@@ -956,6 +956,47 @@ describe('CFRService freshness envelope', () => {
       temp.cleanup();
     }
   });
+
+  it('reports a stale index as stale when the query matches nothing', () => {
+    // Freshness is a property of the INDEX, not of the rows a search
+    // happened to return: a stale index must not look fresh because the
+    // query found no rows.
+    const temp = openTempStore();
+    try {
+      temp.store.setMeta(
+        'synced_at',
+        new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+      );
+      const service = new CFRService(temp.store, 7);
+      const search = service.search({ query: 'zzqqxxunmatchableterm' });
+      expect(search.hits).toHaveLength(0);
+      expect(search.total).toBe(0);
+      expect(search.indexStale).toBe(true);
+      expect(search.notice).toMatch(/stale/);
+    } finally {
+      temp.cleanup();
+    }
+  });
+
+  it('reports a stale index as stale on a page past the last one', () => {
+    // A page beyond the end carries no hits either, and it reads the same
+    // index: the freshness answer must not depend on the hits.
+    const temp = openTempStore();
+    try {
+      temp.store.setMeta(
+        'synced_at',
+        new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString(),
+      );
+      const service = new CFRService(temp.store, 7);
+      const search = service.search({ query: 'mental disorder', page: 99 });
+      expect(search.hits).toHaveLength(0);
+      expect(search.total).toBeGreaterThan(0);
+      expect(search.indexStale).toBe(true);
+      expect(search.notice).toMatch(/stale/);
+    } finally {
+      temp.cleanup();
+    }
+  });
 });
 
 describe('CFRService phrase and acronym search', () => {

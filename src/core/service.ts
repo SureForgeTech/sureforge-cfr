@@ -978,7 +978,7 @@ export class CFRService {
       if (page === 1) hits = [...pins, ...hits];
     }
 
-    const freshness = this.searchFreshness(scope, hits, now);
+    const freshness = this.searchFreshness(scope, now);
     const coverage = searchCoverageNote(this.store, { query, scope, total }, citedTitle, citation);
     const unlisted =
       namedPart === null || listed || scopeNotice !== null
@@ -1614,9 +1614,20 @@ export class CFRService {
     });
   }
 
+  /**
+   * The freshness envelope of a search.
+   *
+   * Freshness is a property of the INDEX, not of the rows a search
+   * happened to return. A query that matches nothing, or a page past the
+   * last one, still reads the same index — so the answer comes from each
+   * indexed title's own sync metadata and NEVER from the hits. A stale
+   * index must not look fresh because the query found no rows.
+   *
+   * The all-titles scope reports every indexed title's freshness: the
+   * search can answer from any of them, so it cannot promise one.
+   */
   private searchFreshness(
     scope: TitleScope,
-    hits: readonly PresentedHit[],
     now: number,
   ): Pick<SearchResponse, 'indexIssueDate' | 'indexStale' | 'notice'> {
     if (scope !== 'all') {
@@ -1628,15 +1639,22 @@ export class CFRService {
       };
     }
 
-    const hitDates = new Set(hits.map((hit) => hit.issueDate));
-    const staleTitles = [...new Set(hits.filter((hit) => hit.indexStale).map((hit) => hit.title))];
-    staleTitles.sort((a, b) => a - b);
+    const freshness = this.store
+      .storeSummary()
+      .titles.map((title) => ({ title, ...this.indexFreshness(title, now) }));
+    const staleTitles = freshness
+      .filter((item) => item.stale)
+      .map((item) => item.title)
+      .sort((a, b) => a - b);
+    // One issue date only when the indexed titles agree on it: a
+    // multi-title index holds as many revisions as it holds titles.
+    const issueDates = new Set(freshness.map((item) => item.issueDate));
     const indexStale = staleTitles.length > 0;
     return {
-      indexIssueDate: hitDates.size === 1 ? (hits[0]?.issueDate ?? null) : null,
+      indexIssueDate: issueDates.size === 1 ? (freshness[0]?.issueDate ?? null) : null,
       indexStale,
       notice: indexStale
-        ? 'local index is stale for returned CFR title(s): ' +
+        ? 'local index is stale for CFR title(s): ' +
           staleTitles.join(', ') +
           '. Verify against the current eCFR before relying on this text. For a point-in-time view use ' +
           '/on/<YYYY-MM-DD>/title-<title>/section-<citation>'

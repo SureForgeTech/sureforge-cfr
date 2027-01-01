@@ -7,6 +7,7 @@ import { runMcpInstallCommand } from './commands/mcp-install.js';
 import { runServeCommand } from './commands/serve.js';
 import { runSyncCommand, SyncBatchError } from './commands/sync.js';
 import { normalizePartNumber, PART_NUMBER_PATTERN } from './core/part-number.js';
+import { ARCHIVE_FLOOR } from './core/archive.js';
 import { formatExportReport, runExportCommand } from './commands/export.js';
 import { formatSnapshotComparison, runCompareCommand } from './commands/compare.js';
 import { formatCiteCheckReport, runCiteCheckCommand } from './commands/cite-check.js';
@@ -73,7 +74,8 @@ Usage:
   cfr-free redline <from> <to> <citation> [--title N]  Line-level redline of one provision
                                            between two eCFR issue dates
   cfr-free historical <at> <citation> [--title N]  One provision as it stood at a date
-                                     (eCFR's point-in-time archive, 2017 onward)
+                                     (this tool's point-in-time floor is ${ARCHIVE_FLOOR};
+                                     eCFR's archive coverage varies by title)
   cfr-free search <query>  Ranked provisions from the local index
                              Options: --json, --page N, --per-page N,
                              --part P, --kind section|appendix, --chapter C,

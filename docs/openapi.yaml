@@ -815,7 +815,7 @@ components:
     BadRequest:
       # source: src/titan/http-server.ts#handleSection, precheck (encoding, URL parse, byte caps), statusFor (service input), handleDiff (diff params), handleRedline (redline params)
       # source: src/core/archive.ts#fetchFullTitleXml (a date before the archive floor is an invalid_input)
-      description: '{ error: "invalid_input", message } — malformed URL or citation encoding, oversized q (800 bytes) or part (80 bytes; the parameter bound is 20 characters), both measured after trimming as the schemas do, a service-level input rejection (incl. missing/empty `from`/`to` on /api/v1/diff, missing/empty `from`/`to`/`citation` on /api/v1/redline, and impossible dates like month 13), and a date before eCFR''s point-in-time archive floor (2017-01-01) on /api/v1/diff or /api/v1/redline.'
+      description: '{ error: "invalid_input", message } — malformed URL or citation encoding, oversized q (800 bytes) or part (80 bytes; the parameter bound is 20 characters), both measured after trimming as the schemas do, a service-level input rejection (incl. missing/empty `from`/`to` on /api/v1/diff, missing/empty `from`/`to`/`citation` on /api/v1/redline, and impossible dates like month 13), and a date before this tool''s point-in-time floor (2017-01-01) that eCFR does not serve on /api/v1/diff or /api/v1/redline (eCFR''s archive coverage is not uniform across titles).'
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1273,11 +1273,11 @@ components:
             The same provision at the revision this index was built from (the
             eCFR point-in-time URL for the index's issue date). `sourceUrl`
             points at the CURRENT text; this one points at the text the
-            index actually holds. eCFR serves the point-in-time archive only
-            from 2017 onward (measured 2026-10-20), so for an index older
-            than that the link names the revision correctly but will not
-            resolve. Null when no exact official link exists — see
-            `sourceUrlGap`.
+            index actually holds. This tool's point-in-time floor is
+            2017-01-01 (measured 2026-10-20 on the serving title), so for
+            an index older than that the link names the revision correctly
+            but may not resolve. Null when no exact official link exists —
+            see `sourceUrlGap`.
         sourceUrlGap:
           type: [string, 'null']
           description: >-

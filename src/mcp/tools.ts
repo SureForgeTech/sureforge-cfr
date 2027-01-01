@@ -1157,8 +1157,9 @@ export function registerTools(
           'never a served-revision date. Fetched from eCFR on demand — there is no ' +
           'local index for a point-in-time read; a short-lived in-memory memo may ' +
           'serve a document this process fetched moments ago, and concurrent readers ' +
-          "of the same date share one fetch. eCFR's point-in-time archive starts at " +
-          `${ARCHIVE_FLOOR}; a date before that is rejected as invalid_input. Use this for ` +
+          'of the same date share one fetch. This tool applies a point-in-time floor of ' +
+          `${ARCHIVE_FLOOR}: eCFR's archive coverage is not uniform across titles, so a date before ` +
+          'that is read when eCFR still serves it and is otherwise rejected as invalid_input. Use this for ' +
           'date-of-claim and CUE questions ("what did this section say when the claim was ' +
           'filed?"); for the CURRENT text use get_section. ' +
           `The body is capped at ${PROVISION_TEXT_CAP} characters; a body that was cut sets \`truncated: true\`, ` +
@@ -1171,7 +1172,7 @@ export function registerTools(
           // tell MCP clients the wrong thing. Same format check, its own
           // description (tools/list wire text — covered by a test).
           at_date: dateArgSchema.describe(
-            `date at which to read the provision, YYYY-MM-DD (eCFR serves the revision in force then; its archive starts ${ARCHIVE_FLOOR})`,
+            `date at which to read the provision, YYYY-MM-DD (eCFR serves the revision in force then; this tool's point-in-time floor is ${ARCHIVE_FLOOR} and eCFR's archive coverage is not uniform across titles)`,
           ),
           citation: z
             .string()
