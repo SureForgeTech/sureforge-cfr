@@ -1,6 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { corpusHash } from '../src/core/changes.js';
 import { CFRService, type BrowseInput } from '../src/core/service.js';
 import type { StructureEntry } from '../src/core/structure.js';
 import { Store } from '../src/core/store.js';
@@ -249,4 +251,77 @@ export function openTempStore(options: TempStoreOptions = {}): TempStore {
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+/**
+ * A faithful v2 index file: v3-seeded rows and edges downgraded to the v2
+ * shape (no `sections.title`, no `section_references.citing_title`,
+ * `PRAGMA user_version = 2`).
+ *
+ * It is what an older cfr-free wrote, and it is NOT damaged: the serving
+ * startup paths adopt it in place, keeping every row (issue #383).
+ */
+export function makeV2Index(): { file: string; cleanup: () => void } {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'cfr-free-v2-index-'));
+  const file = path.join(dir, 'index.sqlite');
+  const seed = Store.open(file);
+  seed.replaceAll(
+    [
+      makeSection({
+        citation: '4.125',
+        heading: 'Diagnosis of mental disorders.',
+        text: 'Diagnosis target body.',
+      }),
+      makeSection({
+        citation: '4.130',
+        heading: 'Evaluation of residual functional capacity.',
+        text: 'See § 4.125 for details.',
+      }),
+    ],
+    '2026-01-01',
+    {
+      issue_date: '2026-01-01',
+      synced_at: new Date().toISOString(),
+      appendices_count: '0',
+      structure_json: '{}',
+      parser_version: '1',
+    },
+  );
+  const receipt = corpusHash(seed.snapshotTextHashes(38));
+  seed.setMeta('title.38.corpus_hash', receipt);
+  seed.setMeta('corpus_hash', receipt);
+  seed.close();
+  const raw = new DatabaseSync(file);
+  raw.exec(`
+    CREATE TEMP TABLE sections_backup AS SELECT * FROM sections;
+    CREATE TEMP TABLE edges_backup AS SELECT citing_id, cited_citation FROM section_references;
+    DROP TABLE section_references;
+    DROP TABLE sections;
+    CREATE TABLE sections (
+      id INTEGER PRIMARY KEY,
+      citation TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('section', 'appendix')),
+      heading TEXT NOT NULL,
+      chapter TEXT, subchapter TEXT, part TEXT, subpart TEXT,
+      subject_group TEXT,
+      path TEXT NOT NULL,
+      text TEXT NOT NULL,
+      markdown TEXT NOT NULL,
+      issue_date TEXT NOT NULL,
+      UNIQUE (citation)
+    );
+    INSERT INTO sections
+      SELECT id, citation, kind, heading, chapter, subchapter, part, subpart,
+             subject_group, path, text, markdown, issue_date
+      FROM sections_backup;
+    CREATE TABLE section_references (
+      citing_id INTEGER NOT NULL REFERENCES sections(id) ON DELETE CASCADE,
+      cited_citation TEXT NOT NULL,
+      PRIMARY KEY (citing_id, cited_citation)
+    ) WITHOUT ROWID;
+    INSERT INTO section_references SELECT * FROM edges_backup;
+    PRAGMA user_version = 2;
+  `);
+  raw.close();
+  return { file, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }

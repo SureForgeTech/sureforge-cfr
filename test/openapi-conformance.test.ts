@@ -274,6 +274,7 @@ const KNOWN_PATHS = [
   '/',
   '/ui.js',
   '/ui.css',
+  '/ui-titles.json',
   '/playground',
   '/openapi.yaml',
   '/health',
@@ -586,6 +587,7 @@ const ROUTE_PROBES: Readonly<
   '/': { requestPath: '/' },
   '/ui.js': { requestPath: '/ui.js' },
   '/ui.css': { requestPath: '/ui.css' },
+  '/ui-titles.json': { requestPath: '/ui-titles.json' },
   '/openapi.yaml': { requestPath: '/openapi.yaml' },
   '/health': { requestPath: '/health' },
   '/metrics': { requestPath: '/metrics' },
@@ -1107,6 +1109,71 @@ function makeSyncFetch(): FetchLike {
     return new Response('not found', { status: 404 });
   };
 }
+
+// ---------------------------------------------------------------------------
+// Suite 2b — the other direction: every route the server SERVES is DOCUMENTED.
+// ---------------------------------------------------------------------------
+
+/**
+ * The paths the router serves, read from the router's own dispatch.
+ *
+ * The document is the published contract, so a route the server answers and
+ * the document does not name is a hole in that contract. The checks above
+ * look the OTHER way (documented → live) and cannot see such a hole: a route
+ * the document never names is never probed.
+ *
+ * The router is the authority: a path constant that a branch of the
+ * dispatch tests is a route the server answers — compared with `===` for
+ * one path, tested with `startsWith` for every path under it.
+ */
+function liveRoutePaths(): readonly string[] {
+  const source = citedSource(ROUTER_FILE);
+  if (source === null) throw new Error(`cannot read ${ROUTER_FILE}`);
+  const file = citedFile(source);
+  const routes: string[] = [];
+  for (const entry of file.paths) {
+    // A path constant is a path; the content-type constants beside them are not.
+    if (!entry.path.startsWith('/')) continue;
+    // A constant no branch tests is not served by the router.
+    if ((file.branches.get(entry.name) ?? []).length === 0) continue;
+    routes.push(entry.path);
+  }
+  return routes;
+}
+
+/** True when the documented path covers the route the router serves. */
+function documentCoversRoute(documentedPath: string, route: string): boolean {
+  if (documentedPath === route) return true;
+  // A documented template covers every route under its literal part.
+  const brace = documentedPath.indexOf('{');
+  if (brace === -1) return false;
+  return route.startsWith(documentedPath.slice(0, brace));
+}
+
+describe('OpenAPI conformance: every route the server serves is documented', () => {
+  it('documents every live route (live → documented)', () => {
+    // The direction the other checks cannot take: the document declares
+    // fifteen paths and the server answers sixteen. Nothing in
+    // "documented → live" notices a route the document never names.
+    const documented = Object.keys(specPaths());
+    const uncovered = liveRoutePaths().filter(
+      (route) => !documented.some((path) => documentCoversRoute(path, route)),
+    );
+    expect(uncovered, 'routes the server answers that docs/openapi.yaml does not document').toEqual(
+      [],
+    );
+  });
+
+  it('finds the live routes in the router (the check is not vacuous)', () => {
+    // A check that reads nothing finds nothing, and finds nothing is what
+    // an empty route list would report. The router holds these routes, so
+    // the derivation has to find them.
+    const routes = liveRoutePaths();
+    expect(routes).toContain('/api/v1/search');
+    expect(routes).toContain('/ui-titles.json');
+    expect(routes).toContain('/api/v1/sections/');
+  });
+});
 
 describe('OpenAPI conformance: a FAR record (codifiedTextNotice present)', () => {
   it.each([

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { UpstreamFormatError } from '../src/core/errors.js';
+import { ServiceError, UpstreamFormatError } from '../src/core/errors.js';
 import { HttpError } from '../src/core/http-client.js';
 import { fetchSectionRendererFallback, parseSectionRenderer } from '../src/core/renderer.js';
 import type { EcfrApi } from '../src/core/ecfr.js';
+import { createTestLogger } from './helpers.js';
 
 function rendererHtml(
   options: {
@@ -207,4 +208,41 @@ describe('fetchSectionRendererFallback', () => {
       fetchSectionRendererFallback(ecfr, '2026-01-01', 48, '52.204-21', original),
     ).rejects.toBe(original);
   });
+});
+
+it('announces the fallback only when the renderer is really asked', async () => {
+  const logger = createTestLogger();
+  const announced = (): number =>
+    logger.records.filter((record) => record.message === 'falling back to section renderer').length;
+  let asked = 0;
+  const ecfr = {
+    getSectionRenderer: async () => {
+      asked += 1;
+      return rendererHtml();
+    },
+  } as unknown as EcfrApi;
+
+  // A failure the renderer cannot recover from — a domain error, not an
+  // HTTP one — is re-raised without a request. The log must not claim a
+  // fallback that did not happen.
+  const domainError = new ServiceError('eCFR serves no revision for that date', 'invalid_input');
+  await expect(
+    fetchSectionRendererFallback(ecfr, '2026-01-01', 48, '52.204-21', domainError, logger),
+  ).rejects.toBe(domainError);
+  expect(asked).toBe(0);
+  expect(announced()).toBe(0);
+
+  // And when the renderer IS asked, the log says so.
+  const httpError = new HttpError('HTTP 503 for /full', '/full', 503);
+  const section = await fetchSectionRendererFallback(
+    ecfr,
+    '2026-01-01',
+    48,
+    '52.204-21',
+    httpError,
+    logger,
+  );
+  expect(section?.citation).toBe('52.204-21');
+  expect(asked).toBe(1);
+  expect(announced()).toBe(1);
 });

@@ -9,6 +9,7 @@ import { UpstreamFormatError } from './errors.js';
 import type { EcfrApi } from './ecfr.js';
 import { HttpError } from './http-client.js';
 import { escapeMarkdownLinks, type RawSection } from './xml.js';
+import type { Logger } from '../logger.js';
 
 const ENTITIES: Readonly<Record<string, string>> = {
   amp: '&',
@@ -291,15 +292,25 @@ export function parseSectionRenderer(html: string, expected: string, title: numb
   };
 }
 
-/** Use the renderer after XML failure; a renderer 404 means this section is absent. */
+/**
+ * Use the renderer after XML failure; a renderer 404 means this section is absent.
+ *
+ * The log line lives HERE, not in the caller: the fallback happens when the
+ * renderer is actually asked for the provision. A caller that logged it
+ * before the call announced a fallback that never happened — the error
+ * above is re-raised without a single request, so the log said "falling
+ * back to section renderer" for a read that only ever failed.
+ */
 export async function fetchSectionRendererFallback(
   ecfr: EcfrApi,
   date: string,
   title: number,
   citation: string,
   fullTitleError: unknown,
+  logger?: Logger,
 ): Promise<RawSection | null> {
   if (!(fullTitleError instanceof HttpError)) throw fullTitleError;
+  logger?.info('falling back to section renderer', { date, citation });
   try {
     const html = await ecfr.getSectionRenderer(date, title, citation);
     return parseSectionRenderer(html, citation, title);

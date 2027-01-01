@@ -3,7 +3,7 @@ import type { AppConfig } from '../config.js';
 import { CORPUS_RECEIPT_LIMIT, corpusHash } from '../core/changes.js';
 import { ServiceError } from '../core/errors.js';
 import { inspectPathShape } from '../core/path-shape.js';
-import { DEFAULT_TITLE, Store } from '../core/store.js';
+import { DEFAULT_TITLE, JournalSidecarError, SchemaVersionError, Store } from '../core/store.js';
 import type { Logger } from '../logger.js';
 
 /**
@@ -44,6 +44,29 @@ export interface VerifyReport {
 
 function refuse(detail: string): ServiceError {
   return new ServiceError(detail, 'invalid_input');
+}
+
+/**
+ * Why the file could not be opened, in words the reader can act on.
+ *
+ * A refusal with a KNOWN cause names it: an index written by an older
+ * cfr-free is not a broken file (it is upgraded in place by
+ * `cfr-free update`), and a write-ahead log beside it holds changes the
+ * file alone does not have (the program writing it has to close first).
+ */
+function openRefusal(error: unknown): string {
+  if (error instanceof SchemaVersionError) {
+    return (
+      `this index was written by an older cfr-free (schema version ${error.version}) — run ` +
+      '`cfr-free update` to upgrade it in place, which keeps every provision'
+    );
+  }
+  if (error instanceof JournalSidecarError) {
+    // The reason, without the path of the index: the reader's line says
+    // what to do, and the path stays in the log.
+    return `cannot open as a cfr-free index — ${error.reason}`;
+  }
+  return 'cannot open as a cfr-free index — the file is missing, unreadable, locked, has journal sidecars, or is not a cfr-free index';
 }
 
 function verifyOneTitle(store: Store, resolved: string, title: number): VerifyReport {
@@ -111,9 +134,7 @@ export function runVerifyCommand(
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     logger.warn('verification refused the file', { path: resolved, detail });
-    throw refuse(
-      'cannot open as a cfr-free index — the file is missing, unreadable, locked, has journal sidecars, or is not a cfr-free index',
-    );
+    throw refuse(openRefusal(error));
   }
   try {
     const reports = store.readSnapshot(() => {

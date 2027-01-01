@@ -236,3 +236,16 @@ describe('historicalSection renderer fallback', () => {
     });
   });
 });
+
+it('does not announce a renderer fallback it does not perform', async () => {
+  const logger = createTestLogger();
+  // The stub serves no document for this date: the full-title fetch
+  // fails, the archive guard turns the failure into a domain error, and
+  // the renderer fallback cannot recover from it — so no renderer request
+  // is made and the log must not say one was.
+  const deps = { ecfr: stubEcfr({}, []), logger };
+  await expect(historicalSection(deps, AT_DATE, '4.130')).rejects.toThrow();
+  expect(
+    logger.records.filter((record) => record.message === 'falling back to section renderer'),
+  ).toHaveLength(0);
+});

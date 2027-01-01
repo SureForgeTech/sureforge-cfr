@@ -123,7 +123,9 @@ describe('Store', () => {
       const directory = path.dirname(temp.store.path);
       const before = readdirSync(directory);
       expect(before).toContain('index.sqlite-wal');
-      expect(() => Store.open(temp.store.path, { readOnly: true })).toThrow(/standalone/);
+      // The refusal names the real cause: the write-ahead log beside the
+      // file holds frames the file itself does not have yet.
+      expect(() => Store.open(temp.store.path, { readOnly: true })).toThrow(/write-ahead log/);
       expect(readdirSync(directory)).toEqual(before);
     } finally {
       temp.cleanup();
