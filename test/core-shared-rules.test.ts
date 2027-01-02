@@ -269,8 +269,12 @@ describe('the archive guard recognises an upstream failure by its type (CR-22)',
     ).catch((e: unknown) => e);
     const message = (error as Error).message;
     expect(message).toContain(ARCHIVE_FLOOR);
-    expect(message).toContain('the point-in-time archive floor this tool applies');
+    expect(message).toContain('the point-in-time archive floor this tool reports');
     expect(message).not.toContain('archive starts at');
+    // The tool applies NO cutoff: it fetches first and only names the
+    // floor in the error a 404 produces. So the message must not claim
+    // the tool applies the floor either.
+    expect(message).not.toContain('this tool applies');
   });
 
   it('does NOT treat a look-alike as a 404', async () => {

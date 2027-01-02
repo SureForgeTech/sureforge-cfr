@@ -74,7 +74,7 @@ Usage:
   cfr-free redline <from> <to> <citation> [--title N]  Line-level redline of one provision
                                            between two eCFR issue dates
   cfr-free historical <at> <citation> [--title N]  One provision as it stood at a date
-                                     (this tool's point-in-time floor is ${ARCHIVE_FLOOR};
+                                     (this tool reports a point-in-time floor of ${ARCHIVE_FLOOR};
                                      eCFR's archive coverage varies by title)
   cfr-free search <query>  Ranked provisions from the local index
                              Options: --json, --page N, --per-page N,

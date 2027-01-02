@@ -815,7 +815,7 @@ components:
     BadRequest:
       # source: src/titan/http-server.ts#handleSection, precheck (encoding, URL parse, byte caps), statusFor (service input), handleDiff (diff params), handleRedline (redline params)
       # source: src/core/archive.ts#fetchFullTitleXml (a date before the archive floor is an invalid_input)
-      description: '{ error: "invalid_input", message } — malformed URL or citation encoding, oversized q (800 bytes) or part (80 bytes; the parameter bound is 20 characters), both measured after trimming as the schemas do, a service-level input rejection (incl. missing/empty `from`/`to` on /api/v1/diff, missing/empty `from`/`to`/`citation` on /api/v1/redline, and impossible dates like month 13), and a date before this tool''s point-in-time floor (2017-01-01) that eCFR does not serve on /api/v1/diff or /api/v1/redline (eCFR''s archive coverage is not uniform across titles).'
+      description: '{ error: "invalid_input", message } — malformed URL or citation encoding, oversized q (800 bytes) or part (80 bytes; the parameter bound is 20 characters), both measured after trimming as the schemas do, a service-level input rejection (incl. missing/empty `from`/`to` on /api/v1/diff, missing/empty `from`/`to`/`citation` on /api/v1/redline, and impossible dates like month 13), and a date before the point-in-time floor this tool reports (2017-01-01) that eCFR does not serve on /api/v1/diff or /api/v1/redline (eCFR''s archive coverage is not uniform across titles).'
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -1061,10 +1061,10 @@ components:
           items: { $ref: '#/components/schemas/SearchHit' }
         indexIssueDate:
           type: [string, 'null']
-          description: The selected title's index issue date, or the common issue date of returned hits in an all-titles search. Null when unavailable or when returned hits have different dates.
+          description: The INDEX's issue date — the selected title's own issue date, or the common issue date of the INDEXED TITLES in an all-titles search. Null when unavailable or when the indexed titles have different dates (a multi-title index holds as many revisions as it holds titles). Never a date taken from the returned hits.
         indexStale:
           type: boolean
-          description: Whether the selected title's index is stale, or whether any returned hit in an all-titles search comes from a stale index.
+          description: Whether the INDEX is stale — the selected title's own index, or whether ANY INDEXED TITLE is stale in an all-titles search. Freshness is a property of the index, not of the rows a query returned, so a stale index reports stale even when the query matched nothing.
         notice:
           {
             type: [string, 'null'],
@@ -1273,7 +1273,7 @@ components:
             The same provision at the revision this index was built from (the
             eCFR point-in-time URL for the index's issue date). `sourceUrl`
             points at the CURRENT text; this one points at the text the
-            index actually holds. This tool's point-in-time floor is
+            index actually holds. The point-in-time floor this tool reports is
             2017-01-01 (measured 2026-10-20 on the serving title), so for
             an index older than that the link names the revision correctly
             but may not resolve. Null when no exact official link exists —

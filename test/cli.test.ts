@@ -1094,7 +1094,7 @@ describe('main', () => {
     try {
       const code = await main(['historical', '2016-06-01', '38 CFR 4.130'], io);
       expect(code).toBe(2);
-      expect(err.join('')).toContain('the point-in-time archive floor this tool applies');
+      expect(err.join('')).toContain('the point-in-time archive floor this tool reports');
       // No upstream status and no endpoint on the reader's line.
       expect(err.join('')).not.toContain('HTTP 404');
       expect(err.join('')).not.toContain('/api/versioner');

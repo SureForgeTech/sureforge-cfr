@@ -1273,6 +1273,8 @@ describe('MCP diff_issues tool (ecfr injected)', () => {
       const byName = new Map(listed.tools.map((tool) => [tool.name, tool]));
       const description = byName.get('get_section_at')?.description ?? '';
       expect(description).not.toContain('archive starts at');
+      expect(description).not.toContain('applies a point-in-time floor');
+      expect(description).toContain('reports a point-in-time floor');
       expect(description).toContain('not uniform across titles');
       const atDate = (
         byName.get('get_section_at')?.inputSchema as {

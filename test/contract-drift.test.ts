@@ -615,3 +615,36 @@ describe('the contract tripwire itself', () => {
     expect(spellings(16, { 16: 'sixteen' })).toBe('16|sixteen');
   });
 });
+
+describe('published contract: the search freshness envelope describes the INDEX', () => {
+  it('docs/SPEC.md states the all-titles freshness rule the code implements', () => {
+    // The all-titles search answers about the INDEX, never about the rows a
+    // query happened to return. The published contract used to say the
+    // opposite — "a date only when the returned hits agree" and "staleness
+    // if any returned hit's title is stale" — and every docs test stayed
+    // green either way: nothing compared those sentences with the code.
+    const spec = readDoc('docs/SPEC.md');
+    expect(spec).not.toMatch(/reports a date only when the returned hits agree/i);
+    expect(spec).not.toMatch(/reports staleness\s+if any returned hit/i);
+    expect(spec).toMatch(/EVERY INDEXED TITLE's own sync metadata/);
+  });
+
+  it('docs/openapi.yaml states the same rule for indexIssueDate and indexStale', () => {
+    const document = parseDocument(readDoc('docs/openapi.yaml'));
+    const description = (field: string): string => {
+      const value = document.getIn([
+        'components',
+        'schemas',
+        'SearchResponse',
+        'properties',
+        field,
+        'description',
+      ]);
+      return typeof value === 'string' ? value : '';
+    };
+    expect(description('indexIssueDate')).not.toMatch(/common issue date of returned hits/i);
+    expect(description('indexIssueDate')).toMatch(/INDEXED TITLES/);
+    expect(description('indexStale')).not.toMatch(/any returned hit in an all-titles search/i);
+    expect(description('indexStale')).toMatch(/INDEXED TITLE/);
+  });
+});

@@ -186,9 +186,18 @@ export interface SearchResponse {
    */
   readonly matchMode: MatchMode;
   readonly hits: readonly PresentedHit[];
-  /** Indexed issue date for one title; null when the returned hits have no common date. */
+  /**
+   * The INDEX's issue date: the selected title's own date, or — in an
+   * all-titles search — the common date of the INDEXED TITLES, and null
+   * when they disagree (a multi-title index holds as many revisions as it
+   * holds titles). Never a date taken from the returned hits.
+   */
   readonly indexIssueDate: string | null;
-  /** True when the named index, or any returned hit's title, is stale. */
+  /**
+   * True when the INDEX is stale: the selected title's own freshness, or —
+   * in an all-titles search — whether ANY INDEXED TITLE is stale. Never
+   * decided by the rows a query happened to return.
+   */
   readonly indexStale: boolean;
   /** Stale-index warning and out-of-scope citation guidance, when applicable. */
   readonly notice: string | null;
